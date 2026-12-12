@@ -97,6 +97,7 @@ func ReadContext(ctx context.Context, reader io.ReaderAt, size int64) (Info, err
 }
 
 type archive struct {
+	preview *CompatibilityPlan
 	zip     *zip.Reader
 	root    string
 	size    int64
@@ -264,7 +265,7 @@ func (a *archive) scan(ctx context.Context, opts Options) (Info, error) {
 					result.Name = m.BundleID
 				}
 				result.Version, result.Build, result.MinimumOS = m.Version, m.Build, m.MinimumOS
-				if err := m.checkPlatform(false); err != nil {
+				if err := m.checkPlatform(false); err != nil && a.preview == nil {
 					return result, fmt.Errorf("%sInfo.plist: %w", target, err)
 				}
 			}
@@ -294,7 +295,7 @@ func (a *archive) scan(ctx context.Context, opts Options) (Info, error) {
 		if err == nil {
 			err = m.checkPlatform(watch)
 		}
-		if err == nil && target != a.root && !meta.codeSigned && opts.Signer == "" {
+		if err == nil && target != a.root && !meta.codeSigned && opts.Signer == "" && a.preview == nil {
 			err = ErrUnsigned
 		}
 		if err == nil {
@@ -307,6 +308,10 @@ func (a *archive) scan(ctx context.Context, opts Options) (Info, error) {
 			continue
 		}
 		if err != nil {
+			if a.preview != nil {
+				a.preview.block(file, err)
+				continue
+			}
 			return result, fmt.Errorf("%s: %w", file, err)
 		}
 		if err := budget.add(b.Slices); err != nil {

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 )
@@ -21,6 +20,7 @@ type Options struct {
 }
 
 type Prepared struct {
+	Plan              CompatibilityPlan   `json:"compatibility_plan"`
 	Entitlements      []EntitlementChange `json:"entitlement_changes,omitempty"`
 	Output            string              `json:"output"`
 	Removed           map[string]string   `json:"removed"`
@@ -98,21 +98,10 @@ func PrepareFile(ctx context.Context, src *os.File, output string, opts Options)
 	if err != nil {
 		return result, err
 	}
-	for _, id := range opts.RequiredBundles {
-		if !ValidBundleID(id) {
-			return result, fmt.Errorf("必需组件标识无效 %q", id)
-		}
-		found := false
-		for _, b := range before.Binaries {
-			if b.BundleID == id && path.Dir(b.Path)+"/" != a.root {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return result, fmt.Errorf("必需组件 %s 缺失或与目标设备不兼容，已停止裁剪", id)
-		}
+	if err := a.requireBundles(before, opts.RequiredBundles); err != nil {
+		return result, err
 	}
+	plan := before.buildPlan(opts.Device, a.remove, opts.Signer != "")
 	var signed *signedTree
 	if opts.Signer != "" {
 		dir, err := os.MkdirTemp(filepath.Dir(output), ".ipa-sign-*")
@@ -190,7 +179,12 @@ func PrepareFile(ctx context.Context, src *os.File, output string, opts Options)
 	result = Prepared{Output: output, Removed: a.remove, RequiresResigning: signed == nil, AdHocSigned: signed != nil}
 	if signed != nil {
 		result.Entitlements = signed.changes
+		plan.Applied, plan.Repairs = plan.Repairs, nil
+	} else {
+		plan.Applied = plan.Repairs[:len(a.remove)]
+		plan.Repairs = plan.Repairs[len(a.remove):]
 	}
+	result.Plan = plan
 	return result, nil
 }
 
