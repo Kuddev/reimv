@@ -12,14 +12,18 @@ import (
 )
 
 func TestPostStopReclaim(t *testing.T) {
-	for _, mode := range []string{"off", "failed", "paused", "running", "stopping", "quick-start", "interrupt", "complete"} {
+	for _, mode := range []string{"off", "failed", "paused", "running", "stopping", "quick-start", "interrupt", "complete", "macos"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("SINAPIS_AUTO_COMPACT", "1")
 			if mode == "off" {
 				t.Setenv("SINAPIS_AUTO_COMPACT", "")
 			}
 			m := NewManager(t.TempDir())
-			spec, err := m.library.Create(vm.Spec{Name: "test", Engine: "sinapis-ios", Directory: t.TempDir(), Runtime: t.TempDir()})
+			system := "ios"
+			if mode == "macos" {
+				system = "macos"
+			}
+			spec, err := m.library.Create(vm.Spec{System: system, Name: "test", Engine: "sinapis-ios", Directory: t.TempDir(), Runtime: t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -33,7 +37,7 @@ func TestPostStopReclaim(t *testing.T) {
 				calls := 0
 				compact := func(ctx context.Context, dir string, opts vm.SnapshotOptions) (vm.CompactResult, error) {
 					calls++
-					if _, ok := ctx.Deadline(); !ok || dir != spec.Directory || opts.RuntimeDir != spec.Runtime {
+					if _, ok := ctx.Deadline(); !ok || dir != spec.Directory || opts.RuntimeDir != spec.Runtime || opts.Profile != spec.NativeGuestID() {
 						t.Error("wrong target or no deadline")
 					}
 					if mode == "interrupt" {
@@ -62,7 +66,7 @@ func TestPostStopReclaim(t *testing.T) {
 				m.mu.Lock()
 				err := m.interruptReclaim(t.Context(), p)
 				m.mu.Unlock()
-				if err != nil || p.reclaim != nil || calls != map[string]int{"interrupt": 1, "complete": 1}[mode] || strings.Contains(p.record.Detail, "200") != (mode == "complete") {
+				if err != nil || p.reclaim != nil || calls != map[string]int{"interrupt": 1, "complete": 1, "macos": 1}[mode] || strings.Contains(p.record.Detail, "200") != (mode == "complete" || mode == "macos") {
 					t.Fatal(err, calls, p.record.Detail)
 				}
 			})

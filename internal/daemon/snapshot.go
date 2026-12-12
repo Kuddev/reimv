@@ -54,7 +54,7 @@ func (m *Manager) Snapshot(ctx context.Context, request uiapi.Request) (any, err
 			runtimeDir = request.Runtime
 		}
 		// The device owner lock arbitrates concurrent starts and estimates.
-		return vm.CompactDiskWithPolicy(ctx, spec.Directory, policy, vm.SnapshotOptions{RuntimeDir: runtimeDir})
+		return vm.CompactDiskWithPolicy(ctx, spec.Directory, policy, vm.SnapshotOptions{Profile: profile, RuntimeDir: runtimeDir})
 	}
 	if stopped {
 		m.mu.Unlock()

@@ -56,7 +56,7 @@ func (m *Manager) scheduleReclaim(p *process, compact reclaimDisk) {
 		if err != nil || current.Directory != spec.Directory || current.Runtime != spec.Runtime || current.NativeGuestID() != spec.NativeGuestID() || ctx.Err() != nil {
 			return
 		}
-		result, err := compact(ctx, spec.Directory, vm.SnapshotOptions{RuntimeDir: spec.Runtime})
+		result, err := compact(ctx, spec.Directory, vm.SnapshotOptions{Profile: spec.NativeGuestID(), RuntimeDir: spec.Runtime})
 		if err != nil || !result.Replaced {
 			return
 		}
