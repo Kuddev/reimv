@@ -25,6 +25,9 @@ func payloadVolumes(p InstallPayload, helper string) (map[string]*streamVolume, 
 		if f.APFSPath == "" {
 			continue
 		}
+		if f.ZstdBytes != 0 {
+			return nil, errors.New("同一文件不能同时指定流式镜像和压缩来源")
+		}
 		if !absolute(helper) {
 			return nil, errors.New("镜像流式安装需要已配置的 APFS 助手")
 		}

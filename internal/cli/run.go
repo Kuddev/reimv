@@ -40,7 +40,7 @@ const Help = `Sinapis / 芥子 v0.1 开发预览
   sinapis ios capture-originals --vm DIR --apfs-helper EXE --directory DIR
   sinapis ios stage-graphics --image APFS --resources ZIP --apfs-helper EXE --directory DIR [--signer EXE] [--payload BASE.json]
   sinapis ios stage-agent --resources ZIP --originals DIR --output NEW.json [--payload BASE.json] [--apfs-helper EXE]
-  sinapis ios extract-cryptex --kind app|system --image APFS --apfs-helper EXE --output BULK.json [--stream] [--sha256 HEX] [--payload BASE.json]
+  sinapis ios extract-cryptex --kind app|system --image APFS --apfs-helper EXE --output BULK.json [--stream|--zstd] [--sha256 HEX] [--payload BASE.json] [--replace-link TARGET]
   sinapis ios prepare-guest --payload BULK.json --originals DIR --firmware-helper EXE --donor IM4P --output PAYLOAD.json [--apfs-helper EXE]
   sinapis ios health [--endpoint vsock://3:1339] [--timeout 15s]
   sinapis ios install [--endpoint ...] [--launch] [--timeout 10m] FILE.ipa

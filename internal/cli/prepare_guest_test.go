@@ -111,6 +111,7 @@ func TestExtractCryptexCLIValidatesBeforeHelper(t *testing.T) {
 	t.Chdir(t.TempDir())
 	flags := []string{"--image", "raw", "--apfs-helper", "absent", "--output", "new.json"}
 	for _, extra := range [][]string{{}, {"--kind", "invalid"}, {"--kind", "system", "--sha256", "bad"},
+		{"--kind", "app", "--zstd", "--stream"},
 		{"--kind", "app", "--timeout", "0"}, {"--kind", "app", "extra"}} {
 		if err := run(append(flags, extra...)...); err == nil {
 			t.Fatal("invalid flags accepted", extra)

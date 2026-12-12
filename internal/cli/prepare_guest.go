@@ -165,6 +165,7 @@ func runExtractCryptex(ctx context.Context, args []string, out, errOut io.Writer
 	f.StringVar(&o.Kind, "kind", "", "23G90 镜像类型：app 或 system")
 	f.StringVar(&o.Image, "image", "", "只读 APFS 镜像，不接受 AEA 容器")
 	f.BoolVar(&o.Stream, "stream", false, "通过同卷硬链接直接读取镜像，不展开文件树")
+	f.BoolVar(&o.Zstd, "zstd", false, "逐文件压缩大文件，安装时直接解压，不能与 --stream 同用")
 	f.StringVar(&o.Helper, "apfs-helper", "", "支持目录读取的 sinapis-apfs")
 	f.StringVar(&o.Output, "output", "", "新基础清单文件")
 	f.StringVar(&o.SHA256, "sha256", "", "额外核对原始 APFS 的 SHA-256（两种镜像均内置摘要）")

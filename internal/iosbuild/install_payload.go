@@ -12,7 +12,10 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // GuestFile describes a prepared, signed CFW file. PreviousSHA256 binds a
@@ -20,6 +23,7 @@ import (
 type GuestFile struct {
 	Source         string `json:"source"`
 	APFSPath       string `json:"apfs_path,omitempty"`
+	ZstdBytes      int64  `json:"zstd_bytes,omitempty"`
 	Target         string `json:"target"`
 	SHA256         string `json:"sha256"`
 	PreviousSHA256 string `json:"previous_sha256,omitempty"`
@@ -61,8 +65,9 @@ func validHash(value string) bool {
 // GuestSources holds a payload directory and optional caller-verified,
 // read-only APFS sessions. Only the caller can register an image source.
 type GuestSources struct {
-	root   *os.Root
-	Images map[string]*APFSImage
+	root        *os.Root
+	Images      map[string]*APFSImage
+	idleDecoder atomic.Pointer[zstd.Decoder]
 }
 
 func OpenGuestSources(directory string) (*GuestSources, error) {
@@ -77,6 +82,9 @@ func OpenGuestSources(directory string) (*GuestSources, error) {
 }
 
 func (s *GuestSources) Close() error {
+	if d := s.idleDecoder.Swap(nil); d != nil {
+		d.Close()
+	}
 	err := s.root.Close()
 	for _, img := range s.Images {
 		err = errors.Join(err, img.Close())
@@ -89,6 +97,14 @@ func (s *GuestSources) Read(ctx context.Context, file GuestFile, consume func(io
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	stored := file.Bytes
+	if file.ZstdBytes != 0 {
+		if file.APFSPath != "" || file.Bytes <= 0 || file.Bytes > 8<<30 ||
+			file.ZstdBytes < 0 || file.ZstdBytes > file.Bytes+file.Bytes/128+1024 {
+			return fmt.Errorf("invalid compressed CFW source: %s", file.Source)
+		}
+		stored = file.ZstdBytes
+	}
 	if file.APFSPath != "" {
 		img := s.Images[file.Source]
 		if img == nil || img.writable {
@@ -98,14 +114,52 @@ func (s *GuestSources) Read(ctx context.Context, file GuestFile, consume func(io
 	}
 	name := filepath.FromSlash(file.Source)
 	info, err := s.root.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() != file.Bytes {
+	if err != nil || !info.Mode().IsRegular() || info.Size() != stored {
 		return fmt.Errorf("CFW source missing or changed: %s", file.Source)
 	}
 	f, err := s.root.Open(name)
 	if err != nil {
 		return err
 	}
+	if file.ZstdBytes != 0 {
+		return errors.Join(s.readZstdSource(ctx, f, file.Bytes, consume), f.Close())
+	}
 	return errors.Join(consume(f), f.Close())
+}
+
+func (s *GuestSources) readZstdSource(ctx context.Context, src io.Reader, size int64, consume func(io.Reader) error) error {
+	// Reuse one window per session without sharing a decoder between reads
+	// or holding a lock across a potentially slow upload callback.
+	d := s.idleDecoder.Swap(nil)
+	if d == nil {
+		var err error
+		d, err = zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(2<<20), zstd.WithDecoderLowmem(true))
+		if err != nil {
+			return err
+		}
+	}
+	defer func() {
+		if d.Reset(nil) != nil || !s.idleDecoder.CompareAndSwap(nil, d) {
+			d.Close()
+		}
+	}()
+	if err := d.Reset(&contextReader{ctx: ctx, r: src}); err != nil {
+		return err
+	}
+	r := &io.LimitedReader{R: d, N: size}
+	if err := consume(r); err != nil {
+		return err
+	}
+	if r.N != 0 {
+		return io.ErrUnexpectedEOF
+	}
+	// A fixed-length upload can finish before the frame checksum is read.
+	// Demand EOF so corrupt trailers and extra decoded bytes fail the upload.
+	var extra [1]byte
+	if n, err := d.Read(extra[:]); n != 0 || err != io.EOF {
+		return errors.Join(errors.New("invalid compressed CFW trailer or length"), err)
+	}
+	return ctx.Err()
 }
 
 // CheckGuestFiles validates all local files before a guest is modified.

@@ -15,11 +15,12 @@ import (
 
 	"github.com/Kuddev/sinapis/internal/host"
 	"github.com/Kuddev/sinapis/internal/iosbuild"
+	"github.com/klauspost/compress/zstd"
 )
 
 type CryptexExtractionOptions struct {
 	Kind, Image, SHA256, Helper, Output, BaseManifest, ReplaceLink string
-	Stream                                                         bool
+	Stream, Zstd                                                   bool
 }
 
 type CryptexExtractionResult struct {
@@ -28,6 +29,7 @@ type CryptexExtractionResult struct {
 	Record      string `json:"record"`
 	Files       int    `json:"files"`
 	Bytes       int64  `json:"bytes"`
+	StoredBytes int64  `json:"stored_bytes,omitempty"`
 	Directories int    `json:"directories"`
 	Aliases     int    `json:"aliases"`
 }
@@ -87,6 +89,9 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 	if err != nil {
 		return empty, err
 	}
+	if o.Stream && o.Zstd {
+		return empty, errors.New("--zstd 与 --stream 不能同时使用")
+	}
 	if !absolute(o.Helper) || !absolute(o.Image) || !absolute(o.Output) ||
 		!utf8.ValidString(o.ReplaceLink) || len(o.ReplaceLink) > 4096 || strings.ContainsAny(o.ReplaceLink, "\x00\r\n") {
 		return empty, errors.New("Cryptex 需要绝对路径和有效的原链接目标")
@@ -103,7 +108,7 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 		return empty, err
 	}
 	space := uint64(16 << 20)
-	if !o.Stream {
+	if !o.Stream && !o.Zstd {
 		space += uint64(v.contentBytes)
 	}
 	if err := host.RequireDiskBytes(dir, space); err != nil {
@@ -134,7 +139,7 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 	}
 	previous := len(p.Files)
 	dirs, aliases := len(p.Directories), len(p.Aliases)
-	modes, copyErr := v.extract(ctx, img, stage, &p, o.ReplaceLink, o.Stream)
+	modes, copyErr := v.extract(ctx, img, stage, &p, o)
 	if err := errors.Join(copyErr, img.Close()); err != nil {
 		return empty, err
 	}
@@ -163,8 +168,18 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 		return empty, err
 	}
 	published = true
+	var stored int64
+	if o.Zstd {
+		for _, f := range p.Files[previous:] {
+			if f.ZstdBytes > 0 {
+				stored += f.ZstdBytes
+			} else {
+				stored += f.Bytes
+			}
+		}
+	}
 	return CryptexExtractionResult{Manifest: o.Output, Record: record, Volume: volume, Files: len(p.Files) - previous,
-		Bytes: v.contentBytes, Directories: len(p.Directories) - dirs, Aliases: len(p.Aliases) - aliases}, nil
+		Bytes: v.contentBytes, StoredBytes: stored, Directories: len(p.Directories) - dirs, Aliases: len(p.Aliases) - aliases}, nil
 }
 
 type cryptexReader interface {
@@ -173,9 +188,29 @@ type cryptexReader interface {
 	ReadFile(context.Context, string, io.Writer, int64) (int64, error)
 }
 
-func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage string, p *InstallPayload, replace string, stream bool) (map[string]uint32, error) {
+// Compressed size isn't known in advance. Reserve space for the next chunk
+// plus metadata rather than the full uncompressed volume.
+type cryptexOutput struct {
+	dir       string
+	file      *os.File
+	remaining int
+}
+
+func (w *cryptexOutput) Write(p []byte) (int, error) {
+	if len(p) > w.remaining {
+		w.remaining = max(16<<20, len(p))
+		if err := host.RequireDiskBytes(w.dir, uint64(w.remaining)+(16<<20)); err != nil {
+			return 0, err
+		}
+	}
+	n, err := w.file.Write(p)
+	w.remaining -= n
+	return n, err
+}
+
+func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage string, p *InstallPayload, o CryptexExtractionOptions) (map[string]uint32, error) {
 	first := len(p.Files)
-	modes, err := v.plan(ctx, img, filepath.Base(stage), p, replace)
+	modes, err := v.plan(ctx, img, filepath.Base(stage), p, o.ReplaceLink)
 	if err != nil {
 		return nil, err
 	}
@@ -184,13 +219,22 @@ func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage str
 		return nil, err
 	}
 	defer root.Close()
+	var encoder *zstd.Encoder
+	destFile := &cryptexOutput{dir: stage}
+	if o.Zstd {
+		encoder, err = zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(2<<20), zstd.WithEncoderCRC(true))
+		if err != nil {
+			return nil, err
+		}
+	}
 	for i := first; i < len(p.Files); i++ {
 		f := &p.Files[i]
 		member := strings.TrimPrefix(f.Target, v.target)
 		h := sha256.New()
 		var dest io.Writer = h
 		var out *os.File
-		if stream {
+		compress := o.Zstd && f.Bytes >= 64<<10
+		if o.Stream {
 			f.Source = path.Join(filepath.Base(stage), "volume.apfs")
 			f.APFSPath = member
 		} else {
@@ -198,9 +242,24 @@ func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage str
 			if err != nil {
 				return nil, err
 			}
-			dest = io.MultiWriter(out, h)
+			var sink io.Writer = out
+			if o.Zstd {
+				destFile.file = out
+				sink = destFile
+				if compress {
+					encoder.Reset(sink)
+					sink = encoder
+				}
+			}
+			dest = io.MultiWriter(sink, h)
 		}
 		n, readErr := img.ReadFile(ctx, member, dest, f.Bytes)
+		if compress {
+			readErr = errors.Join(readErr, encoder.Close())
+			if readErr == nil {
+				f.ZstdBytes, readErr = out.Seek(0, io.SeekCurrent)
+			}
+		}
 		if out != nil {
 			readErr = errors.Join(readErr, out.Sync(), out.Close())
 		}

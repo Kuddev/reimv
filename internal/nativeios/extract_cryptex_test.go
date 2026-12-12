@@ -1,6 +1,7 @@
 package nativeios
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -53,7 +54,7 @@ func TestCryptexVolumePreservesGuestNamesModesAndAliases(t *testing.T) {
 				cancel()
 			}
 			stage := t.TempDir()
-			modes, err := v.extract(ctx, img, stage, &p, "old-target", false)
+			modes, err := v.extract(ctx, img, stage, &p, CryptexExtractionOptions{ReplaceLink: "old-target"})
 			if test != "ok" {
 				if err == nil || test == "cancel" && !errors.Is(err, context.Canceled) {
 					t.Fatal("invalid result", err)
@@ -76,6 +77,31 @@ func TestCryptexVolumePreservesGuestNamesModesAndAliases(t *testing.T) {
 				t.Fatal(entries, err)
 			}
 		})
+	}
+}
+
+func TestCryptexZstdMembers(t *testing.T) {
+	img := cryptexFixtureReader{newMemAPFSVolume(), map[string][]iosbuild.RemoteFile{}}
+	data := [][]byte{bytes.Repeat([]byte("cache"), 700000), nil, []byte("plain"), bytes.Repeat([]byte("b"), 64<<10)}
+	v := cryptexVolume{target: "/mnt1/System/Cryptexes/OS", files: len(data)}
+	for i, name := range []string{"cache", "empty", "tiny", "other"} {
+		img.tree["/"] = append(img.tree["/"], iosbuild.RemoteFile{Name: name, Mode: 0100755, Size: uint64(len(data[i]))})
+		img.files["/"+name] = data[i]
+		v.contentBytes += int64(len(data[i]))
+	}
+	stage := t.TempDir()
+	var p InstallPayload
+	if _, err := v.extract(t.Context(), img, stage, &p, CryptexExtractionOptions{Zstd: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPayloadSources(t.Context(), filepath.Dir(stage), p, ""); err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range p.Files {
+		h := sha256.Sum256(data[i])
+		if f.SHA256 != hex.EncodeToString(h[:]) || f.APFSPath != "" || f.Bytes != int64(len(data[i])) || (f.ZstdBytes > 0) != (i == 0 || i == 3) || f.ZstdBytes > f.Bytes {
+			t.Fatal(f)
+		}
 	}
 }
 
@@ -250,11 +276,12 @@ func TestCryptexAppOSMergePublishesOnce(t *testing.T) {
 
 // Optional integration with a private 23G90 AppOS and a disposable blank APFS copy.
 func TestCryptexAppOSOfflineRoundTrip(t *testing.T) {
-	t.Run("expanded", func(t *testing.T) { cryptexRoundTrip(t, false) })
-	t.Run("stream", func(t *testing.T) { cryptexRoundTrip(t, true) })
+	t.Run("expanded", func(t *testing.T) { cryptexRoundTrip(t, false, false) })
+	t.Run("stream", func(t *testing.T) { cryptexRoundTrip(t, true, false) })
+	t.Run("zstd", func(t *testing.T) { cryptexRoundTrip(t, false, true) })
 }
 
-func cryptexRoundTrip(t *testing.T, stream bool) {
+func cryptexRoundTrip(t *testing.T, stream, compress bool) {
 	helper, image, fixture := os.Getenv("SINAPIS_TEST_APFS_HELPER"), os.Getenv("SINAPIS_TEST_APPOS"), os.Getenv("SINAPIS_TEST_APFS_IMAGE")
 	if helper == "" || image == "" || fixture == "" {
 		t.Skip("requires SINAPIS_TEST_APFS_HELPER, SINAPIS_TEST_APPOS and a blank SINAPIS_TEST_APFS_IMAGE")
@@ -270,7 +297,7 @@ func cryptexRoundTrip(t *testing.T, stream bool) {
 			t.Fatal(err)
 		}
 	}
-	o := CryptexExtractionOptions{Kind: "app", Helper: helper, Image: image, Output: filepath.Join(dir, "app.json"), Stream: stream}
+	o := CryptexExtractionOptions{Kind: "app", Helper: helper, Image: image, Output: filepath.Join(dir, "app.json"), Stream: stream, Zstd: compress}
 	start := time.Now()
 	got, err := ExtractCryptex(ctx, o)
 	if err != nil {
@@ -279,7 +306,10 @@ func cryptexRoundTrip(t *testing.T, stream bool) {
 	if got.Files != 1097 || got.Directories != 148 || got.Bytes != 12175619 || got.Aliases != 0 {
 		t.Fatal(got)
 	}
-	t.Log("extract + verify", time.Since(start))
+	if compress && (got.StoredBytes <= 0 || got.StoredBytes >= got.Bytes || got.Volume != "") {
+		t.Fatal(got)
+	}
+	t.Log("extract + verify", time.Since(start), "stored bytes", got.StoredBytes)
 	var p InstallPayload
 	if err := readJSONLimit(got.Manifest, &p, 32<<20); err != nil {
 		t.Fatal(err)

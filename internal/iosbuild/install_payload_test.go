@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 type payloadFS struct {
@@ -91,6 +93,100 @@ func (f *payloadFS) Run(_ context.Context, p string, args ...string) ([]byte, er
 		return nil, errors.New("unexpected guest command")
 	}
 	return nil, nil
+}
+
+func TestGuestZstdInstallAndRetry(t *testing.T) {
+	dir := t.TempDir()
+	original := bytes.Repeat([]byte("cache-data"), 500000)
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(2<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed := enc.EncodeAll(original, nil)
+	if err := enc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	file := GuestFile{Source: "cache", Target: "/mnt1/cache", Bytes: int64(len(original)), ZstdBytes: int64(len(packed)), SHA256: payloadHash(original), Mode: 0755}
+	write := func(data []byte) {
+		if err := os.WriteFile(filepath.Join(dir, file.Source), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(packed)
+	sources, err := OpenGuestSources(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sources.Close()
+	if err := sources.readZstdSource(t.Context(), bytes.NewReader(packed), file.Bytes, func(r io.Reader) error {
+		_, err := io.CopyN(io.Discard, r, file.Bytes-1)
+		return err
+	}); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal("short consumer", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := sources.readZstdSource(ctx, bytes.NewReader(packed), file.Bytes, func(r io.Reader) error {
+		cancel()
+		_, err := io.Copy(io.Discard, r)
+		return err
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation", err)
+	}
+	fs := &payloadFS{data: map[string][]byte{}, mode: map[string]uint32{"/mnt1": 0040755}}
+	for range 2 {
+		if err := InstallGuestFiles(t.Context(), dir, []GuestFile{file}, fs, fs, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fs.writes != 1 || !bytes.Equal(fs.data[file.Target], original) || fs.mode[file.Target] != 0100755 {
+		t.Fatal("compressed install or retry failed", fs.writes)
+	}
+	for _, tc := range []string{"short", "long", "checksum", "cut", "trailing", "wrong-size", "negative", "mixed", "hash"} {
+		t.Run(tc, func(t *testing.T) {
+			data := bytes.Clone(packed)
+			f := file
+			switch tc {
+			case "short":
+				f.Bytes--
+			case "long":
+				f.Bytes++
+			case "checksum":
+				data[len(data)-1] ^= 1
+			case "cut":
+				data = data[:len(data)-1]
+				f.ZstdBytes--
+			case "trailing":
+				data = append(data, packed...)
+				f.ZstdBytes *= 2
+			case "wrong-size":
+				f.ZstdBytes++
+			case "negative":
+				f.ZstdBytes = -1
+			case "mixed":
+				f.APFSPath = "/cache"
+			case "hash":
+				f.SHA256 = payloadHash(nil)
+			}
+			write(data)
+			if err := sources.Check(t.Context(), []GuestFile{f}); err == nil {
+				t.Fatal("invalid compressed file accepted")
+			}
+		})
+	}
+	write(packed)
+	results := make(chan error, 4)
+	for range cap(results) {
+		go func() { results <- sources.Check(t.Context(), []GuestFile{file}) }()
+	}
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	if err := sources.Close(); err != nil || sources.idleDecoder.Load() != nil {
+		t.Fatal("closing session", err)
+	}
 }
 
 func TestGuestMixedImageAndLocalSources(t *testing.T) {

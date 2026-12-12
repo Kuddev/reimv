@@ -126,6 +126,22 @@ Set the test temporary directory on the same filesystem as the raw image
 to run `TestCryptexSystemOSStream`, which decodes and checks all 2,100 files
 twice, including the large compressed dyld cache shards.
 
+## Independent compressed sources
+
+`ios extract-cryptex --zstd` compresses each regular file of at least 64 KiB
+into its own checksummed Zstandard frame with a 2 MiB window. Smaller files
+remain plain. Extraction checks free space incrementally and verifies decoded
+content before publishing the new manifest. The raw APFS image remains
+untouched; the compressed output has no hard link back to it.
+
+The optional `zstd_bytes` field is the exact stored length and cannot be
+combined with `apfs_path`. The existing `bytes` and `sha256` fields always
+describe the original guest bytes. Validation, offline installation and SFTP
+use the same bounded reader. It requires full consumption, a valid trailer
+and no extra decoded bytes. Each source session retains at most one idle
+decoder, so concurrent transfers never share a mutable decoding window.
+No other member needs to be decoded to retry an individual upload.
+
 ## Staging the graphics driver
 
 `ios stage-graphics` uses only local files. For cloudOS 26.4 the pinned
