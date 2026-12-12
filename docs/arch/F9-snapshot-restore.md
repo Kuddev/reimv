@@ -1,12 +1,55 @@
 # F9: snapshot and fork contract
 
-The native iOS core currently supports QMP pause/resume of a live process.
-`apple-gfx` blocks full migration, and the native vsock device also requires a
-versioned migration implementation before a full snapshot is available. The
-engine declares full-state save/restore unavailable. Pausing keeps guest RAM
-allocated; it is not a disk-backed suspend image.
+The native iOS core supports QMP pause/resume. Pausing keeps RAM allocated.
+Apple-GFX and native vsock have migration patches. A full restore still
+requires a compatible engine, migratable devices and snapshot support on
+every writable drive. The stock iOS layout includes writable raw storage;
+its manifest does not enable warm start.
 
-A future full snapshot must capture guest-visible GPU registers, MMIO state,
+## Warm slots
+
+On a compatible running QEMU VM, use a slot from 1 to 8. These commands
+operate on the QEMU inventory, so no host index can outlive a disk rollback.
+Saving an occupied slot fails. Restore and start roll back disk and RAM.
+
+```sh
+sinapis vm snapshot create --warm-slot 1 VM_ID
+sinapis vm snapshot list --live VM_ID
+sinapis vm snapshot restore --warm-slot 1 VM_ID
+sinapis vm stop VM_ID
+sinapis vm start --warm-slot 1 VM_ID
+sinapis vm snapshot delete --warm-slot 1 VM_ID
+```
+
+Start passes the tag directly to QEMU before guest execution. A missing
+tag or incompatible image fails startup. The start response confirms
+process creation; guest readiness is reported separately.
+
+## Linked cold clones
+
+Stop the native source. Choose an unused destination on the same filesystem.
+The source snapshot must use a single relative raw backing file, `Disk.img`.
+
+```sh
+sinapis vm snapshot create --directory SOURCE --runtime RUNTIME --name ready
+sinapis vm snapshot clone --directory SOURCE --runtime RUNTIME --name ready --target CLONE
+sinapis vm create --directory CLONE --runtime RUNTIME --name lab --cid 42
+sinapis vm snapshot restore --directory CLONE --name clean
+```
+
+Register the new bundle with its own unused CID and matching hardware.
+Stop the clone before resetting it. Clone creation checks the saved overlay
+SHA-256, so its verification time scales with that overlay, not virtual disk
+capacity. Only the raw base and saved qcow2 parent are hard-linked. Keep
+both immutable; do not run offline tools against either shared file.
+Deleting the source snapshot unlinks its name without invalidating the clone.
+The clone has private boot state, an independent qcow2 leaf and a `clean`
+reset point. Reset restores this small leaf and sidecars. It does not
+transfer live RAM or QEMU snapshot tags into the new leaf.
+
+## Migration invariants
+
+A full snapshot must capture guest-visible GPU registers, MMIO state,
 interrupt masks/pending interrupts, command queue heads/tails, fences and resource
 identities. At a quiescent boundary it must drain submitted host work, record the
 completed fence values, pin guest memory mappings and serialize guest resources.

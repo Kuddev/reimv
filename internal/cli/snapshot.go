@@ -16,7 +16,7 @@ import (
 
 func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("用法：sinapis vm snapshot create|list|restore|delete [--directory BUNDLE | VM_ID] [--name NAME]")
+		return errors.New("用法：sinapis vm snapshot create|list|restore|delete|clone [--directory BUNDLE | VM_ID] [--name NAME | --warm-slot N]")
 	}
 	sub := args[0]
 	flags := flag.NewFlagSet("vm snapshot "+sub, flag.ContinueOnError)
@@ -24,6 +24,7 @@ func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) er
 	root := flags.String("data-dir", "", "资料库与 daemon 数据目录")
 	noStart := flags.Bool("no-start", false, "只连接已有 daemon，不自动启动")
 	directory := flags.String("directory", "", "已停止的 iOS VM bundle 目录")
+	target := flags.String("target", "", "同卷的新原生克隆目录，基线硬链接共享，只写独立叠层")
 	live := flags.Bool("live", false, "要求使用正在运行或已暂停设备的 QMP 热快照")
 	slot := flags.String("warm-slot", "", "运行态预热快照池槽位 1 至 8，代替 --name")
 	runtimeDir := flags.String("runtime", "", "包含 qemu-img 的引擎运行时目录（可选）")
@@ -33,6 +34,19 @@ func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) er
 			return nil
 		}
 		return err
+	}
+	if sub == "clone" {
+		if *directory == "" || *target == "" || *live || *slot != "" || flags.NArg() != 0 {
+			return errors.New("用法：vm snapshot clone --directory BUNDLE --name NAME --target NEW_BUNDLE")
+		}
+		reset, err := vm.CloneSnapshot(ctx, *directory, *name, *target, vm.SnapshotOptions{RuntimeDir: *runtimeDir})
+		if err != nil {
+			return err
+		}
+		return encode(out, reset)
+	}
+	if *target != "" {
+		return errors.New("--target 仅用于克隆")
 	}
 	switch sub {
 	case "create", "list", "restore", "delete":

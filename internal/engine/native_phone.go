@@ -259,6 +259,11 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 		rootDisk = filepath.Join(spec.Directory, "Disk.qcow2")
 		format = "qcow2"
 		readOnly = ",readonly=on"
+	} else if _, err := os.Lstat(filepath.Join(spec.Directory, vm.CloneBase)); !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("克隆设备缺少独立写层，拒绝写入共享基线")
+	}
+	if err := checkWritableDisk(rootDisk); err != nil {
+		return nil, err
 	}
 	args = append(args, "-drive", "file="+disk+",if=pflash,format=raw,file.locking=off"+readOnly, "-drive", "file="+rootDisk+",if=none,id=root-pci,format="+format+",file.locking=off,cache=writeback,aio=threads")
 	if sep := filepath.Join(spec.Directory, "SEPStorage"); regular(sep) == nil {
