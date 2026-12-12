@@ -58,6 +58,38 @@ func requireSpace(directory string, minimum uint64, label string) error {
 	return fmt.Errorf("无法读取 %s 所在分区的可用空间，请检查路径和访问权限", directory)
 }
 
+// SameVolume accounts for combined allocations even before the destination
+// directories exist. Device IDs follow mount points and directory junctions.
+func SameVolume(a, b string) (bool, error) {
+	left, err := volumeID(existingDirectory(a))
+	if err != nil {
+		return false, err
+	}
+	right, err := volumeID(existingDirectory(b))
+	return left == right, err
+}
+
+func existingDirectory(directory string) string {
+	directory, _ = filepath.Abs(directory)
+	for {
+		if _, err := os.Stat(directory); !os.IsNotExist(err) {
+			return directory
+		}
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			return directory
+		}
+		directory = parent
+	}
+}
+
+// The wizard has not selected a firmware source or VM volume yet. The
+// provisioner checks the final allocation plan against both destinations.
+func preparationDisk(free uint64) Check {
+	return Check{Name: "可用磁盘", Resource: "disk", Bytes: free, Available: free >= 80<<30, Blocking: free < 30<<30,
+		Detail: fmt.Sprintf("数据位置所在分区可用 %.1f GiB；新建向导至少需要 30 GiB，所需总量按固件和设备位置核算，建议预留 80 GiB", float64(free)/(1<<30))}
+}
+
 // InspectDirectory checks the filesystem actually selected for VM storage.
 func InspectDirectory(directory string) Report {
 	r := Report{OS: runtime.GOOS, Arch: runtime.GOARCH}
@@ -67,25 +99,13 @@ func InspectDirectory(directory string) Report {
 	if directory == "" {
 		directory, _ = os.UserHomeDir()
 	}
-	directory, _ = filepath.Abs(directory)
-	for {
-		if info, err := os.Stat(directory); err == nil && info.IsDir() {
-			break
-		}
-		parent := filepath.Dir(directory)
-		if parent == directory {
-			break
-		}
-		directory = parent
-	}
-	r.Checks = append(r.Checks, platformChecks(directory)...)
+	r.Checks = append(r.Checks, platformChecks(existingDirectory(directory))...)
 	for i := range r.Checks {
 		c := &r.Checks[i]
 		if c.Resource == "memory" {
 			c.Blocking = c.Bytes < 6<<30
 			c.Fix = "关闭其他高内存程序；设备内存与宿主预留量在启动前再次检查。"
 		} else if c.Resource == "disk" {
-			c.Blocking = c.Bytes < 60<<30
 			c.Fix = "在设置中选择空间充足的数据位置，或清理该分区后重新检测。"
 		}
 		if c.State == "" {

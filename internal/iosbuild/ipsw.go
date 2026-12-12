@@ -42,6 +42,15 @@ type buildManifest struct {
 // not authenticate Apple's restore ticket or treat a computed local hash as an
 // official checksum. expectedBoard can be vphone600ap for the selected cloudOS.
 func InspectIPSW(filename, expectedProduct, expectedBoard string) (FirmwareInfo, error) {
+	return inspectIPSW(filename, expectedProduct, expectedBoard, nil)
+}
+
+// InspectCloudOSForMerge reports the bytes ExtractCloudOSForMerge would write.
+func InspectCloudOSForMerge(filename string) (FirmwareInfo, error) {
+	return inspectIPSW(filename, "", "vphone600ap", CloudOSMergeMatcher)
+}
+
+func inspectIPSW(filename, expectedProduct, expectedBoard string, match func(string) bool) (FirmwareInfo, error) {
 	var info FirmwareInfo
 	f, err := os.Open(filename)
 	if err != nil {
@@ -59,12 +68,13 @@ func InspectIPSW(filename, expectedProduct, expectedBoard string) (FirmwareInfo,
 	if err != nil {
 		return info, err
 	}
-	return inspectArchive(reader, stat.Size(), expectedProduct, expectedBoard)
+	return inspectArchive(reader, stat.Size(), expectedProduct, expectedBoard, match)
 }
 
-func inspectArchive(reader *zip.Reader, archiveBytes int64, expectedProduct, expectedBoard string) (FirmwareInfo, error) {
+func inspectArchive(reader *zip.Reader, archiveBytes int64, expectedProduct, expectedBoard string, match func(string) bool) (FirmwareInfo, error) {
 	info := FirmwareInfo{ArchiveBytes: archiveBytes}
 	seen := map[string]bool{}
+	var expanded uint64
 	var manifest *zip.File
 	for _, entry := range reader.File {
 		if err := safeArchiveName(entry.Name); err != nil {
@@ -78,10 +88,13 @@ func inspectArchive(reader *zip.Reader, archiveBytes int64, expectedProduct, exp
 		if entry.Mode()&os.ModeSymlink != 0 || (!entry.Mode().IsRegular() && !entry.FileInfo().IsDir()) {
 			return info, fmt.Errorf("IPSW 包含非普通条目：%s", entry.Name)
 		}
-		if entry.UncompressedSize64 > 128<<30 || info.ExpandedBytes > 128<<30-int64(entry.UncompressedSize64) {
+		if entry.UncompressedSize64 > 128<<30-expanded {
 			return info, errors.New("IPSW 解包后超过 128 GiB")
 		}
-		info.ExpandedBytes += int64(entry.UncompressedSize64)
+		expanded += entry.UncompressedSize64
+		if match == nil || match(entry.Name) && !entry.FileInfo().IsDir() {
+			info.ExpandedBytes += int64(entry.UncompressedSize64)
+		}
 		if entry.Name == "BuildManifest.plist" {
 			manifest = entry
 		}
@@ -201,17 +214,9 @@ func extractIPSW(ctx context.Context, filename, destination, expectedProduct, ex
 	if err != nil {
 		return result, err
 	}
-	info, err := inspectArchive(reader, stat.Size(), expectedProduct, expectedBoard)
+	info, err := inspectArchive(reader, stat.Size(), expectedProduct, expectedBoard, match)
 	if err != nil {
 		return result, err
-	}
-	if match != nil {
-		info.ExpandedBytes = 0
-		for _, entry := range reader.File {
-			if match(entry.Name) && !entry.FileInfo().IsDir() {
-				info.ExpandedBytes += int64(entry.UncompressedSize64)
-			}
-		}
 	}
 	if err = os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
 		return result, err

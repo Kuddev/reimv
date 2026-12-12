@@ -17,6 +17,7 @@ import (
 
 	"github.com/Kuddev/sinapis/internal/catalog"
 	"github.com/Kuddev/sinapis/internal/engine"
+	"github.com/Kuddev/sinapis/internal/host"
 	"github.com/Kuddev/sinapis/internal/iosbuild"
 	"github.com/Kuddev/sinapis/internal/nativecomponents"
 	"github.com/Kuddev/sinapis/internal/provision"
@@ -158,6 +159,101 @@ func TestNativePreparationExecutesFirmwareAndWaitsForRestore(t *testing.T) {
 	}
 	if body, err := os.ReadFile(filepath.Join(firmware, "iPhone_Restore", "fixture-root.dmg.aea")); err != nil || string(body) != "root filesystem" {
 		t.Fatal("missing iPhone root filesystem", err)
+	}
+}
+
+func TestRestoreSpaceBySource(t *testing.T) {
+	d, _, r, local := fixture(t)
+	_, _, _, prepared := preparedFixture(t)
+	v, err := catalog.Resolve("ios", "linux", "amd64", local.Model, local.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	online := local
+	online.IPhone, online.CloudOS = Image{URL: v.URL}, Image{URL: v.PCC.URL}
+	unknown := online
+	unknown.CloudOS.URL += "/other"
+	other := local
+	other.Version = "26.6.3"
+	for _, tc := range []struct {
+		name         string
+		input        Inputs
+		data, device uint64
+	}{
+		{"prepared", prepared, 24, 20},
+		{"local", local, 25, 20},
+		{"catalog", online, 47, 20},
+		{"unknown source", unknown, 60, 25},
+		{"other version", other, 60, 25},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := map[string]uint64{}
+			d.CheckSpace = func(dir string, gib uint64) error {
+				got[dir] = gib
+				return nil
+			}
+			if err := d.checkSpace(r, tc.input); err != nil || got[d.Root] != tc.data || got[r.Request.Directory] != tc.device {
+				t.Fatalf("space checks: %v, err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestRestoreSpaceUnknownPreparedCloudBuild(t *testing.T) {
+	_, _, _, p := preparedFixture(t)
+	manifest := filepath.Join(p.PreparedRestore, "BuildManifest.plist")
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if _, err := plist.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["ProductBuildVersion"] = "unknown"
+	raw, err = plist.Marshal(fields, plist.BinaryFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, manifest, raw)
+	if data, vm, measured, err := restoreSpace(p); err != nil || measured || data != 60 || vm != 25 {
+		t.Fatalf("unmeasured donor admitted: %d %d %t %v", data, vm, measured, err)
+	}
+}
+
+func TestRestoreSpaceRefusesBeforeCreatingVM(t *testing.T) {
+	d, _, r, _ := fixture(t)
+	low := errors.New("insufficient space")
+	d.CheckSpace = func(dir string, gib uint64) error {
+		if dir == d.Root && gib > 24 {
+			return low
+		}
+		return nil
+	}
+	if err := d.RunStep(t.Context(), r, "engine", nil); !errors.Is(err, low) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(r.Request.Directory); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("allocated VM before space check", err)
+	}
+}
+
+func TestRestoreSpaceSplitVolumes(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires a separate tmpfs")
+	}
+	d, _, r, p := fixture(t)
+	if same, err := host.SameVolume(d.Root, "/dev/shm"); err != nil || same {
+		t.Skip("no separate tmpfs")
+	}
+	r.Request.Directory = filepath.Join("/dev/shm", "sinapis-budget", r.Task.ID)
+	got := map[string]uint64{}
+	d.CheckSpace = func(dir string, gib uint64) error {
+		got[dir] = gib
+		return nil
+	}
+	if err := d.checkSpace(r, p); err != nil || got[d.Root] != 5 || got[r.Request.Directory] != 20 {
+		t.Fatalf("split volume requirements: %v, err=%v", got, err)
 	}
 }
 

@@ -257,6 +257,10 @@ func TestObtainUsesRemoteRangeSelectiveExtractionForCloudOS(t *testing.T) {
 		sent, len(archiveBytes), float64(sent)*100/float64(len(archiveBytes)), float64(unusedSize)/(1<<20))
 
 	sum := fmt.Sprintf("%x", sha256.Sum256(archiveBytes))
+	plan, err := iosbuild.InspectCloudOSForMerge(bigZip)
+	if err != nil || plan.ExpandedBytes != receipt.Bytes || plan.ArchiveBytes != int64(len(archiveBytes)) {
+		t.Fatalf("incorrect unpack budget: %+v, %v", plan, err)
+	}
 	local := filepath.Join(tmp, "local")
 	var written, total int64
 	result, err := iosbuild.ExtractCloudOSForMerge(t.Context(), bigZip, local, sum, func(n, size int64) {

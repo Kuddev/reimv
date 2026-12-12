@@ -153,7 +153,7 @@ func strongETag(tag string) bool {
 // Inspect validates product/board metadata directly against the remote ZIP
 // without downloading the full IPSW.
 func (rz *RemoteZIP) Inspect(expectedProduct, expectedBoard string) (FirmwareInfo, error) {
-	return inspectArchive(rz.Reader, rz.Size, expectedProduct, expectedBoard)
+	return inspectArchive(rz.Reader, rz.Size, expectedProduct, expectedBoard, nil)
 }
 
 // ExtractSelected downloads only matching entries directly into destDir,

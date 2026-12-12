@@ -126,7 +126,7 @@ func (d Driver) RunStep(ctx context.Context, r provision.Record, step string, em
 		progress("校验已停机的压缩模板和私有写层空间", 0, 0)
 		return d.cloneTemplate(ctx, r)
 	case "engine":
-		if err := d.checkSpace(r); err != nil {
+		if err := d.checkSpace(r, inputs); err != nil {
 			return err
 		}
 		if inputs.CatalogID != "" {

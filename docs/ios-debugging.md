@@ -43,7 +43,8 @@ Linux 的旧 vphone 适配器可显式使用 `--endpoint vsock://3:1339`。
 
 ## 首次下载到主屏
 
-选用未创建的数据目录、VM 目录和证据目录。数据分区至少空出 60 GiB，VM 分区至少 25 GiB。
+选用未创建的数据目录、VM 目录和证据目录。26.6.2 内置源同分区预检为 47 GiB；
+分区或来源不同，按[置备磁盘预算](../internal/nativeios/README.md#从已有设备快速置备)预留。
 已有宿主工具时可用 `--inputs /path/to/inputs.json` 指定准备清单，iPhone 和 CloudOS 必须从网络下载。
 未指定清单时沿用创建向导的组件与固件来源。
 
