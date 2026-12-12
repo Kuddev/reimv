@@ -22,12 +22,13 @@ const Help = `Sinapis / 芥子 v0.1 开发预览
   sinapis daemon [--data-dir DIR]
   sinapis mcp [--data-dir DIR] [--no-start]
   sinapis vm create --directory BUNDLE --runtime RUNTIME --name NAME [--cid 3]
-  sinapis vm provision --inputs INPUTS.json --directory NEW_BUNDLE --version VERSION
+  sinapis vm provision [--inputs INPUTS.json] [--wait 4h] --directory NEW_BUNDLE --version VERSION
   sinapis vm list|start|stop|log [--data-dir DIR] [VM_ID]
   sinapis vm display-scale --scale 1|2|3 [--stop] [--directory BUNDLE | VM_ID]
   sinapis vm display-stats [--data-dir DIR] [--seconds 30] VM_ID
   sinapis vm snapshot create|list|restore|delete [--name NAME] [--directory BUNDLE | [--live] VM_ID]
-  sinapis task resume|retry|pause|cancel [--data-dir DIR] TASK_ID
+  sinapis task resume|retry [--wait 4h] [--data-dir DIR] TASK_ID
+  sinapis task pause|cancel [--data-dir DIR] TASK_ID
   sinapis task attach-install [--data-dir DIR] --inputs INSTALL.json TASK_ID
   sinapis recipe list
   sinapis runtime fetch [--cache DIR] [--proxy URL] RECIPE

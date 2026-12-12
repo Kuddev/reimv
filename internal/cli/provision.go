@@ -25,6 +25,7 @@ func runProvision(ctx context.Context, args []string, out, errOut io.Writer) err
 	disk := f.Int("disk-gib", 64, "稀疏客体磁盘容量 GiB")
 	cid := f.Uint("cid", 3, "唯一的客体 vsock CID")
 	noStart := f.Bool("no-start", false, "只连接已有 daemon")
+	wait := f.Duration("wait", 0, "等待准备任务结束并输出分步计时，例如 4h")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -49,5 +50,8 @@ func runProvision(ctx context.Context, args []string, out, errOut io.Writer) err
 	client := apiv1.NewClient(*root)
 	client.NoStart = *noStart
 	defer client.Close()
+	if *wait != 0 {
+		return waitPreparation(ctx, client, request, *wait, out, errOut)
+	}
 	return apiClientRun(ctx, client, request, out, errOut)
 }
