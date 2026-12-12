@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent
@@ -57,6 +58,14 @@ def prepare(work):
         for option in ['CONFIG_XFS_FS', 'CONFIG_BTRFS_FS', 'CONFIG_DEBUG_INFO_DWARF4', 'CONFIG_BLK_DEV_NVME']:
             text = text.replace(option+'=y', '# '+option+' is not set')
         config.write_text(text + '\nCONFIG_APFS_FS=y\nCONFIG_LIBCRC32C=y\nCONFIG_ZLIB_INFLATE=y\n', encoding='utf-8')
+    # Both host builds share the same pinned APFS source tree.
+    compression = apfs / 'compress.c'
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        patched = Path(tmp) / 'compress.c'
+        run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-o', patched,
+             '-i', ROOT / 'lkl-decompression.patch'], trees['apfs'])
+        if patched.read_bytes() != compression.read_bytes():
+            patched.replace(compression)
     return kernel
 
 

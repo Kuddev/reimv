@@ -12,8 +12,13 @@ file before creating its replacement, preserving other hard links in stock
 ramdisks. The caller supplies a disposable copy and publishes it only after the
 worker exits successfully and the output is checked.
 
-The implementation is under development. Linux native build and seven APFS
-image checks passed on 2026-12-06; Windows build and image verification are
-pending. Both hosts must pass before the worker enters the component catalog.
+The helper also reads compressed APFS volumes directly for streaming installs.
+`build.py` uses GNU patch to apply `lkl-decompression.patch` to the pinned
+driver for both targets. LKL runs without an MMU: repeatedly requesting
+contiguous 64 KiB blocks can exhaust the kernel's higher-order free pages.
+Each open compressed file instead reuses one host allocation for output,
+decoder scratch and input, protected by the driver's existing file mutex.
+
+Both hosts must pass image verification before the worker enters the component catalog.
 Source pins, the GPL-2.0 licenses and corresponding modified sources accompany
 any distributable build.
