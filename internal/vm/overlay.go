@@ -114,11 +114,19 @@ func (v *OverlayView) Close() {
 	}
 }
 
-func (v *OverlayView) loadMap(ctx context.Context) error {
+type imageExtent struct {
+	Start, Length int64
+	Depth         int
+	Data, Zero    bool
+	Compressed    bool
+	Offset        *int64
+}
+
+func visitOverlayMap(ctx context.Context, dir, tool string, size int64, maxDepth int, visit func(imageExtent) error) error {
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(child, v.tool, "map", "--output=json", "-f", "qcow2", overlayName)
-	cmd.Dir = v.dir
+	cmd := exec.CommandContext(child, tool, "map", "--output=json", "-f", "qcow2", overlayName)
+	cmd.Dir = dir
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -126,47 +134,54 @@ func (v *OverlayView) loadMap(ctx context.Context) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	err = v.decodeMap(json.NewDecoder(out))
+	err = decodeOverlayMap(json.NewDecoder(out), size, maxDepth, visit)
 	if err != nil {
 		cancel()
 	}
 	return errors.Join(err, cmd.Wait(), ctx.Err())
 }
 
-func (v *OverlayView) decodeMap(dec *json.Decoder) error {
+func decodeOverlayMap(dec *json.Decoder, size int64, maxDepth int, visit func(imageExtent) error) error {
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
 		return errors.New("missing qcow2 extent map")
 	}
-	v.extents = nil
 	var end int64
-	for dec.More() {
-		var e struct {
-			Start, Length int64
-			Depth         int
-			Data, Zero    bool
-			Offset        *int64
-		}
+	for count := 0; dec.More(); count++ {
+		var e imageExtent
 		if err := dec.Decode(&e); err != nil {
 			return err
 		}
-		if len(v.extents) >= 1<<20 || e.Start != end || e.Length <= 0 || e.Length > v.size-end || e.Depth < 0 || e.Depth > 1 {
+		if count >= 1<<20 || e.Start != end || e.Length <= 0 || e.Length > size-end || e.Depth < 0 || e.Depth > maxDepth {
 			return errors.New("invalid or excessive qcow2 extent map")
 		}
 		end += e.Length
-		extent := diskExtent{end: end}
+		if err := visit(e); err != nil {
+			return err
+		}
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim(']') || end != size {
+		return errors.New("incomplete qcow2 extent map")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("unexpected data after qcow2 extent map")
+	}
+	return nil
+}
+
+func (v *OverlayView) loadMap(ctx context.Context) error {
+	v.extents = nil
+	return visitOverlayMap(ctx, v.dir, v.tool, v.size, 1, func(e imageExtent) error {
+		extent := diskExtent{end: e.Start + e.Length}
 		if !e.Zero {
 			// Compressed clusters do not expose a linear host offset.
-			if !e.Data || e.Offset == nil || *e.Offset < 0 || *e.Offset > v.original[e.Depth].Size()-e.Length {
+			if !e.Data || e.Compressed || e.Offset == nil || *e.Offset < 0 || *e.Offset > v.original[e.Depth].Size()-e.Length {
 				return fmt.Errorf("unsupported non-linear qcow2 extent at %d", e.Start)
 			}
 			extent.file, extent.offset = v.files[e.Depth], *e.Offset-e.Start
 		}
 		v.extents = append(v.extents, extent)
-	}
-	if tok, err := dec.Token(); err != nil || tok != json.Delim(']') || end != v.size {
-		return errors.New("incomplete qcow2 extent map")
-	}
-	return nil
+		return nil
+	})
 }
 
 func (v *OverlayView) index(off int64) int {

@@ -12,10 +12,28 @@ import (
 	"strings"
 )
 
+type CompactPolicy struct {
+	Codec           string
+	EstimateOnly    bool
+	MinSavingsBytes int64
+}
+
+func (p CompactPolicy) Validate() error {
+	if p.Codec != "" && p.Codec != "zstd" && p.Codec != "zlib" && p.Codec != "sparse" {
+		return errors.New("压缩方式仅支持 zstd、zlib 或 sparse")
+	}
+	if p.MinSavingsBytes < 0 {
+		return errors.New("最小节省字节数不能为负数")
+	}
+	return nil
+}
+
 type CompactResult struct {
-	BeforeBytes int64 `json:"before_bytes"`
-	AfterBytes  int64 `json:"after_bytes"`
-	Replaced    bool  `json:"replaced"`
+	EstimatedSavingsBytes *int64 `json:"estimated_savings_bytes,omitempty"`
+	SkipReason            string `json:"skip_reason,omitempty"`
+	BeforeBytes           int64  `json:"before_bytes"`
+	AfterBytes            int64  `json:"after_bytes"`
+	Replaced              bool   `json:"replaced"`
 }
 
 type compactImage struct {
@@ -82,18 +100,24 @@ func inspectPrivateLayer(ctx context.Context, dir, tool, name string, parent Dis
 	return info.Allocated, err
 }
 
-// CompactDisk holds the same exclusive device lock as Start and cold snapshot
-// operations. Keep both images beside their backing file until atomic commit.
 func CompactDisk(ctx context.Context, dir, codec string, opts SnapshotOptions) (CompactResult, error) {
+	return CompactDiskWithPolicy(ctx, dir, CompactPolicy{Codec: codec}, opts)
+}
+
+// CompactDiskWithPolicy holds the same exclusive device lock as Start and cold
+// snapshots, including during estimation. Keep both images beside their backing
+// file until atomic commit.
+func CompactDiskWithPolicy(ctx context.Context, dir string, policy CompactPolicy, opts SnapshotOptions) (CompactResult, error) {
 	var result CompactResult
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
+	if err := policy.Validate(); err != nil {
+		return result, err
+	}
+	codec := policy.Codec
 	if codec == "" {
 		codec = "zstd"
-	}
-	if codec != "zstd" && codec != "zlib" && codec != "sparse" {
-		return result, errors.New("压缩方式仅支持 zstd、zlib 或 sparse")
 	}
 	if !filepath.IsAbs(dir) {
 		return result, errors.New("需要设备目录的绝对路径")
@@ -133,6 +157,24 @@ func CompactDisk(ctx context.Context, dir, codec string, opts SnapshotOptions) (
 	if err != nil {
 		return result, err
 	}
+	result.BeforeBytes, result.AfterBytes = before, before
+	// The default operation always attempts conversion. Only an explicit
+	// threshold can discard a candidate based on a sample.
+	if policy.EstimateOnly || policy.MinSavingsBytes > 0 {
+		savings, err := estimateCompact(ctx, dir, tool, codec, parent, original, before)
+		if err != nil {
+			return result, err
+		}
+		result.EstimatedSavingsBytes = &savings
+		if policy.EstimateOnly {
+			result.SkipReason = "estimate_only"
+			return result, ctx.Err()
+		}
+		if savings < policy.MinSavingsBytes {
+			result.SkipReason = "estimated_below_minimum"
+			return result, ctx.Err()
+		}
+	}
 	tmp, err := os.CreateTemp(dir, ".compact-*.qcow2")
 	if err != nil {
 		return result, err
@@ -156,8 +198,12 @@ func CompactDisk(ctx context.Context, dir, codec string, opts SnapshotOptions) (
 	if _, err := imageCommand(ctx, dir, tool, "compare", "-q", "-f", "qcow2", "-F", "qcow2", leaf, name); err != nil {
 		return result, err
 	}
-	if after >= before {
-		return CompactResult{BeforeBytes: before, AfterBytes: before}, nil
+	if after >= before || before-after < policy.MinSavingsBytes {
+		result.SkipReason = "actual_below_minimum"
+		if after >= before {
+			result.SkipReason = "no_savings"
+		}
+		return result, nil
 	}
 	f, err := os.OpenFile(tmp.Name(), os.O_RDWR, 0)
 	if err != nil {
@@ -176,5 +222,6 @@ func CompactDisk(ctx context.Context, dir, codec string, opts SnapshotOptions) (
 	if err := replaceFile(tmp.Name(), path); err != nil {
 		return result, err
 	}
-	return CompactResult{BeforeBytes: before, AfterBytes: after, Replaced: true}, syncDirectory(dir)
+	result.AfterBytes, result.Replaced = after, true
+	return result, syncDirectory(dir)
 }
