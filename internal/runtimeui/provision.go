@@ -201,7 +201,9 @@ func (b *Backend) prepare(ctx context.Context, request uiapi.Request, emit func(
 	}
 	if task.State == "completed" {
 		stage = "设备已准备完成"
-		if task.System == provision.MacOSARM64 {
+		if provision.MacBundle(record.Request) {
+			stage = "macOS 引导载荷、UEFI 和私有写层已登记，待启动"
+		} else if task.System == provision.MacOSARM64 {
 			stage = "空白设备已登记，待安装 macOS"
 		}
 	}

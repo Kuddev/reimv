@@ -17,10 +17,10 @@ func runProvision(ctx context.Context, args []string, out, errOut io.Writer) err
 	f := flag.NewFlagSet("vm provision", flag.ContinueOnError)
 	f.SetOutput(errOut)
 	root := f.String("data-dir", "", "daemon 数据目录")
-	system := f.String("system", "ios", "ios 或 macos-arm64（登记空白 UEFI 设备）")
-	ipsw := f.String("ipsw", "", "macos-arm64 本地恢复包，仅读取清单")
+	system := f.String("system", "ios", "ios 或 macos-arm64")
+	ipsw := f.String("ipsw", "", "macos-arm64 本地恢复包，创建空白 UEFI 设备")
 	dry := f.Bool("dry-run", false, "查看 macos-arm64 配方，提供完整参数时由 daemon 预检输入，不创建任务")
-	inputs := f.String("inputs", "", "原生引擎与固件输入 JSON")
+	inputs := f.String("inputs", "", "原生输入 JSON，macos-arm64 需 schema=1、ipsw、build、cache_dir、shared_base_dir，可设 initial_write_bytes")
 	template := f.String("template", "", "已停机的压缩模板目录，使用 clean 冷快照")
 	runtimeDir := f.String("runtime", "", "原生引擎目录，macos-arm64 需包含 QEMU_EFI.fd")
 	directory := f.String("directory", "", "新 VM bundle 的绝对路径")
@@ -41,14 +41,14 @@ func runProvision(ctx context.Context, args []string, out, errOut io.Writer) err
 	}
 	switch *system {
 	case provision.MacOSARM64:
-		if *template != "" || *inputs != "" || (*dry && *wait != 0) {
-			return errors.New("macos-arm64 不接受 iOS 输入或模板，--dry-run 不可与 --wait 并用")
+		if *template != "" || (*dry && *wait != 0) {
+			return errors.New("macos-arm64 不接受 --template，--dry-run 不可与 --wait 并用")
 		}
-		if *dry && f.NArg() == 0 && *directory == "" && *version == "" && *ipsw == "" && *runtimeDir == "" {
+		if *dry && f.NArg() == 0 && *directory == "" && *version == "" && *ipsw == "" && *inputs == "" && *runtimeDir == "" {
 			return encode(out, provision.MacRecipe())
 		}
-		if *runtimeDir == "" || *ipsw == "" {
-			return errors.New("macos-arm64 需要 --runtime 和 --ipsw")
+		if *runtimeDir == "" || (*ipsw == "") == (*inputs == "") {
+			return errors.New("macos-arm64 需要 --runtime，--ipsw 或 --inputs 二选一")
 		}
 		explicit := map[string]bool{}
 		f.Visit(func(flag *flag.Flag) { explicit[flag.Name] = true })
@@ -84,8 +84,13 @@ func runProvision(ctx context.Context, args []string, out, errOut io.Writer) err
 		if *dry {
 			request.Action = "provision.plan"
 		}
-		if request.Path, err = filepath.Abs(*ipsw); err != nil {
-			return err
+		if *ipsw != "" {
+			if request.Path, err = filepath.Abs(*ipsw); err != nil {
+				return err
+			}
+		}
+		if provision.MacBundle(request) != (*inputs != "") {
+			return errors.New("离线描述文件须为 .json 并使用 --inputs，恢复包使用 --ipsw")
 		}
 		if request.Runtime, err = filepath.Abs(*runtimeDir); err != nil {
 			return err
