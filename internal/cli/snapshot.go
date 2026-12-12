@@ -25,6 +25,7 @@ func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) er
 	noStart := flags.Bool("no-start", false, "只连接已有 daemon，不自动启动")
 	directory := flags.String("directory", "", "已停止的 iOS VM bundle 目录")
 	live := flags.Bool("live", false, "要求使用正在运行或已暂停设备的 QMP 热快照")
+	slot := flags.String("warm-slot", "", "运行态预热快照池槽位 1 至 8，代替 --name")
 	runtimeDir := flags.String("runtime", "", "包含 qemu-img 的引擎运行时目录（可选）")
 	name := flags.String("name", "", "快照名称（仅限字母、数字、点、横杠与下划线）")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -37,6 +38,16 @@ func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) er
 	case "create", "list", "restore", "delete":
 	default:
 		return fmt.Errorf("未知快照操作：%s（支持 create|list|restore|delete）", sub)
+	}
+	if *slot != "" {
+		if *name != "" || sub == "list" || *directory != "" || *runtimeDir != "" {
+			return errors.New("--warm-slot 仅用于按 VM_ID 创建、恢复或删除预热快照，不可与 --name、--directory、--runtime 并用")
+		}
+		tag, err := vm.WarmTag(*slot)
+		if err != nil {
+			return err
+		}
+		*name, *live = tag, true
 	}
 	if sub != "list" && *name == "" {
 		return fmt.Errorf("vm snapshot %s 需要通过 --name 指定快照名称", sub)

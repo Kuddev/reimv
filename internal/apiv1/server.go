@@ -40,7 +40,7 @@ func route(action string) (policy, bool) {
 	switch action {
 	case "refresh", "logs", "snapshot.list":
 		return policy{"Vms", "read", false}, true
-	case "start", "stop", "pause", "resume", "snapshot.create", "snapshot.restore", "snapshot.delete", "vm.display-scale", "vm.configure":
+	case "start", "start.warm", "stop", "pause", "resume", "snapshot.create", "snapshot.restore", "snapshot.delete", "vm.display-scale", "vm.configure":
 		return policy{"Vms", "operate", true}, true
 	case "register", "provision":
 		return policy{"Vms", "install", true}, true

@@ -104,6 +104,10 @@ func Serve(ctx context.Context, root string) error {
 
 type controller struct{ manager *daemon.Manager }
 
+func (c controller) StartWarm(ctx context.Context, id, slot string) (vm.Record, error) {
+	return c.manager.StartWarm(ctx, id, slot)
+}
+
 func (c controller) ConfigureVM(ctx context.Context, request uiapi.Request) (vm.Record, error) {
 	return c.manager.ConfigureVM(ctx, request)
 }

@@ -81,8 +81,23 @@ func (m *Manager) List() ([]vm.Record, error) {
 
 func (m *Manager) Start(id string) (vm.Record, error) { return m.StartWithOptions(id, false) }
 func (m *Manager) StartWithOptions(id string, force bool) (vm.Record, error) {
+	return m.start(context.Background(), id, force, "")
+}
+
+func (m *Manager) StartWarm(ctx context.Context, id, slot string) (vm.Record, error) {
+	tag, err := vm.WarmTag(slot)
+	if err != nil {
+		return vm.Record{}, err
+	}
+	return m.start(ctx, id, false, tag)
+}
+
+func (m *Manager) start(ctx context.Context, id string, force bool, warmTag string) (vm.Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return vm.Record{}, err
+	}
 	spec, err := m.library.Read(id)
 	if err != nil {
 		return vm.Record{}, err
@@ -93,6 +108,10 @@ func (m *Manager) StartWithOptions(id string, force bool) (vm.Record, error) {
 	}
 	if err := engine.Validate(spec); err != nil {
 		return vm.Record{}, err
+	}
+	if warmTag != "" && (spec.Engine == "vphone-cli" ||
+		(spec.Engine == "sinapis-ios" && !engine.Capabilities(spec.Engine, spec.Runtime)["snapshot.full"].Available)) {
+		return vm.Record{}, engine.ErrLiveSnapshotUnsupported
 	}
 	if m.Admission != nil {
 		memory := spec.MemoryMB
@@ -156,6 +175,11 @@ func (m *Manager) StartWithOptions(id string, force bool) (vm.Record, error) {
 	if err != nil {
 		lock.Close()
 		return vm.Record{}, err
+	}
+	if warmTag != "" {
+		// QEMU must restore before the first instruction. Missing or incompatible
+		// state fails startup; never retry as an ordinary boot on that disk.
+		cmd.Args = append(cmd.Args, "-loadvm", warmTag)
 	}
 	log, err := os.OpenFile(filepath.Join(dir, "logs", "engine.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {

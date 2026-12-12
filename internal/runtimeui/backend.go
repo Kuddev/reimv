@@ -163,11 +163,19 @@ func (b *Backend) Run(ctx context.Context, request uiapi.Request, emit func(uiap
 		}
 	case "register":
 		event, err = b.register(ctx, controller, request)
-	case "start", "stop", "pause", "resume":
+	case "start", "start.warm", "stop", "pause", "resume":
 		bounded, cancel := context.WithTimeout(ctx, 70*time.Second)
 		defer cancel()
 		var record vm.Record
-		if request.Force {
+		if request.Action == "start.warm" {
+			warm, ok := controller.(interface {
+				StartWarm(context.Context, string, string) (vm.Record, error)
+			})
+			if !ok || request.Force {
+				return finish(uiapi.Event{}, ErrUnsupported)
+			}
+			record, err = warm.StartWarm(bounded, request.ID, request.Name)
+		} else if request.Force {
 			forced, ok := controller.(interface {
 				ForceStart(context.Context, string) (vm.Record, error)
 			})
