@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 
@@ -25,9 +26,13 @@ type Registry interface {
 	Create(context.Context, vm.Spec) (vm.Spec, error)
 }
 
-type Driver struct{ Registry Registry }
+type Driver struct {
+	Registry  Registry
+	transport http.RoundTripper
+}
 
 type Plan struct {
+	Offline       *OfflinePlan             `json:"offline,omitempty"`
 	RequiredBytes uint64                   `json:"required_bytes,omitempty"`
 	Recipe        provision.Definition     `json:"recipe"`
 	Spec          vm.Spec                  `json:"spec"`
@@ -58,8 +63,12 @@ func flashDigest(ctx context.Context, path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Preview checks local inputs without creating a task or touching a VM.
+// Preview checks inputs without creating a task or touching a VM.
 func Preview(ctx context.Context, r uiapi.Request) (Plan, error) {
+	if provision.MacBundle(r) {
+		p, _, err := (Driver{}).planBundle(ctx, r, nil)
+		return p, err
+	}
 	p, err := inspectPlan(ctx, r)
 	if err != nil {
 		return Plan{}, err
@@ -78,6 +87,22 @@ func Preview(ctx context.Context, r uiapi.Request) (Plan, error) {
 }
 
 func inspectPlan(ctx context.Context, r uiapi.Request) (Plan, error) {
+	p, err := inspectRuntime(ctx, r)
+	if err != nil {
+		return p, err
+	}
+	info, err := inspectIPSW(ctx, r.Path, p.Spec.Model, "")
+	if err != nil {
+		return p, err
+	}
+	if p.Spec.Version != info.Version {
+		return p, fmt.Errorf("macOS %s 与 IPSW 中的 %s 不符", p.Spec.Version, info.Version)
+	}
+	p.Spec.Build = info.Build
+	return p, nil
+}
+
+func inspectRuntime(ctx context.Context, r uiapi.Request) (Plan, error) {
 	var p Plan
 	if err := ctx.Err(); err != nil {
 		return p, err
@@ -108,14 +133,6 @@ func inspectPlan(ctx context.Context, r uiapi.Request) (Plan, error) {
 	if !exe.Mode().IsRegular() {
 		return p, errors.New("找不到原生 QEMU 可执行文件")
 	}
-	info, err := inspectIPSW(ctx, r.Path, s.Model, "")
-	if err != nil {
-		return p, err
-	}
-	if s.Version != info.Version {
-		return p, fmt.Errorf("macOS %s 与 IPSW 中的 %s 不符", s.Version, info.Version)
-	}
-	s.Build = info.Build
 	digest, err := flashDigest(ctx, filepath.Join(s.Runtime, vm.ARM64EFIFirmware))
 	if err != nil {
 		return p, err
