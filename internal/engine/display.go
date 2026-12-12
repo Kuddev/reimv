@@ -12,6 +12,7 @@ import (
 
 	"github.com/Kuddev/sinapis/internal/filelock"
 	"github.com/Kuddev/sinapis/internal/framebus"
+	"github.com/Kuddev/sinapis/internal/vm"
 )
 
 type NativeDisplayUpdate struct {
@@ -39,11 +40,20 @@ type NativeDisplay struct {
 	mode, generation, sequence, revision uint64
 	inputMu                              sync.Mutex
 	touch                                nativeTouch
+	desktop                              bool
+	tablet                               tabletState
 	closing                              bool
 	cleanupErr                           error
 }
 
 func OpenNativeDisplay(ctx context.Context, endpoint, directory string, display, fps, scale uint32) (*NativeDisplay, error) {
+	return OpenGuestDisplay(ctx, vm.IOSARM64, endpoint, directory, display, fps, scale)
+}
+
+func OpenGuestDisplay(ctx context.Context, profile vm.GuestProfileID, endpoint, directory string, display, fps, scale uint32) (*NativeDisplay, error) {
+	if profile != vm.IOSARM64 && (profile != vm.MacOSARM64 || display != 0) {
+		return nil, errors.New("unsupported guest display")
+	}
 	if fps == 0 {
 		fps = DefaultDisplayHz
 	}
@@ -71,7 +81,7 @@ func OpenNativeDisplay(ctx context.Context, endpoint, directory string, display,
 		return nil, err
 	}
 	sessionCtx, cancel := context.WithCancel(ctx)
-	s := &NativeDisplay{qmp: qmp, ctx: sessionCtx, cancel: cancel, done: make(chan struct{}), updates: make(chan NativeDisplayUpdate, 1), display: display, fps: fps, scale: scale, directory: directory, endpoint: endpoint, lock: owner}
+	s := &NativeDisplay{desktop: profile == vm.MacOSARM64, qmp: qmp, ctx: sessionCtx, cancel: cancel, done: make(chan struct{}), updates: make(chan NativeDisplayUpdate, 1), display: display, fps: fps, scale: scale, directory: directory, endpoint: endpoint, lock: owner}
 	if err = s.bind(ctx); err != nil {
 		s.retire()
 		qmp.close()

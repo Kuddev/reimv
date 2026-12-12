@@ -44,6 +44,12 @@ func Capabilities(name, runtimePath string) map[string]uiapi.Capability {
 				result["frames.shm"] = uiapi.Capability{Available: true}
 				result["console.embed"] = uiapi.Capability{Available: true}
 				result[uiapi.InputTouch] = uiapi.Capability{Available: manifest.Capabilities.InputTouch, Reason: "此引擎产物尚未验证触摸输入"}
+				c := manifest.Capabilities
+				if manifest.Schema == 1 && c.Board == "virt" && c.CPU == string(ARM64Generic) && c.Accelerator == "tcg" {
+					for _, key := range []string{uiapi.InputTouch, uiapi.InputKeyboard, "input.pointer", "input.scroll"} {
+						result[key] = uiapi.Capability{Available: true}
+					}
+				}
 			}
 			if !manifest.Capabilities.Graphics {
 				result["start"] = uiapi.Capability{Reason: "原生引擎显示组件尚未就绪"}
