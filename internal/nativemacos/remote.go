@@ -21,11 +21,12 @@ import (
 
 // IPSW is a read-only index pinned to a local file or a strong remote ETag.
 type IPSW struct {
-	Info   FirmwareInfo
-	source *rangezip.Source
-	local  *os.File
-	stat   os.FileInfo
-	images map[Component]Image
+	Info    FirmwareInfo
+	product string
+	source  *rangezip.Source
+	local   *os.File
+	stat    os.FileInfo
+	images  map[Component]Image
 }
 
 type RemoteIPSW = IPSW
@@ -111,6 +112,7 @@ func (r *IPSW) index(ctx context.Context, product, behavior string) error {
 		return err
 	}
 	r.Info = info
+	r.product = product
 	r.images, err = selectImages(z, ids, board, behavior, size)
 	return err
 }

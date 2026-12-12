@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/Kuddev/sinapis/internal/host"
 	"github.com/Kuddev/sinapis/internal/sparse"
 	"github.com/Kuddev/sinapis/internal/vm"
 )
@@ -18,7 +19,15 @@ func CreateBundle(ctx context.Context, spec vm.Spec, code string) error {
 	return createBundle(ctx, spec, code, nil)
 }
 
-func createBundle(ctx context.Context, spec vm.Spec, code string, seal func(string) error) (err error) {
+func createBundle(ctx context.Context, spec vm.Spec, code string, seal func(string) error) error {
+	return stageBundle(ctx, spec, code, nil, seal)
+}
+
+// CODE is copied in full. Reserve private VARS even on hosts where the
+// initially blank bank happens to be sparse.
+const firmwareBytes = 2 * vm.ARM64EFIFlashBytes
+
+func stageBundle(ctx context.Context, spec vm.Spec, code string, shared *vm.SharedDiskPlan, seal func(string) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -52,18 +61,33 @@ func createBundle(ctx context.Context, spec vm.Spec, code string, seal func(stri
 	if !dir.IsDir() {
 		return errors.New("VM 父目录必须为普通目录")
 	}
-	stage, err := os.MkdirTemp(parent, ".sinapis-macos-")
+	need := uint64(firmwareBytes)
+	if shared != nil {
+		need += shared.RequiredBytes()
+	}
+	if err = host.RequireDiskBytes(parent, need); err != nil {
+		return err
+	}
+	var stage string
+	var cleanup func() error
+	if shared != nil {
+		stage, cleanup, err = shared.NewStage(ctx)
+	} else {
+		stage, err = os.MkdirTemp(parent, ".sinapis-macos-")
+		cleanup = func() error { return os.RemoveAll(stage) }
+	}
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, os.RemoveAll(stage))
+			err = errors.Join(err, cleanup())
 		}
 	}()
-
-	if err = sparse.Create(filepath.Join(stage, "Disk.img"), int64(spec.DiskGiB)<<30); err != nil {
-		return err
+	if shared == nil {
+		if err = sparse.Create(filepath.Join(stage, "Disk.img"), int64(spec.DiskGiB)<<30); err != nil {
+			return err
+		}
 	}
 	if err = copyCode(ctx, stage, src, info); err != nil {
 		return err

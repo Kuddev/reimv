@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 
 	"github.com/Kuddev/sinapis/internal/engine"
+	"github.com/Kuddev/sinapis/internal/host"
 	"github.com/Kuddev/sinapis/internal/provision"
 	"github.com/Kuddev/sinapis/internal/uiapi"
 	"github.com/Kuddev/sinapis/internal/vm"
@@ -27,12 +28,13 @@ type Registry interface {
 type Driver struct{ Registry Registry }
 
 type Plan struct {
-	Recipe     provision.Definition     `json:"recipe"`
-	Spec       vm.Spec                  `json:"spec"`
-	Board      string                   `json:"board"`
-	CPU        engine.ARM64AccelProfile `json:"cpu"`
-	CodeSHA256 string                   `json:"code_sha256"`
-	Installed  bool                     `json:"installed"`
+	RequiredBytes uint64                   `json:"required_bytes,omitempty"`
+	Recipe        provision.Definition     `json:"recipe"`
+	Spec          vm.Spec                  `json:"spec"`
+	Board         string                   `json:"board"`
+	CPU           engine.ARM64AccelProfile `json:"cpu"`
+	CodeSHA256    string                   `json:"code_sha256"`
+	Installed     bool                     `json:"installed"`
 }
 
 func flashDigest(ctx context.Context, path string) (string, error) {
@@ -67,6 +69,10 @@ func Preview(ctx context.Context, r uiapi.Request) (Plan, error) {
 			err = os.ErrExist
 		}
 		return Plan{}, fmt.Errorf("设备目录不可用: %w", err)
+	}
+	p.RequiredBytes = firmwareBytes
+	if err := host.RequireDiskBytes(filepath.Dir(p.Spec.Directory), p.RequiredBytes); err != nil {
+		return Plan{}, err
 	}
 	return p, nil
 }
@@ -122,6 +128,7 @@ const receipt = ".sinapis-macos-preparation"
 // The receipt is published atomically with the new directory. A retry after
 // publication can recognize its own output, even before the task was saved.
 func (p Plan) stamp(id string) []byte {
+	p.RequiredBytes = 0 // Preview estimates must not change a saved task receipt.
 	data, _ := json.Marshal(p)
 	sum := sha256.Sum256(append(data, id...))
 	return []byte(hex.EncodeToString(sum[:]))
