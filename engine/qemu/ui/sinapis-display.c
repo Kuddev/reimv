@@ -382,7 +382,7 @@ void sinapis_display_convert(SinapisFrameWrite *w, const uint8_t *pixels, size_t
      * but not seq. Predict exactly the value sinapis_frame_commit will use. */
     uint64_t seq = atomic_load_explicit(&w->frames->seq, memory_order_relaxed) + 1;
     uint8_t *out = slot_pixels(w, w->slot);
-    sinapis_d3d11_damage(d, w->first, w->end);
+    sinapis_d3d11_damage(d, w->left, w->first, w->right, w->end);
     if (sinapis_d3d11_upload(d, w->slot, seq, out, w->stride)) {
         w->frames->slots[w->slot].reserved2 = SINAPIS_FRAME_D3D11;
     }

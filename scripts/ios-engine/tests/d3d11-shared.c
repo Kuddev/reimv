@@ -2,6 +2,7 @@
  * cc -std=gnu11 d3d11-shared.c $(pkg-config --cflags --libs glib-2.0)
  * Run on Windows for the second-device GPU round trip (77 = unavailable).
  */
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include "../../../engine/include/sinapis_frames.h"
@@ -49,27 +50,29 @@ static void test_contract(void)
 
 static void test_damage(void)
 {
-    enum { ROWS = 2556, PITCH = 1179 * 4 };
-    SinapisD3D11 d = { .height = ROWS };
+    enum { ROWS = 2556, WIDTH = 1179, PITCH = WIDTH * 4 };
+    SinapisD3D11 d = { .width = WIDTH, .height = ROWS };
     uint8_t image[ROWS] = {0}, texture[SINAPIS_FRAME_SLOTS][ROWS] = {0};
     uint64_t submitted = 0;
-    sinapis_d3d11_damage(&d, 0, ROWS);
+    sinapis_d3d11_damage(&d, 0, 0, WIDTH, ROWS);
     for (unsigned n = 0; n < 120; n++) {
         unsigned i = n % SINAPIS_FRAME_SLOTS;
         unsigned first = 100 + n % 50;
         memset(image + first, n + 1, 32);
-        sinapis_d3d11_damage(&d, first, first + 32);
-        SinapisUploadRows p = d.pending[i];
+        sinapis_d3d11_damage(&d, 0, first, WIDTH, first + 32);
+        SinapisUploadRect p = d.pending[i];
+        g_assert_cmpuint(p.left, ==, 0);
+        g_assert_cmpuint(p.right, ==, WIDTH);
         if (n < SINAPIS_FRAME_SLOTS) {
-            g_assert_cmpuint(p.first, ==, 0);
-            g_assert_cmpuint(p.end, ==, ROWS);
+            g_assert_cmpuint(p.top, ==, 0);
+            g_assert_cmpuint(p.bottom, ==, ROWS);
         } else if (n == 3) {
-            g_assert_cmpuint(p.first, ==, 101);
-            g_assert_cmpuint(p.end, ==, 135);
+            g_assert_cmpuint(p.top, ==, 101);
+            g_assert_cmpuint(p.bottom, ==, 135);
         }
-        submitted += (p.end - p.first) * PITCH;
-        memcpy(texture[i] + p.first, image + p.first, p.end - p.first);
-        d.pending[i] = (SinapisUploadRows){0};
+        submitted += (p.bottom - p.top) * PITCH;
+        memcpy(texture[i] + p.top, image + p.top, p.bottom - p.top);
+        d.pending[i] = (SinapisUploadRect){0};
         g_assert_cmpmem(texture[i], ROWS, image, ROWS);
     }
     printf("F7: 120 moving bands, %" G_GUINT64_FORMAT " / %u BGRA bytes\n",
@@ -77,15 +80,57 @@ static void test_damage(void)
 
     /* A busy texture skips an upload. Even a distant edit must survive
      * subsequent publications on other slots. */
-    sinapis_d3d11_damage(&d, 0, 1);
-    sinapis_d3d11_damage(&d, ROWS - 1, ROWS);
-    g_assert_cmpuint(d.pending[0].first, ==, 0);
-    g_assert_cmpuint(d.pending[0].end, ==, ROWS);
-    d.pending[0] = (SinapisUploadRows){0};
+    sinapis_d3d11_damage(&d, 0, 0, 1, 1);
+    sinapis_d3d11_damage(&d, WIDTH - 1, ROWS - 1, WIDTH, ROWS);
+    g_assert_cmpuint(d.pending[0].top, ==, 0);
+    g_assert_cmpuint(d.pending[0].bottom, ==, ROWS);
+    d.pending[0] = (SinapisUploadRect){0};
     sinapis_d3d11_invalidate(&d, 0);
-    sinapis_d3d11_damage(&d, 1, 2);
-    g_assert_cmpuint(d.pending[0].first, ==, 0);
-    g_assert_cmpuint(d.pending[0].end, ==, ROWS);
+    sinapis_d3d11_damage(&d, 2, 1, 3, 2);
+    g_assert_cmpuint(d.pending[0].top, ==, 0);
+    g_assert_cmpuint(d.pending[0].bottom, ==, ROWS);
+    g_assert_cmpuint(d.pending[0].left, ==, 0);
+    g_assert_cmpuint(d.pending[0].right, ==, WIDTH);
+}
+
+static void test_rectangles(void)
+{
+    enum { W = 1179, H = 2556, PITCH = (W * 4 + 63) & ~63, SIZE = PITCH * H };
+    SinapisD3D11 d = { .width = W, .height = H };
+    g_autofree uint8_t *image = g_malloc0(SIZE);
+    g_autofree uint8_t *textures = g_malloc0(SIZE * SINAPIS_FRAME_SLOTS);
+    uint64_t bytes = 0, bands = 0;
+    sinapis_d3d11_damage(&d, 0, 0, W, H);
+    for (unsigned n = 0; n < 120; n++) {
+        unsigned i = n % SINAPIS_FRAME_SLOTS;
+        unsigned x = W - 32 - n, y = H - 32 - n;
+        for (unsigned j = 0; j < 32; j++) {
+            memset(image + (y + j) * PITCH + 4 * x, n + 1, 32 * 4);
+        }
+        sinapis_d3d11_damage(&d, x, y, x + 32, y + 32);
+        if (n == 6) {
+            continue; /* Timeout: slot 0 owes six edits on its next turn. */
+        }
+        SinapisUploadRect r = d.pending[i];
+        unsigned side = n == 9 ? 37 : 34;
+        bool initial = n < SINAPIS_FRAME_SLOTS;
+        g_assert_cmpuint(r.left, ==, initial ? 0 : x);
+        g_assert_cmpuint(r.top, ==, initial ? 0 : y);
+        g_assert_cmpuint(r.right, ==, initial ? W : x + side);
+        g_assert_cmpuint(r.bottom, ==, initial ? H : y + side);
+        const uint8_t *src = sinapis_d3d11_source(r, image, PITCH);
+        uint8_t *dst = textures + i * SIZE;
+        for (unsigned row = r.top; row < r.bottom; row++) {
+            memcpy(dst + row * PITCH + 4 * r.left, src + (row - r.top) * PITCH,
+                   (r.right - r.left) * 4);
+        }
+        bytes += (r.right - r.left) * (r.bottom - r.top) * 4;
+        bands += W * (r.bottom - r.top) * 4;
+        d.pending[i] = (SinapisUploadRect){0};
+        g_assert_cmpmem(dst, SIZE, image, SIZE);
+    }
+    printf("F7: 120 local edits, 1 timeout, %" PRIu64 " rectangle vs %" PRIu64
+           " band BGRA bytes\n", bytes, bands);
 }
 
 #ifdef _WIN32
@@ -129,22 +174,32 @@ static void test_slot(SinapisD3D11 *writer, SinapisD3D11 *reader,
     desc.BindFlags = desc.MiscFlags = 0;
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     g_assert_cmpint(device->lpVtbl->CreateTexture2D(device, &desc, NULL, &staging), ==, S_OK);
-    for (unsigned pass = 0; pass < 3; pass++, key += 7) {
-        unsigned first = pass, end = pass ? pass + 1 : HEIGHT;
-        for (unsigned n = first * STRIDE; n < end * STRIDE; n++) {
-            pixels[n] = (uint8_t)(n + 31 * i + pass);
+    const SinapisUploadRect edits[] = {
+        { 0, 0, WIDTH, HEIGHT }, { 0, 1, WIDTH, 2 }, { 0, 2, WIDTH, 3 },
+        { 2, 0, 3, HEIGHT }, { WIDTH - 1, HEIGHT - 1, WIDTH, HEIGHT },
+    };
+    for (unsigned pass = 0; pass < G_N_ELEMENTS(edits); pass++, key += 7) {
+        SinapisUploadRect r = edits[pass];
+        for (unsigned y = r.top; y < r.bottom; y++) {
+            for (unsigned x = 4 * r.left; x < 4 * r.right; x++) {
+                unsigned n = y * STRIDE + x;
+                pixels[n] = (uint8_t)(n + 31 * i + pass);
+            }
         }
-        sinapis_d3d11_damage(writer, first, end);
-        g_assert_cmpuint(writer->pending[i].first, ==, first);
-        g_assert_cmpuint(writer->pending[i].end, ==, end);
+        sinapis_d3d11_damage(writer, r.left, r.top, r.right, r.bottom);
+        g_assert_cmpuint(writer->pending[i].top, ==, r.top);
+        g_assert_cmpuint(writer->pending[i].bottom, ==, r.bottom);
+        g_assert_cmpuint(writer->pending[i].left, ==, r.left);
+        g_assert_cmpuint(writer->pending[i].right, ==, r.right);
         g_assert_true(sinapis_d3d11_upload(writer, i, key, pixels, STRIDE));
-        g_assert_cmpuint(writer->pending[i].end, ==, 0);
+        g_assert_cmpuint(writer->pending[i].bottom, ==, 0);
         g_assert_cmpint(mutex->lpVtbl->AcquireSync(mutex, (uint32_t)key, 0), ==, WAIT_TIMEOUT);
         g_assert_cmpint(mutex->lpVtbl->AcquireSync(mutex, key, 0), ==, S_OK);
-        unsigned busy = (pass + 1) % HEIGHT;
-        sinapis_d3d11_damage(writer, busy, busy + 1);
+        SinapisUploadRect busy = edits[(pass + 1) % G_N_ELEMENTS(edits)];
+        sinapis_d3d11_damage(writer, busy.left, busy.top, busy.right, busy.bottom);
         g_assert_false(sinapis_d3d11_upload(writer, i, key + 1, pixels, STRIDE));
-        g_assert_cmpuint(writer->pending[i].end, ==, busy + 1);
+        g_assert_cmpuint(writer->pending[i].bottom, ==, busy.bottom);
+        g_assert_cmpuint(writer->pending[i].left, ==, busy.left);
         g_assert_cmpuint(writer->keys[i], ==, key);
         ctx->lpVtbl->CopyResource(ctx, (ID3D11Resource *)staging, (ID3D11Resource *)texture);
         D3D11_MAPPED_SUBRESOURCE image;
@@ -204,6 +259,7 @@ int main(int argc, char **argv)
     }
     test_contract();
     test_damage();
+    test_rectangles();
 #ifdef _WIN32
     if (argc == 1) {
         return test_devices();
