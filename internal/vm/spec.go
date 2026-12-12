@@ -36,11 +36,12 @@ type Spec struct {
 type Record struct {
 	Spec
 	DiskUsage
-	State       string `json:"state"`
-	Detail      string `json:"detail,omitempty"`
-	Log         string `json:"log"`
-	GuestReady  bool   `json:"guest_ready,omitempty"`
-	Accelerator string `json:"accelerator,omitempty"`
+	MemoryBudget MemoryBudget `json:"memory_budget,omitzero"`
+	State        string       `json:"state"`
+	Detail       string       `json:"detail,omitempty"`
+	Log          string       `json:"log"`
+	GuestReady   bool         `json:"guest_ready,omitempty"`
+	Accelerator  string       `json:"accelerator,omitempty"`
 }
 
 func (s Spec) Validate() error {
