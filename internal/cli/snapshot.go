@@ -53,17 +53,27 @@ func runVMCompact(ctx context.Context, args []string, out, errOut io.Writer) err
 		return errors.New("vm compact 需要 --directory BUNDLE 或一个 VM_ID")
 	}
 	if *dir == "" {
+		request := uiapi.Request{Action: "vm.compact", ID: flags.Arg(0), Name: *codec}
+		if *runtimeDir != "" {
+			abs, err := filepath.Abs(*runtimeDir)
+			if err != nil {
+				return err
+			}
+			request.Runtime = abs
+		}
 		client := apiv1.NewClient(*root)
 		client.NoStart = *noStart
 		defer client.Close()
-		device, err := stoppedDevice(ctx, client, flags.Arg(0))
+		event, err := client.Run(ctx, request, nil)
 		if err != nil {
 			return err
 		}
-		*dir = device.Directory
-		if *runtimeDir == "" {
-			*runtimeDir = device.RuntimePath
+		var result vm.CompactResult
+		if err := json.Unmarshal(event.ResultJSON, &result); err != nil || result.AfterBytes <= 0 ||
+			result.AfterBytes > result.BeforeBytes || result.Replaced != (result.AfterBytes < result.BeforeBytes) {
+			return errors.New("daemon 磁盘瘦身缺少有效的结果")
 		}
+		return encode(out, result)
 	}
 	abs, err := filepath.Abs(*dir)
 	if err != nil {

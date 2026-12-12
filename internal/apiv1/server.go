@@ -40,7 +40,7 @@ func route(action string) (policy, bool) {
 	switch action {
 	case "refresh", "logs", "snapshot.list":
 		return policy{"Vms", "read", false}, true
-	case "start", "start.warm", "stop", "pause", "resume", "snapshot.create", "snapshot.restore", "snapshot.delete", "vm.display-scale", "vm.configure":
+	case "start", "start.warm", "stop", "pause", "resume", "snapshot.create", "snapshot.restore", "snapshot.delete", "vm.display-scale", "vm.configure", "vm.compact":
 		return policy{"Vms", "operate", true}, true
 	case "register", "provision", "provision.template":
 		return policy{"Vms", "install", true}, true
@@ -172,6 +172,12 @@ func (s *Server) run(service string, r *pb.Operation, stream grpc.ServerStreamin
 	}
 	if err := require(ctx, p.scope); err != nil {
 		return err
+	}
+	// A runtime override selects an executable on the daemon host.
+	if r.Action == "vm.compact" && r.Runtime != "" {
+		if err := require(ctx, "admin"); err != nil {
+			return err
+		}
 	}
 	if r.Launch {
 		if err := require(ctx, "operate"); err != nil {

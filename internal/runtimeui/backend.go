@@ -142,7 +142,7 @@ func (b *Backend) Run(ctx context.Context, request uiapi.Request, emit func(uiap
 			b.upsert(record)
 			event, err = b.snapshotEvent(ctx, "设备配置已保存")
 		}
-	case "snapshot.create", "snapshot.restore", "snapshot.delete", "snapshot.list":
+	case "snapshot.create", "snapshot.restore", "snapshot.delete", "snapshot.list", "vm.compact":
 		snapshots, ok := controller.(snapshotController)
 		if !ok {
 			err = ErrUnsupported
@@ -153,11 +153,14 @@ func (b *Backend) Run(ctx context.Context, request uiapi.Request, emit func(uiap
 		if err == nil {
 			event.ResultJSON, err = json.Marshal(result)
 			event.Stage = "快照操作已完成"
+			if request.Action == "vm.compact" {
+				event.Stage = "磁盘瘦身已完成"
+			}
 			if err == nil && request.Action != "snapshot.list" {
 				if updated, refreshErr := b.Load(ctx); refreshErr == nil {
 					event.Snapshot = &updated
 				} else {
-					event.Detail = "快照已更新，刷新资料库失败：" + refreshErr.Error()
+					event.Detail = event.Stage + "，刷新资料库失败：" + refreshErr.Error()
 				}
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/Kuddev/sinapis/internal/engine"
 	"github.com/Kuddev/sinapis/internal/uiapi"
@@ -22,7 +23,26 @@ func (m *Manager) Snapshot(ctx context.Context, request uiapi.Request) (any, err
 	}
 	m.mu.Lock()
 	p := m.active[spec.ID]
-	if p == nil || p.record.State == "stopped" || p.record.State == "failed" {
+	stopped := p == nil || p.record.State == "stopped" || p.record.State == "failed"
+	if request.Action == "vm.compact" {
+		m.mu.Unlock()
+		if !stopped || request.SnapshotLive {
+			return nil, errors.New("磁盘瘦身需要先停止设备")
+		}
+		if request.Directory != "" || request.Path != "" {
+			return nil, errors.New("磁盘瘦身只接受已登记的设备 ID")
+		}
+		runtimeDir := spec.Runtime
+		if request.Runtime != "" {
+			if !filepath.IsAbs(request.Runtime) {
+				return nil, errors.New("运行时目录必须使用绝对路径")
+			}
+			runtimeDir = request.Runtime
+		}
+		// CompactDisk arbitrates concurrent starts with the device owner lock.
+		return vm.CompactDisk(ctx, spec.Directory, request.Name, vm.SnapshotOptions{RuntimeDir: runtimeDir})
+	}
+	if stopped {
 		m.mu.Unlock()
 		if request.SnapshotLive {
 			return nil, errors.New("热快照需要正在运行或已暂停的设备")

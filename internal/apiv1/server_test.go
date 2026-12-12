@@ -95,6 +95,29 @@ func TestLocalAPIDirectoriesAreIsolated(t *testing.T) {
 	}
 }
 
+func TestCompactRequiresOperateAndRestrictsToolOverride(t *testing.T) {
+	c, s, backend := startAPI(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, _, err := c.connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ scope, runtime string }{{"read", ""}, {"operate", t.TempDir()}} {
+		token, err := s.Tokens.Issue("client", tc.scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stream, err := pb.NewVmsClient(conn).Run(bearer(ctx, token), &pb.Operation{Action: "vm.compact", Id: "vm", Runtime: tc.runtime})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stream.Recv(); status.Code(err) != codes.PermissionDenied || backend.calls.Load() != 0 {
+			t.Fatal(tc.scope, err)
+		}
+	}
+}
+
 func TestTaskInstallBindingRequiresInstallPermission(t *testing.T) {
 	c, s, backend := startAPI(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

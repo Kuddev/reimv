@@ -15,6 +15,32 @@ import (
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
+func TestCompactRequiresStoppedAndExclusiveDisk(t *testing.T) {
+	m := NewManager(t.TempDir())
+	spec, err := m.library.Create(vm.Spec{Name: "test", Engine: "sinapis-ios", Directory: t.TempDir(), Runtime: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := filelock.Acquire(filepath.Join(spec.Directory, ".sinapis-owner.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	req := uiapi.Request{ID: spec.ID, Action: "vm.compact", Name: "sparse"}
+	for _, state := range []string{"stopped", "failed", "starting", "paused", "running", "stopping"} {
+		m.active[spec.ID] = &process{record: vm.Record{Spec: spec, State: state}}
+		_, err := m.Snapshot(t.Context(), req)
+		if err == nil || errors.Is(err, filelock.ErrBusy) != (state == "stopped" || state == "failed") {
+			t.Fatalf("compact in %s: %v", state, err)
+		}
+	}
+	delete(m.active, spec.ID)
+	req.Directory = t.TempDir()
+	if _, err := m.Snapshot(t.Context(), req); err == nil || errors.Is(err, filelock.ErrBusy) {
+		t.Fatal("client-supplied directory accepted", err)
+	}
+}
+
 func TestSnapshotOwnershipAndQMP(t *testing.T) {
 	manager := NewManager(t.TempDir())
 	spec, err := manager.library.Create(vm.Spec{Name: "phone", Engine: "sinapis-ios", Directory: t.TempDir(), Runtime: t.TempDir()})
