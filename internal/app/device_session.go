@@ -103,12 +103,36 @@ func (s *displayStream) sendInputs(ctx context.Context, session uiapi.DisplaySes
 	}
 }
 
-func newDisplayStream(ctx context.Context, backend uiapi.DisplayBackend, id string, fps uint32, wake func()) *displayStream {
+// The window cancels the previous stream before starting another. Keep a
+// per-device token until Close acknowledges the native producer's unbind.
+func (v *deviceView) newDisplayStream(ctx context.Context, backend uiapi.DisplayBackend, id string, fps uint32, wake func()) *displayStream {
+	if v.bindings == nil {
+		v.bindings = make(map[string]chan struct{})
+	}
+	for key, slot := range v.bindings {
+		if key != id && len(slot) == 0 {
+			delete(v.bindings, key)
+		}
+	}
+	slot := v.bindings[id]
+	if slot == nil {
+		slot = make(chan struct{}, 1)
+		v.bindings[id] = slot
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &displayStream{id: id, cancel: cancel, input: newDisplayInputs(deviceInputQueue), done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
 		defer cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case slot <- struct{}{}:
+			defer func() { <-slot }()
+		}
+		if ctx.Err() != nil {
+			return
+		}
 		session, err := backend.OpenDisplay(ctx, uiapi.DisplayRequest{ID: id, FPS: fps, Scale: 1})
 		if err != nil {
 			if ctx.Err() == nil {
@@ -214,7 +238,7 @@ func (m *Model) syncDisplay() {
 	if v.stream != nil || v.err != "" {
 		return
 	}
-	v.stream = newDisplayStream(m.ctx, m.backend.(uiapi.DisplayBackend), id, uint32(device.DisplayHz), m.wake)
+	v.stream = v.newDisplayStream(m.ctx, m.backend.(uiapi.DisplayBackend), id, uint32(device.DisplayHz), m.wake)
 	v.sequence = 0
 	v.input.sequence = 0
 }

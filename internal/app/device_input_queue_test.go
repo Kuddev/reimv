@@ -21,7 +21,7 @@ func TestDisplayInputDragDuringRecovery(t *testing.T) {
 			}
 			return session.displayFixture.Send(ctx, input)
 		}
-		s := newDisplayStream(t.Context(), session, "phone", 60, func() {})
+		s := new(deviceView).newDisplayStream(t.Context(), session, "phone", 60, func() {})
 		defer func() { s.stop(); <-s.done }()
 		i := deviceInput{send: func(events []*agentv1.InputEvent) {
 			if !s.input.push(uiapi.DisplayInput{Events: events}) {

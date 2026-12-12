@@ -38,7 +38,7 @@ func TestDisplayStreamDeliversFramesWhileInputWaits(t *testing.T) {
 		return ctx.Err()
 	}
 	wake := make(chan struct{}, 1)
-	s := newDisplayStream(t.Context(), session, "phone", 60, func() { wake <- struct{}{} })
+	s := new(deviceView).newDisplayStream(t.Context(), session, "phone", 60, func() { wake <- struct{}{} })
 	defer s.stop()
 	if !s.input.push(uiapi.DisplayInput{Button: "home"}) || !s.input.push(uiapi.DisplayInput{Button: "lock"}) {
 		t.Fatal("input queue full")
@@ -79,7 +79,7 @@ func TestDisplayStreamInputFailureRetainsPendingLease(t *testing.T) {
 	session := &gatedDisplay{displayFixture: newDisplayFixture()}
 	session.send = func(context.Context, uiapi.DisplayInput) error { return failure }
 	wake := make(chan struct{}, 2)
-	s := newDisplayStream(t.Context(), session, "phone", 60, func() { wake <- struct{}{} })
+	s := new(deviceView).newDisplayStream(t.Context(), session, "phone", 60, func() { wake <- struct{}{} })
 	defer s.stop()
 	released := 0
 	session.updates <- uiapi.DisplayUpdate{Frame: &uiapi.DisplayFrame{
@@ -149,7 +149,7 @@ func BenchmarkDisplayDelayedAck(b *testing.B) {
 		return nil
 	}
 	wake := make(chan struct{}, 1)
-	v.stream = newDisplayStream(b.Context(), session, m.selected, 120, func() {
+	v.stream = v.newDisplayStream(b.Context(), session, m.selected, 120, func() {
 		select {
 		case wake <- struct{}{}:
 		default:

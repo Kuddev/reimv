@@ -17,6 +17,7 @@ import (
 type deviceView struct {
 	model                                             *Model
 	stream                                            *displayStream
+	bindings                                          map[string]chan struct{}
 	frame                                             *uiapi.DisplayFrame
 	retired                                           []*uiapi.DisplayFrame
 	bitmap                                            gfx.Bitmap
