@@ -216,6 +216,9 @@ func (m *Manager) start(ctx context.Context, id string, force bool, warmTag stri
 		return vm.Record{}, err
 	}
 	p := &process{record: vm.Record{Spec: spec, State: "starting", Log: log.Name(), Detail: "引擎进程已创建；客体就绪须另行检查"}, command: cmd, done: make(chan struct{}), qmp: qmp, channels: channels}
+	if spec.Engine == "sinapis-ios" && len(cmd.Args) >= 3 && cmd.Args[1] == "-accel" && cmd.Args[2] == "whpx" {
+		p.record.Accelerator = "whpx"
+	}
 	m.active[id] = p
 	if channels != nil {
 		go m.awaitNativeReady(p)
@@ -235,6 +238,7 @@ func (m *Manager) start(ctx context.Context, id string, force bool, warmTag stri
 		defer m.mu.Unlock()
 		p.record.State = "stopped"
 		p.record.GuestReady = false
+		p.record.Accelerator = ""
 		p.record.Detail = "引擎进程已退出"
 		if err != nil {
 			p.record.State = "failed"

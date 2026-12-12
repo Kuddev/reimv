@@ -4,6 +4,7 @@ package host
 
 import (
 	"fmt"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -34,5 +35,8 @@ func platformChecks(directory string) []Check {
 		windows.FreeLibrary(loader)
 	}
 	checks = append(checks, vulkanLoaderCheck(err == nil))
+	if runtime.GOARCH == "arm64" {
+		checks = append(checks, ARM64WHPX())
+	}
 	return checks
 }

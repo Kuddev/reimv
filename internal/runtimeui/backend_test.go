@@ -90,6 +90,17 @@ func TestLiveSnapshotInventoryFollowsVerifiedRuntime(t *testing.T) {
 	}
 }
 
+func TestWHPXLabelRequiresConfirmedSelection(t *testing.T) {
+	record := vm.Record{Spec: vm.Spec{Engine: uiapi.NativeIOSEngine}, State: "running", Accelerator: "whpx"}
+	if !strings.Contains(device(record, true).Accelerator, "WHPX") || strings.Contains(device(record, false).Accelerator, "WHPX") {
+		t.Fatal("WHPX label did not follow the confirmed engine")
+	}
+	record.Accelerator = ""
+	if strings.Contains(device(record, true).Accelerator, "WHPX") {
+		t.Fatal("unselected WHPX advertised")
+	}
+}
+
 func TestGuestTreeUsesSelectedRunningDevice(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {

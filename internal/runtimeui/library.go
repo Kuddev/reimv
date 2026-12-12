@@ -203,6 +203,12 @@ func device(record vm.Record, confirmed bool) uiapi.Device {
 	d.Resources = uiapi.Resources{CPUs: record.CPUs, MemoryGiB: record.MemoryGiB, DiskGiB: record.DiskGiB}
 	if record.Engine == "sinapis-ios" {
 		d.Accelerator = "ARM64 → x86-64 转译"
+		if runtime.GOARCH == "arm64" {
+			d.Accelerator = "ARM64 · TCG"
+		}
+		if confirmed && record.Accelerator == "whpx" {
+			d.Accelerator = "Windows ARM64 · WHPX"
+		}
 		d.Network = "NAT (virtio-net)"
 		d.DisplayHz = engine.DisplayHz(record.DisplayHz)
 		d.Display, d.DisplayScale = nativeDisplaySummary(record.Directory, d.DisplayHz)

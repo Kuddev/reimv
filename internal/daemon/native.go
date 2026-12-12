@@ -48,7 +48,9 @@ func prepareNative(spec *vm.Spec, qmp string, translationThreads int) (*exec.Cmd
 		return nil, nil, err
 	}
 	s := &nativeChannels{listener: l, ram: ram, ready: make(chan struct{}), closed: make(chan struct{})}
-	cmd, err := engine.NativeCommand(*spec, engine.NativeOptions{QMP: qmp, GuestTransport: l.Addr().String(), SharedMemory: ramPath, TranslationThreads: translationThreads})
+	cmd, err := engine.NativeCommandWithAccelerator(*spec, engine.NativeOptions{
+		QMP: qmp, GuestTransport: l.Addr().String(), SharedMemory: ramPath, TranslationThreads: translationThreads,
+	}, os.Getenv("SINAPIS_ACCELERATOR"))
 	if err != nil {
 		l.Close()
 		bridge.Close()

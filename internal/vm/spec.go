@@ -35,10 +35,11 @@ type Spec struct {
 
 type Record struct {
 	Spec
-	State      string `json:"state"`
-	Detail     string `json:"detail,omitempty"`
-	Log        string `json:"log"`
-	GuestReady bool   `json:"guest_ready,omitempty"`
+	State       string `json:"state"`
+	Detail      string `json:"detail,omitempty"`
+	Log         string `json:"log"`
+	GuestReady  bool   `json:"guest_ready,omitempty"`
+	Accelerator string `json:"accelerator,omitempty"`
 }
 
 func (s Spec) Validate() error {
