@@ -28,7 +28,11 @@ func InstallWithFallback(ctx context.Context, client Guest, path string, launch 
 	}
 	defer f.Close()
 	result, first := installFile(ctx, client, f, "", launch, update)
-	if first == nil || opts.Signer == "" || result.Installed || ctx.Err() != nil || !canPrepare(first, opts) {
+	if first == nil || opts.Signer == "" || result.Installed || ctx.Err() != nil {
+		return result, first
+	}
+	result.FallbackReason = fallbackReason(first, opts)
+	if result.FallbackReason == "" {
 		return result, first
 	}
 	if update != nil {
@@ -53,13 +57,17 @@ func InstallWithFallback(ctx context.Context, client Guest, path string, launch 
 		return result, errors.Join(first, fmt.Errorf("重新制备 IPA 失败：%w", err))
 	}
 	rebuilt, err := os.Open(prepared.Output)
+	prepared.Output = ""
+	result.Prepared = &prepared
 	if err != nil {
 		return result, errors.Join(first, err)
 	}
 	defer rebuilt.Close()
 	retry, err := installFile(ctx, client, rebuilt, result.App.BundleID, launch, update)
-	prepared.Output = ""
-	retry.Prepared = &prepared
+	retry.FallbackReason, retry.Prepared = result.FallbackReason, result.Prepared
+	if retry.App.BundleID == "" {
+		retry.App.BundleID = result.App.BundleID
+	}
 	retry.warn(fmt.Sprintf("使用临时重签副本，移除 %d 个组件、调整 %d 个切片的权限", len(prepared.Removed), len(prepared.Entitlements)))
 	if err != nil {
 		return retry, errors.Join(first, err)
@@ -75,22 +83,23 @@ func rejectionCode(err error) string {
 	return ""
 }
 
-func canPrepare(err error, opts ipa.Options) bool {
-	switch rejectionCode(err) {
+// Keep the audit reason and the retry gate on the same allowlist.
+func fallbackReason(err error, opts ipa.Options) string {
+	switch code := rejectionCode(err); code {
 	case "ApplicationVerificationFailed", "InvalidSignature", "InvalidEntitlements", "0xe8008016", "0xe800801c":
-		return true
+		return code
 	}
 	if errors.Is(err, ipa.ErrUnsigned) {
-		return true
+		return "unsigned"
 	}
 	if opts.StripWatch || opts.StripIncompatible {
 		for _, eligible := range []error{ipa.ErrPlatform, ipa.ErrUnsupportedArch, ipa.ErrSimulatorBinary, ipa.ErrMinimumOS, ipa.ErrCapability, ipa.ErrMissingDependency} {
 			if errors.Is(err, eligible) {
-				return true
+				return "incompatible_component"
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 // Never infer permission to replay from human-readable diagnostics.

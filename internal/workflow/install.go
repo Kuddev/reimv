@@ -24,6 +24,8 @@ type Guest interface {
 }
 
 type Result struct {
+	// FallbackReason is set only when the private signing workflow starts.
+	FallbackReason    string              `json:"fallback_reason,omitempty"`
 	Prepared          *ipa.Prepared       `json:"prepared,omitempty"`
 	App               ipa.Info            `json:"app"`
 	Installed         bool                `json:"installed"`

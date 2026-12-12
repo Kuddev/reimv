@@ -71,7 +71,7 @@ func TestInstallRetryBounds(t *testing.T) {
 	} {
 		g = &retryGuest{failures: []error{tc.cause, tc.cause, tc.cause}}
 		result, err := InstallWithFallback(t.Context(), g, src, false, ipa.Options{Signer: "should-never-execute"}, nil)
-		if !errors.Is(err, tc.cause) || !strings.Contains(err.Error(), tc.hint) || result.Installed || g.installs != tc.calls || len(g.uploads) != 1 {
+		if !errors.Is(err, tc.cause) || !strings.Contains(err.Error(), tc.hint) || result.Installed || result.FallbackReason != "" || g.installs != tc.calls || len(g.uploads) != 1 {
 			t.Fatal(tc, result, err, g.installs)
 		}
 	}
@@ -88,6 +88,20 @@ func TestInstallRetryBounds(t *testing.T) {
 	}
 }
 
+func TestInstallFallbackReasonOnPreparationFailure(t *testing.T) {
+	src := testfixture.File(t, testfixture.IPA(t, plist.BinaryFormat))
+	for _, reason := range []string{"InvalidEntitlements", "0xe800801c"} {
+		g := &retryGuest{failures: []error{&guest.RPCRejection{Method: "apps.install", Code: reason}}}
+		result, err := InstallWithFallback(t.Context(), g, src, false, ipa.Options{Signer: "invalid"}, nil)
+		if err == nil || result.FallbackReason != reason || result.Prepared != nil || g.installs != 1 || result.Installed {
+			t.Fatal(result, err, g.installs)
+		}
+	}
+	if fallbackReason(ipa.ErrUnsigned, ipa.Options{}) != "unsigned" || fallbackReason(errors.New("InvalidSignature"), ipa.Options{}) != "" {
+		t.Fatal("fallback must require a typed rejection or preflight error")
+	}
+}
+
 func TestInstallResignOnce(t *testing.T) {
 	signer, src := os.Getenv("SINAPIS_TEST_RCODESIGN"), os.Getenv("SINAPIS_TEST_SIGN_IPA")
 	if signer == "" || src == "" {
@@ -101,7 +115,7 @@ func TestInstallResignOnce(t *testing.T) {
 	for _, n := range []int{1, 2} {
 		g := &retryGuest{failures: []error{reject, reject}[:n], bundle: info.BundleID}
 		result, err := InstallWithFallback(t.Context(), g, src, false, ipa.Options{Signer: signer}, nil)
-		if (err != nil) != (n == 2) || result.Installed != (n == 1) || result.Prepared == nil || result.Prepared.Output != "" || !result.Prepared.AdHocSigned || g.installs != 2 || len(g.uploads) != 2 {
+		if (err != nil) != (n == 2) || result.Installed != (n == 1) || result.FallbackReason != reject.Code || result.Prepared == nil || result.Prepared.Output != "" || !result.Prepared.AdHocSigned || g.installs != 2 || len(g.uploads) != 2 {
 			t.Fatal(result, err, g.installs)
 		}
 	}
