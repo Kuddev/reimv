@@ -175,3 +175,51 @@ func TestCompactMapRejectsBadRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestQEMUCompactAfterStop(t *testing.T) {
+	img, qio := os.Getenv("SINAPIS_TEST_QEMU_IMG"), os.Getenv("SINAPIS_TEST_QEMU_IO")
+	if img == "" || qio == "" {
+		t.Skip("requires qemu-img and qemu-io")
+	}
+	dir := cloneSource(t)
+	run := func(tool string, args ...string) {
+		t.Helper()
+		if _, err := imageCommand(t.Context(), dir, tool, args...); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+	if err := os.Truncate(filepath.Join(dir, "Disk.img"), 256<<20); err != nil {
+		t.Fatal(err)
+	}
+	run(img, "create", "-f", "qcow2", "-F", "raw", "-b", "Disk.img", overlayName)
+	reclaim := func() (CompactResult, error) {
+		return CompactAfterStop(t.Context(), dir, SnapshotOptions{QEMUImg: img})
+	}
+	lock, err := acquireSnapshotLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = reclaim()
+	lock()
+	if err == nil {
+		t.Fatal("automatic reclaim ignored owner")
+	}
+	if r, err := reclaim(); err != nil || r.SkipReason != "small_layer" {
+		t.Fatal(r, err)
+	}
+	run(qio, "-f", "qcow2", "-c", "write -P 0x37 0 136M", overlayName)
+	run(img, "snapshot", "-c", "retain", overlayName)
+	if _, err := reclaim(); err == nil {
+		t.Fatal("converted internal snapshot")
+	}
+	run(img, "snapshot", "-d", "retain", overlayName)
+	r, err := reclaim()
+	if err != nil || !r.Replaced || r.BeforeBytes-r.AfterBytes < 128<<20 {
+		t.Fatal(r, err)
+	}
+	t.Logf("private bytes %d -> %d", r.BeforeBytes, r.AfterBytes)
+	run(qio, "-r", "-f", "qcow2", "-c", "read -P 0x37 135M 1M", overlayName)
+	if r, err := reclaim(); err != nil || r.SkipReason != "small_layer" {
+		t.Fatal(r, err)
+	}
+}

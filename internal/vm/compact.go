@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Kuddev/sinapis/internal/compact"
+	"github.com/Kuddev/sinapis/internal/host"
 )
 
 type CompactPolicy = compact.Policy
@@ -97,6 +98,16 @@ func CompactDisk(ctx context.Context, dir, codec string, opts SnapshotOptions) (
 // snapshots, including during estimation. Keep both images beside their backing
 // file until atomic commit.
 func CompactDiskWithPolicy(ctx context.Context, dir string, policy CompactPolicy, opts SnapshotOptions) (CompactResult, error) {
+	return compactDisk(ctx, dir, policy, opts, false)
+}
+
+// CompactAfterStop handles residual allocations after guest discard/unmap.
+// Require both 128 MiB and 20% savings. A small layer never starts a tool.
+func CompactAfterStop(ctx context.Context, dir string, opts SnapshotOptions) (CompactResult, error) {
+	return compactDisk(ctx, dir, CompactPolicy{Codec: "zstd", MinSavingsBytes: 128 << 20}, opts, true)
+}
+
+func compactDisk(ctx context.Context, dir string, policy CompactPolicy, opts SnapshotOptions, idle bool) (CompactResult, error) {
 	var result CompactResult
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -129,6 +140,17 @@ func CompactDiskWithPolicy(ctx context.Context, dir string, policy CompactPolicy
 	if err := CheckDiskOverlay(dir, parent); err != nil {
 		return result, err
 	}
+	if idle {
+		usage := diskFileUsage(path)
+		if usage.linked || usage.bytes == nil || !os.SameFile(original, usage.info) {
+			return result, errors.New("无法确认自动回收写层的物理占用与所有权")
+		}
+		if *usage.bytes <= policy.MinSavingsBytes {
+			result.BeforeBytes, result.AfterBytes = *usage.bytes, *usage.bytes
+			result.SkipReason = "small_layer"
+			return result, nil
+		}
+	}
 	tool, err := FindQEMUImg(opts.RuntimeDir, opts.QEMUImg, runtime.GOOS)
 	if err != nil {
 		return result, err
@@ -145,11 +167,19 @@ func CompactDiskWithPolicy(ctx context.Context, dir string, policy CompactPolicy
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return result, err
 	}
+	if idle {
+		if err := checkBackingHeader(path, parent); err != nil {
+			return result, err
+		}
+	}
 	before, err := inspectPrivateLayer(ctx, dir, tool, leaf, parent)
 	if err != nil {
 		return result, err
 	}
 	result.BeforeBytes, result.AfterBytes = before, before
+	if idle {
+		policy.MinSavingsBytes = max(policy.MinSavingsBytes, (before+4)/5)
+	}
 	// The default operation always attempts conversion. Only an explicit
 	// threshold can discard a candidate based on a sample.
 	if policy.EstimateOnly || policy.MinSavingsBytes > 0 {
@@ -165,6 +195,13 @@ func CompactDiskWithPolicy(ctx context.Context, dir string, policy CompactPolicy
 		if savings < policy.MinSavingsBytes {
 			result.SkipReason = "estimated_below_minimum"
 			return result, ctx.Err()
+		}
+	}
+	if idle {
+		// Keep the original and a full-sized candidate plus metadata headroom.
+		if err := host.RequireDiskBytes(dir, uint64(before)+(64<<20)); err != nil {
+			result.SkipReason = "insufficient_scratch"
+			return result, nil
 		}
 	}
 	tmp, err := os.CreateTemp(dir, ".compact-*.qcow2")
