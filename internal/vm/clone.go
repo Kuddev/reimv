@@ -145,7 +145,10 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 	if base.VirtualBytes != rec.BaseDiskBytes || base.VirtualBytes == 0 {
 		return empty, errors.New("快照原始基线磁盘大小不符")
 	}
-	files := map[string]string{"OpenAVB.bin": src, "OpenSEP.bin": src, "ecid": src, "nvram.bin": snap, "gfx-res": snap}
+	files := map[string]string{"nvram.bin": snap, "gfx-res": snap}
+	for _, name := range IOSARM64.StaticBootFiles() {
+		files[name] = src
+	}
 	if rec.HasSEPStorage {
 		files["SEPStorage"] = snap
 	}

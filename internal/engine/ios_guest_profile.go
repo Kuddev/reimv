@@ -16,7 +16,7 @@ func iosGuestProfile() GuestProfile {
 		Board:            "vresearch101",
 		CPU:              ARM64AppleGXF,
 		DefaultMemoryGiB: 6,
-		requiredFiles:    []string{"OpenAVB.bin", "OpenSEP.bin", "nvram.bin", "ecid"},
+		requiredFiles:    append(vm.IOSARM64.StaticBootFiles(), "nvram.bin"),
 		boot:             iosBoot,
 	}
 }
@@ -35,6 +35,7 @@ func iosBoot(spec vm.Spec, cpus, hz int, headless bool) (guestBoot, error) {
 		smp:            fmt.Sprintf("%d,maxcpus=%d", cpus, cpus+1),
 		firmwareArgs:   []string{"-bios", filepath.Join(spec.Directory, "OpenAVB.bin")},
 		machineOptions: fmt.Sprintf(",ecid=0x%x,sep-rom=%s", ecid, rom),
+		flashBase:      true,
 		usbGlobal:      "vresearch-vusb.chardev=vusb",
 	}
 	if !headless {

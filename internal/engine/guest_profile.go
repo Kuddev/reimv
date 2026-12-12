@@ -23,6 +23,7 @@ type guestBoot struct {
 	smp            string
 	firmwareArgs   []string
 	machineOptions string // QEMU machine properties, including the leading comma.
+	flashBase      bool
 	beforeRoot     []string
 	afterRoot      []string
 	usbGlobal      string
@@ -30,12 +31,10 @@ type guestBoot struct {
 }
 
 func NativeGuestProfile(spec vm.Spec) (GuestProfile, error) {
-	switch spec.System {
-	case "", "ios": // Older iOS packages omit System.
-		if spec.Engine == "sinapis-ios" {
-			return iosGuestProfile(), nil
-		}
-	case "macos":
+	switch spec.NativeGuestID() {
+	case vm.IOSARM64:
+		return iosGuestProfile(), nil
+	case vm.MacOSARM64:
 		return GuestProfile{}, errors.New("尚未实现 macos-arm64 客体引导")
 	}
 	return GuestProfile{}, fmt.Errorf("引擎 %q 不支持原生客体系统 %q", spec.Engine, spec.System)

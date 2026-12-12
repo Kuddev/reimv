@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Kuddev/sinapis/internal/vm"
@@ -53,7 +54,7 @@ func TestGuestProfileGenericBoardNeedsNoIOSFirmware(t *testing.T) {
 	profile := GuestProfile{
 		Board: "virt", CPU: ARM64Generic, DefaultMemoryGiB: 3,
 		boot: func(_ vm.Spec, cpus, _ int, _ bool) (guestBoot, error) {
-			return guestBoot{smp: strconv.Itoa(cpus)}, nil
+			return guestBoot{smp: strconv.Itoa(cpus), afterRoot: []string{"-device", "virtio-blk-pci,drive=root-pci"}}, nil
 		},
 	}
 	cmd, err := profile.command(spec, NativeOptions{Headless: true})
@@ -61,7 +62,8 @@ func TestGuestProfileGenericBoardNeedsNoIOSFirmware(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Contains(cmd.Args, "virt") || !slices.Contains(cmd.Args, "6") ||
-		!slices.Contains(cmd.Args, "3G") || slices.Contains(cmd.Args, "-bios") {
+		!slices.Contains(cmd.Args, "3G") || slices.Contains(cmd.Args, "-bios") ||
+		!slices.Contains(cmd.Args, "virtio-blk-pci,drive=root-pci") || strings.Contains(strings.Join(cmd.Args, " "), "if=pflash") {
 		t.Fatalf("unexpected generic boot: %q", cmd.Args)
 	}
 }

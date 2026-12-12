@@ -203,16 +203,18 @@ func (p GuestProfile) command(spec vm.Spec, options NativeOptions) (*exec.Cmd, e
 	}
 	args = append(args, "-M", p.Board+boot.machineOptions)
 	args = append(args, boot.beforeRoot...)
-	disk := filepath.Join(spec.Directory, base.Name)
 	rootDisk, format, err := writableRoot(spec.Directory, base)
 	if err != nil {
 		return nil, err
 	}
-	readOnly := ""
-	if format == "qcow2" {
-		readOnly = ",readonly=on"
+	if boot.flashBase {
+		flash := "file=" + filepath.Join(spec.Directory, base.Name) + ",if=pflash,format=" + base.Format + ",file.locking=off"
+		if format == "qcow2" {
+			flash += ",readonly=on"
+		}
+		args = append(args, "-drive", flash)
 	}
-	args = append(args, "-drive", "file="+disk+",if=pflash,format="+base.Format+",file.locking=off"+readOnly, "-drive", nativeRootDrive(rootDisk, format, runtime.GOOS, memory))
+	args = append(args, "-drive", nativeRootDrive(rootDisk, format, runtime.GOOS, memory))
 	args = append(args, boot.afterRoot...)
 	if options.QMP != "" {
 		network, address, err := monitorAddress(options.QMP)
