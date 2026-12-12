@@ -60,8 +60,52 @@ class AcceptanceTests(unittest.TestCase):
         recorder = FakeRecorder(self.root, {"resume": self.resume_replies()["resume"]})
         acceptance.resume_install(args, recorder)
         self.assertEqual([call[0] for call in recorder.calls], ["resume"])
+        self.assertIn("--wait", recorder.calls[0][1])
         self.assertEqual(recorder.report["task"]["state"], "completed")
         self.assertFalse((self.root / "install-inputs.json").exists())
+
+    def test_cold_requires_clean_directories_and_remote_sources(self):
+        evidence = self.root / "evidence"
+        inputs = self.root / "inputs.json"
+        control = self.root / "control"
+        vm = self.root / "VM"
+        argv = ["cold", "--cli", sys.executable, "--control-dir", str(control), "--version", "26.6.2",
+                "--vm-directory", str(vm), "--evidence", str(evidence)]
+        for bad in ({"iphone": {"path": "existing.ipsw"}}, {"prepared_restore": "existing"},
+                    {"iphone": {"url": "https://example.com"}, "cloudos": {"directory": "existing"}}):
+            inputs.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaises(acceptance.AcceptanceError):
+                acceptance.main(argv + ["--inputs", str(inputs)])
+        for path in (control, vm):
+            path.mkdir()
+            with self.assertRaises(acceptance.AcceptanceError):
+                acceptance.main(argv)
+            path.rmdir()
+        self.assertFalse(evidence.exists())
+
+    def test_cold_waits_for_setup_unlock_and_independent_home_confirmation(self):
+        for verified in (True, False):
+            with self.subTest(verified=verified), tempfile.TemporaryDirectory(dir=self.root) as evidence:
+                args = self.verify_args()
+                args.control_dir = Path(evidence) / "control"
+                args.version, args.inputs = "26.6.2", None
+                replies = self.verify_replies()
+                replies["provision"] = self.resume_replies()["resume"]
+                replies["provision"]["task"]["steps"][1]["seconds"] = 7.25
+                replies["home-foreground"] = {"verified": verified, "bundle_id": "com.apple.springboard", "pid": 1}
+                recorder = FakeRecorder(Path(evidence), replies)
+                if verified:
+                    acceptance.cold_start(args, recorder)
+                    self.assertGreaterEqual(recorder.report["to_confirmed_home_seconds"], recorder.report["to_unlock_seconds"])
+                else:
+                    with self.assertRaises(acceptance.AcceptanceError):
+                        acceptance.cold_start(args, recorder)
+                    self.assertNotIn("to_confirmed_home_seconds", recorder.report)
+                self.assertIn("--wait", recorder.calls[0][1])
+                self.assertEqual(recorder.report["task"]["steps"][1]["seconds"], 7.25)
+                self.assertTrue((Path(evidence) / "home.jpg").exists())
+                self.assertEqual([call[0] for call in recorder.calls],
+                                 ["provision", "vm-list", "health", "unlock", "screenshot", "home-foreground"])
 
     def test_resume_argument_validation_precedes_evidence_creation(self):
         evidence = self.root / "evidence"

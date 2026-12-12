@@ -41,6 +41,25 @@ Linux 的旧 vphone 适配器可显式使用 `--endpoint vsock://3:1339`。
 目标文件须不存在，写入失败会移除未完成文件。截图响应不用于计算实时帧率；
 帧率由原生显示帧流的更新序号采集。
 
+## 首次下载到主屏
+
+选用未创建的数据目录、VM 目录和证据目录。数据分区至少空出 60 GiB，VM 分区至少 25 GiB。
+已有宿主工具时可用 `--inputs /path/to/inputs.json` 指定准备清单，iPhone 和 CloudOS 必须从网络下载。
+未指定清单时沿用创建向导的组件与固件来源。
+
+```sh
+python3 scripts/accept_native.py cold --cli /path/to/sinapisctl \
+  --control-dir /path/to/new-data --vm-directory /path/to/new-vm \
+  --version 26.6.2 --evidence /path/to/new-evidence
+```
+
+`provision.json` 记录准备任务的各步状态、字节和耗时。总耗时从发起 CLI 调用开始，
+`acceptance.json` 分别记录准备完成、解锁和截图后独立确认 SpringBoard 前台的时间。
+核对 `home.jpg` 是否为可用主屏。未完成的任务保留在新数据目录内，续跑单独计时。
+
+`vm provision`、`task resume` 和 `task retry` 可加 `--wait 4h` 等待后台任务并输出计时 JSON。
+只统计观察到起止事件的步骤。任务等待输入、暂停、失败或取消时退出非零；等待超时不取消后台任务。
+
 ## 无头采样与 IPA 验收
 
 VM 运行期间先关闭桌面设备画面，保持 daemon 和 VM 运行。显示通道为独占订阅。

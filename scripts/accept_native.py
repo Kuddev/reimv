@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resume a restored native task or record guest/IPA acceptance through the CLI."""
+"""Time a clean native provision, resume a restore, or verify a running guest and IPA."""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -77,19 +77,45 @@ def resume_install(args, recorder):
         bound_task = bound.get("task") if isinstance(bound, dict) else None
         if not isinstance(bound_task, dict) or bound_task.get("id") != args.task or bound_task.get("state") != "waiting":
             raise AcceptanceError("binding did not return the selected task")
-    result = recorder.run("resume", ["--json", "task", "resume", "--data-dir", str(args.control_dir), args.task], args.timeout)
+    result = recorder.run("resume", ["--json", "task", "resume", "--data-dir", str(args.control_dir),
+                          "--wait", f"{args.timeout}s", args.task], args.timeout + 15)
+    completed_task(result, recorder, args.task)
+    recorder.report["next"] = "Run verify, then check the native device view and touch input."
+
+
+def completed_task(result, recorder, expected_id=None):
     task = result.get("task") if isinstance(result, dict) else None
-    if not isinstance(task, dict) or task.get("id") != args.task:
-        raise AcceptanceError("resume did not return the selected task")
-    recorder.report["task"] = {"id": args.task, "state": task.get("state")}
+    if (not isinstance(task, dict) or not isinstance(task.get("id"), str) or
+            not re.fullmatch(r"[0-9a-f]{32}", task["id"]) or (expected_id and task["id"] != expected_id)):
+        raise AcceptanceError("preparation did not return the selected task")
+    recorder.report["task"] = {"id": task["id"], "state": task.get("state")}
     required = {"engine", "firmware", "components", "verify", "firmware.build", "restore", "install", "boot", "setup"}
     entries = task.get("steps")
-    if not isinstance(entries, list) or any(not isinstance(step, dict) for step in entries):
-        raise AcceptanceError("resume returned malformed task steps")
+    if not isinstance(entries, list) or any(not isinstance(step, dict) or not isinstance(step.get("id"), str) for step in entries):
+        raise AcceptanceError("preparation returned malformed task steps")
     steps = {step.get("id"): step.get("state") for step in entries}
-    if task.get("state") != "completed" or any(steps.get(name) != "completed" for name in required):
+    if len(steps) != len(entries) or task.get("state") != "completed" or any(steps.get(name) != "completed" for name in required):
         raise AcceptanceError(f"task remains {task.get('state')}; installation/boot/setup acceptance is incomplete")
-    recorder.report["next"] = "Run verify, then check the native device view and touch input."
+    recorder.report["task"]["steps"] = [{k: step[k] for k in ("id", "state", "seconds", "bytes") if k in step}
+                                         for step in entries]
+
+
+def cold_start(args, recorder):
+    args.control_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
+    command = ["--json", "vm", "provision", "--data-dir", str(args.control_dir),
+               "--directory", str(args.vm_directory), "--version", args.version, "--wait", f"{args.timeout}s"]
+    if args.inputs:
+        command += ["--inputs", str(args.inputs)]
+    start = time.monotonic()
+    result = recorder.run("provision", command, args.timeout + 15)
+    completed_task(result, recorder)
+    recorder.report["provision_seconds"] = round(time.monotonic() - start, 6)
+    endpoint = unlocked_guest(args, recorder)
+    recorder.report["to_unlock_seconds"] = round(time.monotonic() - start, 6)
+    record_screenshot(recorder, endpoint, "home.jpg")
+    foreground_pid(recorder, endpoint, "com.apple.springboard", "home-foreground")
+    recorder.report["to_confirmed_home_seconds"] = round(time.monotonic() - start, 6)
+    recorder.report["manual_checks"] = ["Review home.jpg for a usable home screen"]
 
 
 def foreground_pid(recorder, endpoint, bundle_id, name):
@@ -138,7 +164,7 @@ def sample_display(args, recorder, endpoint, pid, baseline):
         raise AcceptanceError("foreground PID changed during sampling")
 
 
-def verify_guest(args, recorder):
+def unlocked_guest(args, recorder):
     devices = recorder.run("vm-list", ["vm", "list", "--data-dir", str(args.control_dir)], 30)
     if not isinstance(devices, list):
         raise AcceptanceError("vm list did not return a device list")
@@ -157,6 +183,20 @@ def verify_guest(args, recorder):
     if not isinstance(unlocked, dict) or unlocked.get("locked") is not False:
         raise AcceptanceError("guest did not confirm that the Lock Screen was dismissed")
     recorder.report["unlocked"] = True
+    return endpoint
+
+
+def record_screenshot(recorder, endpoint, filename):
+    shot = recorder.evidence / filename
+    recorder.run("screenshot", ["ios", "screenshot", "--endpoint", endpoint, "--output", str(shot), "--max-dimension", "960"], 100)
+    if not shot.is_file() or not 0 < shot.stat().st_size < 1_048_576:
+        raise AcceptanceError("guest screenshot is missing or exceeds the 1 MiB review limit")
+    recorder.report["screenshot"] = {"path": shot.name, "bytes": shot.stat().st_size, "sha256": digest(shot)}
+    return shot
+
+
+def verify_guest(args, recorder):
+    endpoint = unlocked_guest(args, recorder)
     inspected = recorder.run("ipa-inspect", ["ipa", "inspect", str(args.ipa)], 30)
     if not isinstance(inspected, dict) or inspected.get("bundle_id") != args.bundle_id:
         raise AcceptanceError("IPA bundle ID differs from the selected acceptance application")
@@ -179,11 +219,7 @@ def verify_guest(args, recorder):
     recorder.report["ipa"]["install_to_foreground_seconds"] = round(time.monotonic() - started, 6)
     if args.sample_seconds:
         sample_display(args, recorder, endpoint, pid, baseline)
-    shot = recorder.evidence / ("hello.jpg" if hello else "application.jpg")
-    recorder.run("screenshot", ["ios", "screenshot", "--endpoint", endpoint, "--output", str(shot), "--max-dimension", "960"], 100)
-    if not shot.is_file() or not 0 < shot.stat().st_size < 1_048_576:
-        raise AcceptanceError("guest screenshot is missing or exceeds the 1 MiB review limit")
-    recorder.report["screenshot"] = {"path": shot.name, "bytes": shot.stat().st_size, "sha256": digest(shot)}
+    shot = record_screenshot(recorder, endpoint, "hello.jpg" if hello else "application.jpg")
     recorder.run("logs", ["ios", "logs", "--endpoint", endpoint, "--process=" + executable, "--seconds", "5"], 100)
     checks = [f"Review {shot.name} and the native device view"]
     if hello:
@@ -194,12 +230,16 @@ def verify_guest(args, recorder):
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     sub = result.add_subparsers(dest="mode", required=True)
-    for mode in ("resume", "verify"):
+    for mode in ("cold", "resume", "verify"):
         command = sub.add_parser(mode)
         for name in ("cli", "control-dir", "evidence"):
             command.add_argument("--" + name, type=Path, required=True)
-        command.add_argument("--timeout", type=int, default=14400 if mode == "resume" else 600)
-        if mode == "resume":
+        command.add_argument("--timeout", type=int, default=600 if mode == "verify" else 14400)
+        if mode == "cold":
+            command.add_argument("--vm-directory", type=Path, required=True)
+            command.add_argument("--version", required=True)
+            command.add_argument("--inputs", type=Path, help="Optional native inputs with both images sourced remotely")
+        elif mode == "resume":
             command.add_argument("--task", required=True)
             command.add_argument("--resume-only", action="store_true",
                                  help="Continue the saved installation/boot without rebinding inputs")
@@ -235,10 +275,30 @@ def main(argv=None):
     root = Path(__file__).resolve().parents[1]
     if (root / ".git").exists() and args.evidence.is_relative_to(root):
         raise AcceptanceError("keep acceptance evidence outside the source repository")
+    if args.mode == "cold":
+        for path in (args.control_dir, args.vm_directory):
+            if path.exists() or path.is_relative_to(root) or args.evidence.is_relative_to(path) or path.is_relative_to(args.evidence):
+                raise AcceptanceError("cold start needs new control and VM paths outside the source and evidence trees")
+        if args.control_dir.is_relative_to(args.vm_directory):
+            raise AcceptanceError("keep the control directory outside the VM")
+        if args.inputs:
+            if args.inputs.stat().st_size > 1 << 20:
+                raise AcceptanceError("oversized native inputs")
+            try:
+                inputs = json.loads(args.inputs.read_text(encoding="utf-8"))
+            except ValueError as exc:
+                raise AcceptanceError("invalid native inputs") from exc
+            if not isinstance(inputs, dict) or inputs.get("prepared_restore"):
+                raise AcceptanceError("cold start cannot adopt a prepared restore tree")
+            for name in ("iphone", "cloudos"):
+                image = inputs.get(name)
+                if (not isinstance(image, dict) or image.get("path") or image.get("directory") or
+                        not (image.get("url") or image.get("object"))):
+                    raise AcceptanceError("cold start requires remote iPhone and CloudOS images")
     args.evidence.mkdir(parents=True, exist_ok=False, mode=0o700)
     recorder = Recorder(args.cli, args.control_dir, args.evidence, args.mode)
     try:
-        (resume_install if args.mode == "resume" else verify_guest)(args, recorder)
+        {"cold": cold_start, "resume": resume_install, "verify": verify_guest}[args.mode](args, recorder)
         recorder.report["passed"] = True
     except (AcceptanceError, OSError, KeyboardInterrupt) as exc:
         recorder.report["error"] = str(exc) or "interrupted"
