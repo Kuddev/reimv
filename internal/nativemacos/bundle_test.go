@@ -1,6 +1,7 @@
 package nativemacos
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -17,6 +18,7 @@ func bundleFixture(t *testing.T) (vm.Spec, string) {
 	t.Helper()
 	spec := vm.Spec{
 		Name: "测试 Mac", System: "macos", Engine: "sinapis-ios", CID: 42, CPUs: 4,
+		Model: "VirtualMac2,1", Version: "26.6.2", Build: "25G83",
 		DiskGiB: 64, Directory: filepath.Join(t.TempDir(), "Mac"), Runtime: t.TempDir(),
 	}
 	code := filepath.Join(spec.Runtime, vm.ARM64EFIFirmware)
@@ -34,8 +36,33 @@ func bundleFixture(t *testing.T) (vm.Spec, string) {
 	return spec, code
 }
 
-func TestBundleNativeCommand(t *testing.T) {
+func TestPrepareRequiresMatchingIPSW(t *testing.T) {
 	spec, code := bundleFixture(t)
+	ipsw := fixtureIPSW(t, universal, manifestName)
+	for _, id := range [][3]string{
+		{"Mac14,3", spec.Version, spec.Build},
+		{spec.Model, "26.6", spec.Build},
+		{spec.Model, spec.Version, "25G84"},
+		{"", spec.Version, spec.Build},
+	} {
+		bad := spec
+		bad.Model, bad.Version, bad.Build = id[0], id[1], id[2]
+		if err := Prepare(t.Context(), bad, ipsw, code); err == nil {
+			t.Fatalf("接受了与清单不匹配的配置 %v", id)
+		}
+	}
+	if files, err := os.ReadDir(filepath.Dir(spec.Directory)); err != nil || len(files) != 0 {
+		t.Fatalf("清单核对失败后残留文件 %v %v", files, err)
+	}
+}
+
+func TestPrepareNativeCommand(t *testing.T) {
+	spec, code := bundleFixture(t)
+	ipsw := fixtureIPSW(t, universal, manifestName)
+	original, err := os.ReadFile(ipsw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const runtimeManifest = `{"schema":1,"capabilities":{"board":"virt","cpu":"generic-arm64","accelerator":"tcg"}}`
 	if err := os.WriteFile(filepath.Join(spec.Runtime, "manifest.json"), []byte(runtimeManifest), 0600); err != nil {
 		t.Fatal(err)
@@ -47,8 +74,11 @@ func TestBundleNativeCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CreateBundle(t.Context(), spec, code); err != nil {
+	if err := Prepare(t.Context(), spec, ipsw, code); err != nil {
 		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(ipsw); err != nil || !bytes.Equal(data, original) {
+		t.Fatalf("IPSW 内容发生变化 %v", err)
 	}
 	usage := vm.MeasureDiskUsage(spec.Directory)
 	if n := usage.PrivateLayerBytes; n == nil || *n >= 1<<20 {
@@ -89,7 +119,7 @@ func TestBundleNativeCommand(t *testing.T) {
 			t.Errorf("缺少 %s", want)
 		}
 	}
-	if err := CreateBundle(t.Context(), spec, code); !errors.Is(err, os.ErrExist) {
+	if err := Prepare(t.Context(), spec, ipsw, code); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("重复创建 %v", err)
 	}
 }
