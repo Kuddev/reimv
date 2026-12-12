@@ -63,7 +63,7 @@ func route(action string) (policy, bool) {
 		return policy{"Devices", "admin", true}, true
 	case "device.screenshot":
 		return policy{"Devices", "files", true}, true
-	case "ipa.inspect", "inspect":
+	case "ipa.inspect", "inspect", "vm.guest.crash":
 		return policy{"Devices", "files", false}, true
 	case "ipa.install", "install":
 		return policy{"Devices", "install", true}, true

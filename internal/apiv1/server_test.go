@@ -285,3 +285,28 @@ func TestGuestControlScopes(t *testing.T) {
 		}
 	}
 }
+
+func TestCrashDiagnosisScope(t *testing.T) {
+	const action = "vm.guest.crash"
+	if p, ok := route(action); !ok || p.service != "Devices" || p.scope != "files" || p.write {
+		t.Fatal(p)
+	}
+	c, s, backend := startAPI(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, _, err := c.connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := s.Tokens.Issue("viewer", "read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := pb.NewDevicesClient(conn).Run(bearer(ctx, token), &pb.Operation{Action: action, Id: "vm", Name: "/log.ips"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); status.Code(err) != codes.PermissionDenied || backend.calls.Load() != 0 {
+		t.Fatal(err)
+	}
+}
