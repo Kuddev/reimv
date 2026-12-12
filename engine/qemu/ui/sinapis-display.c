@@ -44,6 +44,7 @@ struct SinapisFrameWrite {
     size_t bytes, slot_bytes;
     uint32_t width, height, scale, out_width, out_height, stride;
     int refs, slot, previous;
+    uint32_t preferred_slots;
     unsigned first, end, left, right;
     uint64_t generation;
     uint64_t *row_versions;
@@ -229,7 +230,7 @@ SinapisFrameWrite *sinapis_display_begin(int id, uint32_t width, uint32_t height
         d->next_ns += ((now - d->next_ns) / period + 1) * period;
     }
     timer_del(d->timer);
-    w->slot = sinapis_frame_begin(w->frames);
+    w->slot = sinapis_frame_begin_preferred(w->frames, w->preferred_slots);
     if (w->slot < 0) {
         return NULL;
     }
@@ -547,12 +548,17 @@ void qmp_x_sinapis_display_bind(uint32_t display, const char *path,
     w->stride = stride;
     w->slot_bytes = (size_t)stride * height;
     w->slot = w->previous = -1;
+    w->preferred_slots = g_strcmp0(g_getenv("SINAPIS_FRAME_TEXTURES"), "2") == 0
+                         ? 2 : SINAPIS_FRAME_SLOTS;
     w->row_versions = g_new0(uint64_t, SINAPIS_FRAME_SLOTS * height);
     w->scratch = scale > 1 ? g_malloc(width * 4) : NULL;
     d->fps = fps;
     d->binding = w;
 #ifdef _WIN32
     w->shared = sinapis_d3d11_new(path);
+    if (w->shared) {
+        w->shared->texture_count = w->preferred_slots;
+    }
     d->wake_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                            TIMER_MODIFY_STATE | SYNCHRONIZE);
     if (d->wake_timer && qemu_add_wait_object(d->wake_timer, wake_main_loop, d) < 0) {

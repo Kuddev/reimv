@@ -38,7 +38,7 @@ typedef struct SinapisUploadRect {
 
 typedef struct SinapisD3D11 {
     char *digest;
-    uint32_t conflicts;
+    uint32_t conflicts, texture_count;
     uint32_t width, height;
     SinapisUploadRect pending[SINAPIS_FRAME_SLOTS];
     uint64_t keys[SINAPIS_FRAME_SLOTS];
@@ -87,6 +87,7 @@ static inline SinapisD3D11 *sinapis_d3d11_new(const char *path)
         return NULL;
     }
     SinapisD3D11 *d = g_new0(SinapisD3D11, 1);
+    d->texture_count = SINAPIS_FRAME_SLOTS;
     d->digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, path, -1);
     return d;
 }
@@ -191,7 +192,7 @@ static inline void sinapis_d3d11_init(SinapisD3D11 *d, uint32_t width, uint32_t 
         .MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
                      D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX,
     };
-    for (unsigned i = 0; i < SINAPIS_FRAME_SLOTS; i++) {
+    for (unsigned i = 0; i < d->texture_count; i++) {
         sinapis_d3d11_create_slot(d, i, &desc);
         if (!d->slots[i].handle) {
             sinapis_d3d11_close_slot(&d->slots[i]);
