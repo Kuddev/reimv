@@ -16,6 +16,7 @@ func TestIPAPrepareExplicitTarget(t *testing.T) {
 	const root = "Payload/Example.app/"
 	const ext = root + "PlugIns/GPS.appex/"
 	meta := testfixture.Metadata()
+	meta["CFBundleIdentifier"] = "dev.sinapis.example.gps"
 	meta["UIRequiredDeviceCapabilities"] = []string{"gps"}
 	src := testfixture.File(t, testfixture.Archive(t,
 		testfixture.Entry{Name: root + "Info.plist", Data: testfixture.Plist(t, testfixture.Metadata(), plist.BinaryFormat)},
@@ -30,6 +31,9 @@ func TestIPAPrepareExplicitTarget(t *testing.T) {
 		if err := Run(t.Context(), append(args, extra...), &out, &stderr); err == nil {
 			t.Fatal("accepted", extra)
 		}
+	}
+	if err := Run(t.Context(), append(args, "--require-bundle", "dev.sinapis.example.gps", "--strip-incompatible", "--capability", "gps=false", src), &out, &stderr); err == nil || !strings.Contains(err.Error(), "必需组件") {
+		t.Fatal(err)
 	}
 	stderr.Reset()
 	if err := Run(t.Context(), append(args, "--strip-incompatible", "--capability", "gps=false", src), &out, &stderr); err != nil {
