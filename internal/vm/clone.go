@@ -209,6 +209,21 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 			files["SEPStorage"] = snap
 		}
 	}
+	// A clone already has a sealed two-parent chain. Keep both parents
+	// linked and give the new device a private copy of the saved delta.
+	parentSource, leafParent := overlay, base
+	clonePath := filepath.Join(src, CloneBase)
+	_, statErr := os.Lstat(clonePath)
+	nested := statErr == nil
+	if nested {
+		parentSource = clonePath
+		leafParent = DiskBase{CloneBase, "qcow2", base.VirtualBytes}
+		if err := CheckPrivateDisk(overlay); err != nil {
+			return empty, err
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return empty, statErr
+	}
 	if opts.taskID != "" {
 		if base.Name != PackedBase || base.VirtualBytes != opts.virtualBytes {
 			return empty, errors.New("压缩模板与任务容量不符")
@@ -216,6 +231,12 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 		private, err := privateCloneBytes(files, snap)
 		if err != nil {
 			return empty, err
+		}
+		if nested {
+			if rec.OverlayBytes > 1<<42 {
+				return empty, errors.New("模板写层超出最大容量")
+			}
+			private += 2 * uint64(rec.OverlayBytes)
 		}
 		if err := host.RequireDiskBytes(dest, private); err != nil {
 			return empty, err
@@ -226,7 +247,7 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 		original     os.FileInfo
 	}{
 		{filepath.Join(src, base.Name), base.Name, nil},
-		{overlay, CloneBase, nil},
+		{parentSource, CloneBase, nil},
 	}
 	for i, p := range parents {
 		d, err := backingFile(p.source)
@@ -238,14 +259,16 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 	if os.SameFile(parents[0].original, parents[1].original) {
 		return empty, errors.New("快照与根基盘不能使用同一文件")
 	}
-	n, hash, err := hashFile(ctx, overlay)
-	if err != nil {
-		return empty, err
+	if !nested {
+		n, hash, err := hashFile(ctx, overlay)
+		if err != nil {
+			return empty, err
+		}
+		if n != rec.OverlayBytes || hash != rec.OverlaySHA256 {
+			return empty, errors.New("克隆前快照 SHA-256 校验失败")
+		}
 	}
-	if n != rec.OverlayBytes || hash != rec.OverlaySHA256 {
-		return empty, errors.New("克隆前快照 SHA-256 校验失败")
-	}
-	if err := checkBackingHeader(filepath.Join(src, overlayName), base); err != nil {
+	if err := checkBackingHeader(filepath.Join(src, overlayName), leafParent); err != nil {
 		return empty, err
 	}
 	img, err := FindQEMUImg(opts.RuntimeDir, opts.QEMUImg, runtime.GOOS)
@@ -280,15 +303,35 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 	if err := validateCloneParent(ctx, img, stage, base); err != nil {
 		return empty, err
 	}
+	saved := CloneBase
+	if nested {
+		saved = overlayName
+		dst := filepath.Join(stage, saved)
+		n, hash, err := copyFileHashed(ctx, overlay, dst)
+		if err != nil {
+			return empty, err
+		}
+		if n != rec.OverlayBytes || hash != rec.OverlaySHA256 {
+			return empty, errors.New("克隆写层 SHA-256 校验失败")
+		}
+		if err := checkBackingHeader(dst, leafParent); err != nil {
+			return empty, err
+		}
+		if _, err := inspectPrivateLayer(ctx, stage, img, saved, leafParent); err != nil {
+			return empty, err
+		}
+	}
 	parentImage := CloneBase
 	if opts.codec != "" {
-		if err := packBase(ctx, img, stage, base, opts.codec); err != nil {
+		if err := packBase(ctx, img, stage, base, saved, opts.codec); err != nil {
 			return empty, err
 		}
 		parentImage = PackedBase
 	}
-	if err := createCloneLeaf(ctx, img, stage, parentImage); err != nil {
-		return empty, err
+	if !nested || opts.codec != "" {
+		if err := createCloneLeaf(ctx, img, stage, parentImage); err != nil {
+			return empty, err
+		}
 	}
 	for file, dir := range files {
 		from := filepath.Join(dir, file)

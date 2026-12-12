@@ -120,12 +120,12 @@ func checkCompression(f *os.File, header []byte) error {
 
 // packBase flattens the saved disk view, never the running VM's current
 // layer. Both original files in stage are temporary links owned by the caller.
-func packBase(ctx context.Context, img, stage string, base DiskBase, codec string) error {
+func packBase(ctx context.Context, img, stage string, base DiskBase, saved, codec string) error {
 	const tmp = "packed.partial"
 	for _, args := range [][]string{
-		{"convert", "-f", "qcow2", "-O", "qcow2", "-c", "-m", "2", "-o", "compat=1.1,cluster_size=65536,compression_type=" + codec, CloneBase, tmp},
+		{"convert", "-f", "qcow2", "-O", "qcow2", "-c", "-m", "2", "-o", "compat=1.1,cluster_size=65536,compression_type=" + codec, saved, tmp},
 		{"check", "-f", "qcow2", tmp},
-		{"compare", "-f", "qcow2", "-F", "qcow2", CloneBase, tmp},
+		{"compare", "-f", "qcow2", "-F", "qcow2", saved, tmp},
 	} {
 		cmd := exec.CommandContext(ctx, img, args...)
 		cmd.Dir = stage
@@ -134,6 +134,11 @@ func packBase(ctx context.Context, img, stage string, base DiskBase, codec strin
 				return ctx.Err()
 			}
 			return fmt.Errorf("压缩基盘 %s 失败：%w (%s)", args[0], err, strings.TrimSpace(string(out)))
+		}
+	}
+	if saved == overlayName {
+		if err := os.Remove(filepath.Join(stage, saved)); err != nil {
+			return err
 		}
 	}
 	for _, name := range []string{CloneBase, base.Name} {

@@ -242,6 +242,27 @@ func TestQEMUMacPackedClones(t *testing.T) {
 	t.Logf("64 GiB base shared, compact %d -> %d bytes", r.BeforeBytes, r.AfterBytes)
 	ioCmd(a, "read -P 0x72 0 8M")
 	ioCmd(b, "read -P 0 0 8M")
+	if _, err := CreateSnapshot(ctx, a, "second", opts); err != nil {
+		t.Fatal(err)
+	}
+	ioCmd(a, "write -P 0x19 0 4096")
+	child := filepath.Join(root, "child")
+	if _, err := CloneSnapshot(ctx, a, "second", child, opts); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{PackedBase, CloneBase, overlayName, ARM64EFIVars} {
+		if os.SameFile(info(a, name), info(child, name)) != (name == PackedBase || name == CloneBase) {
+			t.Fatal(name)
+		}
+	}
+	ioCmd(child, "read -P 0x72 0 8M")
+	ioCmd(child, "write -P 0x15 0 4096")
+	ioCmd(a, "read -P 0x19 0 4096")
+	repacked := filepath.Join(root, "repacked")
+	if _, err := PackSnapshot(ctx, a, "second", repacked, "zlib", opts); err != nil {
+		t.Fatal(err)
+	}
+	ioCmd(repacked, "read -P 0x72 0 8M")
 	if _, err := ColdSnapshot(ctx, a, "snapshot.restore", "clean", opts); err != nil {
 		t.Fatal(err)
 	}
