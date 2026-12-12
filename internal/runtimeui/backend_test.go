@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Kuddev/sinapis/internal/control"
+	"github.com/Kuddev/sinapis/internal/engine"
 	"github.com/Kuddev/sinapis/internal/filelock"
 	"github.com/Kuddev/sinapis/internal/store"
 	"github.com/Kuddev/sinapis/internal/uiapi"
@@ -87,6 +88,53 @@ func TestLiveSnapshotInventoryFollowsVerifiedRuntime(t *testing.T) {
 		} else if len(device.Snapshots) != 1 || !device.Snapshots[0].Live || device.Snapshots[0].SizeBytes != 123 || device.Snapshots[0].Name != "warm" {
 			t.Fatal(action, device.Snapshots)
 		}
+	}
+}
+
+type snapshotProbe func(context.Context, uiapi.Request) (any, error)
+
+func (probe snapshotProbe) Snapshot(ctx context.Context, r uiapi.Request) (any, error) {
+	return probe(ctx, r)
+}
+
+func TestSnapshotInventoryContention(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		err             error
+		cancel, recover bool
+		calls           int
+		available       bool
+	}{
+		{"concurrent refresh", fmt.Errorf("probe: %w", engine.ErrSnapshotBusy), false, true, 2, true},
+		{"busy owner", filelock.ErrBusy, false, false, 4, true},
+		{"cancelled while busy", engine.ErrSnapshotBusy, true, false, 1, true},
+		{"unsupported", engine.ErrLiveSnapshotUnsupported, false, false, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			d := uiapi.Device{ID: "phone", State: "running", Engine: uiapi.NativeIOSEngine,
+				Capabilities: map[string]uiapi.Capability{"snapshot.full": {Available: true}}}
+			calls := 0
+			probe := snapshotProbe(func(ctx context.Context, r uiapi.Request) (any, error) {
+				calls++
+				if r.ID != d.ID || r.Action != "snapshot.list" || !r.SnapshotLive || r.SnapshotCold {
+					t.Fatal("unexpected inventory request", r)
+				}
+				if tc.cancel {
+					cancel()
+				}
+				if tc.recover && calls > 1 {
+					return []vm.SnapshotRecord{{Name: "warm", Live: true}}, nil
+				}
+				return nil, tc.err
+			})
+			loadSnapshotInfo(ctx, probe, &d)
+			if calls != tc.calls || d.Capabilities["snapshot"].Available != tc.available ||
+				d.Capabilities["snapshot.full"].Available != tc.available || (len(d.Snapshots) == 1) != tc.recover {
+				t.Fatal(calls, d.Capabilities, d.Snapshots)
+			}
+		})
 	}
 }
 

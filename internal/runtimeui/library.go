@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Kuddev/sinapis/internal/engine"
+	"github.com/Kuddev/sinapis/internal/filelock"
 	"github.com/Kuddev/sinapis/internal/guest"
 	"github.com/Kuddev/sinapis/internal/host"
 	"github.com/Kuddev/sinapis/internal/store"
@@ -358,7 +359,24 @@ func loadSnapshotInfo(ctx context.Context, controller snapshotController, device
 			return
 		}
 	}
-	result, err := controller.Snapshot(ctx, uiapi.Request{ID: device.ID, Action: "snapshot.list", SnapshotLive: live, SnapshotCold: !live})
+	request := uiapi.Request{ID: device.ID, Action: "snapshot.list", SnapshotLive: live, SnapshotCold: !live}
+	result, err := controller.Snapshot(ctx, request)
+	// Only retry the read. A simultaneous refresh or mutation may own the
+	// monitor; a busy monitor does not revoke verified engine support.
+	for delay := 5 * time.Millisecond; errors.Is(err, engine.ErrSnapshotBusy) || errors.Is(err, filelock.ErrBusy); delay *= 2 {
+		if device.Capabilities[kind].Available {
+			device.Capabilities["snapshot"] = device.Capabilities[kind]
+		}
+		if delay > 20*time.Millisecond {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		result, err = controller.Snapshot(ctx, request)
+	}
 	if err != nil {
 		device.Capabilities["snapshot"] = uiapi.Capability{Reason: err.Error()}
 		device.Capabilities[kind] = device.Capabilities["snapshot"]

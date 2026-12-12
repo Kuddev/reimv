@@ -48,8 +48,8 @@ func TestSnapshotOwnershipAndQMP(t *testing.T) {
 	active := &process{record: vm.Record{Spec: spec, State: "paused"}, qmp: "tcp://" + listener.Addr().String()}
 	manager.active[spec.ID] = active
 	active.control.Lock()
-	if _, err := snapshot("list", "", true); err == nil {
-		t.Fatal("concurrent control operation allowed")
+	if _, err := snapshot("list", "", true); !errors.Is(err, engine.ErrSnapshotBusy) {
+		t.Fatal("expected transient control contention", err)
 	}
 	active.control.Unlock()
 	go func() {

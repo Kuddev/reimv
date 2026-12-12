@@ -18,6 +18,9 @@ import (
 // fall back to cold qcow2 baseline snapshots (`sinapis vm snapshot`).
 var ErrLiveSnapshotUnsupported = errors.New("当前 QEMU 引擎不支持运行中热快照，请停机后使用冷基线快照（sinapis vm snapshot）")
 
+// ErrSnapshotBusy indicates transient contention, not a failed capability probe.
+var ErrSnapshotBusy = errors.New("设备正在处理另一项控制操作")
+
 func runHMCSnapshot(ctx context.Context, endpoint, op, name string) error {
 	if err := vm.ValidateSnapshotName(name); err != nil {
 		return err

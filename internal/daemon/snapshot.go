@@ -35,7 +35,7 @@ func (m *Manager) Snapshot(ctx context.Context, request uiapi.Request) (any, err
 	}
 	if !p.control.TryLock() {
 		m.mu.Unlock()
-		return nil, errors.New("设备正在处理另一项控制操作")
+		return nil, engine.ErrSnapshotBusy
 	}
 	defer p.control.Unlock()
 	state, endpoint := p.record.State, p.qmp
