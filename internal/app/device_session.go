@@ -78,11 +78,35 @@ func (s *displayStream) stop() {
 	s.cancel()
 }
 
+// One sender preserves transitions and deadlines without holding up the
+// latest-frame mailbox during touch enumeration or a delayed acknowledgement.
+func (s *displayStream) sendInputs(ctx context.Context, session uiapi.DisplaySession) error {
+	timeout := uiapi.DisplayFirstInputTimeout
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case input := <-s.input:
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			inputCtx, cancel := context.WithTimeout(ctx, timeout)
+			err := session.Send(inputCtx, input)
+			cancel()
+			if err != nil {
+				return err
+			}
+			timeout = uiapi.DisplayInputTimeout
+		}
+	}
+}
+
 func newDisplayStream(ctx context.Context, backend uiapi.DisplayBackend, id string, fps uint32, wake func()) *displayStream {
 	ctx, cancel := context.WithCancel(ctx)
 	s := &displayStream{id: id, cancel: cancel, input: make(chan uiapi.DisplayInput, deviceInputQueue), done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
+		defer cancel()
 		session, err := backend.OpenDisplay(ctx, uiapi.DisplayRequest{ID: id, FPS: fps, Scale: 1})
 		if err != nil {
 			if ctx.Err() == nil {
@@ -94,24 +118,27 @@ func newDisplayStream(ctx context.Context, backend uiapi.DisplayBackend, id stri
 			s.publish(uiapi.DisplayUpdate{Err: errors.New("画面连接没有返回会话")}, wake)
 			return
 		}
-		defer session.Close()
-		inputTimeout := uiapi.DisplayFirstInputTimeout
+		inputDone := make(chan error, 1)
+		go func() {
+			defer close(inputDone)
+			inputDone <- s.sendInputs(ctx, session)
+		}()
+		defer func() {
+			cancel()
+			<-inputDone
+			session.Close()
+		}()
+		updates := session.Updates()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case input := <-s.input:
-				inputCtx, inputCancel := context.WithTimeout(ctx, inputTimeout)
-				err := session.Send(inputCtx, input)
-				inputCancel()
-				inputTimeout = uiapi.DisplayInputTimeout
-				if err != nil {
-					if ctx.Err() == nil {
-						s.publish(uiapi.DisplayUpdate{Err: err}, wake)
-					}
-					return
+			case err := <-inputDone:
+				if ctx.Err() == nil {
+					s.publish(uiapi.DisplayUpdate{Err: err}, wake)
 				}
-			case update, ok := <-session.Updates():
+				return
+			case update, ok := <-updates:
 				if !ok {
 					if ctx.Err() == nil {
 						s.publish(uiapi.DisplayUpdate{Err: errors.New("画面连接已断开")}, wake)
