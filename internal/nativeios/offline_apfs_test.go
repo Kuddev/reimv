@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"os"
@@ -259,6 +260,57 @@ func TestOfflineDirectoriesVerifiedOncePerVolumeSession(t *testing.T) {
 	v.symlinks["/usr"] = "/another"
 	if err := run(); !errors.Is(err, os.ErrInvalid) || v.mkdirs["/usr"] != 2 || v.mkdirs["/usr/lib"] != 1 {
 		t.Fatal("reused a verified path across sessions", v.mkdirs, err)
+	}
+}
+
+func TestOfflineMountBeforeOpeningStreamedVolume(t *testing.T) {
+	pins := cryptex23G90()
+	p := InstallPayload{Schema: 1, Model: pins.Model, Build: pins.Build, Version: pins.Version}
+	app, err := (CryptexExtractionOptions{Kind: "app"}).volume()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Directories = []GuestDirectory{{Path: app.target}}
+	for i := range app.files {
+		member := fmt.Sprintf("/file%d", i)
+		p.Files = append(p.Files, iosbuild.GuestFile{
+			Source: "cryptex-app-123/volume.apfs", Target: app.target + member, APFSPath: member, Mode: 0644,
+		})
+	}
+	p.Files[0].Bytes = app.contentBytes
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "helper")
+	vols := OfflineVolumeMap{Volumes: map[string]uint32{"/mnt1": 0}}
+	sealed := errors.New("sealed volume")
+	var opened int
+	target := newMemAPFSVolume()
+	open := func(context.Context, string, bool, iosbuild.GPTPartition, uint32) (OfflineAPFSVolume, error) {
+		opened++
+		if opened == 1 {
+			return nil, sealed
+		}
+		return target, nil
+	}
+	install := func() error {
+		n, err := InstallPayloadOffline(t.Context(), "disk", dir, helper, p, vols, open, nil)
+		if n != 0 || err == nil {
+			t.Fatal(n, err)
+		}
+		return err
+	}
+	// Resolve the complete mount plan before opening any writable volume.
+	p.Directories = append(p.Directories, GuestDirectory{Path: "/mnt6/boot"})
+	if err := install(); opened != 0 || !strings.Contains(err.Error(), "not mapped") {
+		t.Fatal(err, opened)
+	}
+	p.Directories = p.Directories[:1]
+	if err := install(); !errors.Is(err, sealed) || opened != 1 {
+		t.Fatal(err, opened)
+	}
+	// A successful mount must still validate the source before creating even a parent directory.
+	write(t, filepath.Join(dir, filepath.FromSlash(p.Files[0].Source)), []byte("corrupt"))
+	if err := install(); opened != 2 || !target.closed || len(target.dirs) != 1 || len(target.files) != 0 {
+		t.Fatal(err, opened, target)
 	}
 }
 

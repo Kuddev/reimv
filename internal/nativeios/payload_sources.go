@@ -63,7 +63,7 @@ func payloadVolumes(p InstallPayload, helper string) (map[string]*streamVolume, 
 
 // Only a version-pinned Cryptex may supply image members. The helper is a
 // trusted task input, never a path supplied by a guest or payload manifest.
-func openPayloadSources(ctx context.Context, dir string, p InstallPayload, helper string) (_ *iosbuild.GuestSources, resultErr error) {
+func openPayloadSources(ctx context.Context, dir string, p InstallPayload, helper string) (*iosbuild.GuestSources, error) {
 	groups, err := payloadVolumes(p, helper)
 	if err != nil {
 		return nil, err
@@ -72,27 +72,29 @@ func openPayloadSources(ctx context.Context, dir string, p InstallPayload, helpe
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if resultErr != nil {
-			resultErr = errors.Join(resultErr, s.Close())
-		}
-	}()
+	if err := attachVolumes(ctx, s, groups, dir, helper); err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	return s, nil
+}
+
+func attachVolumes(ctx context.Context, s *iosbuild.GuestSources, groups map[string]*streamVolume, dir, helper string) error {
 	for _, g := range groups {
 		image := filepath.Join(dir, filepath.FromSlash(g.source))
 		parent, err := os.Lstat(filepath.Dir(image))
 		if err != nil || !parent.IsDir() {
-			return nil, errors.New("流式 Cryptex 必须位于清单旁的普通目录")
+			return errors.New("流式 Cryptex 必须位于清单旁的普通目录")
 		}
 		if err := g.volume.verify(ctx, image); err != nil {
-			return nil, err
+			return err
 		}
 		img, err := iosbuild.OpenAPFSImage(ctx, helper, image, false)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		s.Images[g.source] = img
 	}
-	return s, nil
+	return nil
 }
 
 func checkPayloadSources(ctx context.Context, dir string, p InstallPayload, helper string) error {

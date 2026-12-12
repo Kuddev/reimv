@@ -216,6 +216,23 @@ func TestPrepareGuestStreamedAppOS(t *testing.T) {
 	}
 }
 
+func TestPrepareGuestChecksRequiredComponentsBeforeReadingFiles(t *testing.T) {
+	o, _, _ := guestPreparationFixture(t)
+	var base InstallPayload
+	if err := readJSON(o.BaseManifest, &base); err != nil {
+		t.Fatal(err)
+	}
+	base.Files = base.Files[1:]
+	base.Files[0].Source = "does-not-exist"
+	if err := writeJSON(o.BaseManifest, base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PrepareGuest(t.Context(), o, nil); err == nil || !strings.Contains(err.Error(), "prepared CFW payload is missing") {
+		t.Fatal("expected missing component before source I/O", err)
+	}
+	assertNoPreparedGuest(t, o)
+}
+
 func TestPrepareGuestRejectsInvalidInputsBeforeStartingHelper(t *testing.T) {
 	for _, scenario := range []string{"wrong build", "missing original", "ambiguous preboot", "outside output", "incomplete base", "existing target", "invalid base hash"} {
 		t.Run(scenario, func(t *testing.T) {

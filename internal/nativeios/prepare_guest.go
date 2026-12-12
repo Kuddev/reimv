@@ -87,9 +87,6 @@ func PrepareGuest(ctx context.Context, o GuestPreparationOptions, emit func(iosb
 	if err := checkPayloadLayout(payload); err != nil {
 		return result, err
 	}
-	if err := checkPayloadSources(ctx, baseDir, payload, o.APFSHelper); err != nil {
-		return result, err
-	}
 	originals, err := os.OpenRoot(o.Originals)
 	if err != nil {
 		return result, err
@@ -135,6 +132,10 @@ func PrepareGuest(ctx context.Context, o GuestPreparationOptions, emit func(iosb
 		return result, err
 	}
 	if err := checkPayloadLayout(planned); err != nil {
+		return result, err
+	}
+	// Reject incomplete plans before decoding gigabytes of Cryptex members.
+	if err := checkPayloadSources(ctx, baseDir, payload, o.APFSHelper); err != nil {
 		return result, err
 	}
 	_, helperHash, err := digestFile(ctx, o.Helper)

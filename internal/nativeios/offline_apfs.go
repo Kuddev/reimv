@@ -227,7 +227,11 @@ func InstallPayloadOffline(
 	opener OfflineAPFSOpener,
 	progress func(string, int64, int64),
 ) (written int64, resultErr error) {
-	sources, err := openPayloadSources(ctx, payloadDir, payload, apfsHelper)
+	groups, err := payloadVolumes(payload, apfsHelper)
+	if err != nil {
+		return 0, err
+	}
+	sources, err := iosbuild.OpenGuestSources(payloadDir)
 	if err != nil {
 		return 0, err
 	}
@@ -269,19 +273,26 @@ func InstallPayloadOffline(
 	// Deterministic mount order; strictly one writable LKL APFS session at a time.
 	mounts := make([]string, 0, len(byMount))
 	for mount := range byMount {
+		if _, ok := volumes.Volumes[mount]; !ok {
+			return 0, fmt.Errorf("offline APFS volume not mapped for %s", mount)
+		}
 		mounts = append(mounts, mount)
 	}
 	sort.Strings(mounts)
 
 	var writtenBytes int64
-	for _, mount := range mounts {
-		idx, ok := volumes.Volumes[mount]
-		if !ok {
-			return writtenBytes, fmt.Errorf("offline APFS volume not mapped for %s", mount)
-		}
-		v, err := opener(ctx, diskPath, true, volumes.Partition, idx)
+	for i, mount := range mounts {
+		v, err := opener(ctx, diskPath, true, volumes.Partition, volumes.Volumes[mount])
 		if err != nil {
 			return writtenBytes, err
+		}
+		// A sealed System volume opens read-only during discovery but rejects
+		// this mount. Hash the source volumes only after it succeeds, before
+		// issuing any directory or file operations.
+		if i == 0 {
+			if err := attachVolumes(ctx, sources, groups, payloadDir, apfsHelper); err != nil {
+				return 0, errors.Join(err, v.Close())
+			}
 		}
 		work := byMount[mount]
 		mountBytes, workErr := applyOfflineVolumeWork(ctx, v, sources, work, writtenBytes, totalBytes, progress)
