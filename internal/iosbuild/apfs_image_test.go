@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -54,6 +55,15 @@ func apfsTestProcess(mode string) {
 		case 3:
 			files[string(name)] = payload
 		case 4, 5, 6, 7:
+		case 10:
+			switch string(name) {
+			case "/":
+				output = []byte("z\x00a\x00")
+			case "/old":
+				status = -38
+			case "/missing":
+				status = -2
+			}
 		default:
 			status = -38
 		}
@@ -94,6 +104,36 @@ func openAPFSTest(t *testing.T, mode string) *APFSImage {
 	}
 	t.Cleanup(s.Abort)
 	return s
+}
+
+func TestAPFSReadDir(t *testing.T) {
+	s := openAPFSTest(t, "files")
+	ctx := context.Background()
+	if _, err := s.ReadDir(ctx, "/missing"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	got, err := s.ReadDir(ctx, "/")
+	if err != nil || len(got) != 2 || got[0].Name != "a" || got[1].Name != "z" || got[1].Mode != 0040755 {
+		t.Fatal(got, err)
+	}
+	if empty, err := s.ReadDir(ctx, "/a"); err != nil || len(empty) != 0 {
+		t.Fatal(empty, err)
+	}
+	if _, err := s.ReadDir(ctx, "/old"); err == nil || !strings.Contains(err.Error(), "update sinapis-apfs") {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err == nil {
+		t.Fatal("old helper was accepted")
+	}
+}
+
+func TestAPFSDirNamesRejectInvalidRecords(t *testing.T) {
+	for _, data := range []string{"a", "b\x00c", "\x00", ".\x00", "..\x00", "../x\x00", "a/b\x00",
+		"a\\b\x00", "a\n\x00", "\xff\x00", "a\x00b\x00a\x00", strings.Repeat("z\x00", 16385)} {
+		if _, err := apfsDirNames(data); err == nil {
+			t.Fatalf("accepted invalid listing (%d bytes)", len(data))
+		}
+	}
 }
 
 func TestAPFSImageStreamsFilesAndRejectsInvalidPaths(t *testing.T) {

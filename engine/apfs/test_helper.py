@@ -69,6 +69,22 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(result[1][0], 0)
         self.assertEqual(struct.unpack_from('<I', result[1][1])[0] & 0o170000, 0o040000)
 
+    def test_directory_listing_is_complete_and_does_not_follow_links(self):
+        self.assertEqual(self.run_worker(
+            request(4, '/dir', mode=0o755) + request(4, '/dir/empty', mode=0o755) +
+            request(3, '/dir/one', b'1', 0o600) + request(5, '/dir/link', b'/dir')),
+            [(0, b'')] * 4)
+        result = self.run_worker(
+            request(10, '/dir/empty') + request(10, '/dir/one') + request(10, '/dir/link') +
+            request(10, '/missing') + request(10, '/dir'), 'read')
+        self.assertEqual(result[0], (0, b''))
+        for status, payload in result[1:3]:
+            self.assertLess(status, 0)
+            self.assertEqual(payload, b'')
+        self.assertEqual(result[3], (-2, b''))
+        self.assertEqual(result[4][0], 0)
+        self.assertCountEqual(result[4][1].split(b'\0'), [b'empty', b'one', b'link', b''])
+
     def test_readonly_image_rejects_writes(self):
         self.assertEqual(self.run_worker(request(4, '/new', mode=0o755), 'read'), [(-30, b'')])
         self.assertEqual(self.run_worker(request(1, '/new'), 'read'), [(-2, b'')])

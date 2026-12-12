@@ -11,9 +11,12 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // APFSImage owns a native helper process for one disposable filesystem image.
@@ -152,7 +155,11 @@ func (s *APFSImage) request(ctx context.Context, op uint32, name string, mode ui
 			return 0, errors.New("invalid APFS error response")
 		}
 		// Lookup and writable rename failures leave the worker stream aligned for cleanup/next ops.
-		terminal = op != 1 && op != 2 && op != 8 && !(op == 9 && s.writable)
+		terminal = op != 1 && op != 2 && op != 8 && op != 10 && !(op == 9 && s.writable)
+		if op == 10 && status == -38 {
+			terminal = true
+			return 0, errors.New("APFS helper does not support directory listings; update sinapis-apfs")
+		}
 		if status == -2 {
 			return 0, os.ErrNotExist
 		}
@@ -180,6 +187,49 @@ func (s *APFSImage) Stat(ctx context.Context, name string) (RemoteFile, error) {
 	}
 	data := b.Bytes()
 	return RemoteFile{Name: path.Base(name), Mode: binary.LittleEndian.Uint32(data), Size: binary.LittleEndian.Uint64(data[16:])}, nil
+}
+
+// ReadDir returns immediate children in name order, without dereferencing links.
+func (s *APFSImage) ReadDir(ctx context.Context, name string) ([]RemoteFile, error) {
+	var b bytes.Buffer
+	if _, err := s.request(ctx, 10, name, 0, nil, 0, &b, 256<<10); err != nil {
+		return nil, err
+	}
+	names, err := apfsDirNames(b.String())
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]RemoteFile, len(names))
+	for i, child := range names {
+		entries[i], err = s.Stat(ctx, path.Join(name, child))
+		if err != nil {
+			return nil, fmt.Errorf("APFS directory %s entry %s: %w", name, child, err)
+		}
+	}
+	return entries, nil
+}
+
+func apfsDirNames(data string) ([]string, error) {
+	var names []string
+	for data != "" {
+		name, rest, ok := strings.Cut(data, "\x00")
+		if !ok || name == "" || name == "." || name == ".." || len(name) > 4095 ||
+			!utf8.ValidString(name) || strings.ContainsAny(name, "/\\") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return nil, errors.New("invalid APFS directory entry")
+		}
+		if len(names) >= 16384 {
+			return nil, errors.New("too many APFS directory entries")
+		}
+		names = append(names, name)
+		data = rest
+	}
+	slices.Sort(names)
+	for i := 1; i < len(names); i++ {
+		if names[i] == names[i-1] {
+			return nil, errors.New("duplicate APFS directory entry")
+		}
+	}
+	return names, nil
 }
 
 func (s *APFSImage) ReadFile(ctx context.Context, name string, out io.Writer, limit int64) (int64, error) {
