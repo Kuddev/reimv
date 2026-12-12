@@ -36,8 +36,9 @@ type manifest struct {
 }
 
 type identity struct {
-	product, board, platform       string
-	behavior, systemImage, ramDisk string
+	product, board, platform string
+	behavior                 string
+	images                   map[Component]componentRef
 }
 
 func (m manifest) validate(info *FirmwareInfo, product, board string) error {

@@ -32,7 +32,7 @@ func binaryManifest(data []byte) (manifest, error) {
 		(n-1)>>(8*r) != 0 || (off-1)>>(8*w) != 0 {
 		return manifest{}, errManifest
 	}
-	p := binaryPlist{objects: data[:off], offsets: data[off : len(data)-32], width: w, ref: r, remaining: 1 << 17}
+	p := binaryPlist{objects: data[:off], offsets: data[off : len(data)-32], width: w, ref: r, remaining: 1 << 20}
 	fields := p.dict(p.object(root))
 	m := manifest{version: fields["ProductVersion"].text(), build: fields["ProductBuildVersion"].text()}
 	for _, obj := range p.refs(fields["SupportedProductTypes"], plistArray) {
@@ -48,8 +48,40 @@ func binaryManifest(data []byte) (manifest, error) {
 		entry.behavior = info["RestoreBehavior"].text()
 		if id["Manifest"] != nil {
 			components := p.dict(id["Manifest"])
-			if components == nil || !p.imagePath(components["OS"], &entry.systemImage) || !p.imagePath(components["RestoreRamDisk"], &entry.ramDisk) {
+			if components == nil {
 				return manifest{}, errManifest
+			}
+			for key, obj := range components {
+				kind := componentKey(key)
+				if kind == "" {
+					continue
+				}
+				fields := p.dict(obj)
+				if fields == nil {
+					return manifest{}, errManifest
+				}
+				var ref componentRef
+				if fields["Info"] != nil {
+					info := p.dict(fields["Info"])
+					ref.path = info["Path"].text()
+					ref.payloadType = info["Img4PayloadType"].text()
+					if info["Img4PayloadType"] != nil && len(ref.payloadType) != 4 {
+						return manifest{}, errManifest
+					}
+					if info == nil || info["Path"] != nil && ref.path == "" {
+						return manifest{}, errManifest
+					}
+				}
+				if digest := fields["Digest"]; digest != nil {
+					raw := digest.payload(4, 1, 64)
+					if len(raw) == 0 {
+						return manifest{}, errManifest
+					}
+					ref.digest = string(raw)
+				}
+				if err := entry.add(kind, ref); err != nil {
+					return manifest{}, err
+				}
 			}
 		}
 		m.identities = append(m.identities, entry)
@@ -58,26 +90,6 @@ func binaryManifest(data []byte) (manifest, error) {
 		return manifest{}, errManifest
 	}
 	return m, nil
-}
-
-// A customer identity can omit a component, but a present path must be text.
-func (p *binaryPlist) imagePath(component plistObject, dst *string) bool {
-	if component == nil {
-		return true
-	}
-	fields := p.dict(component)
-	if fields == nil {
-		return false
-	}
-	if fields["Info"] == nil {
-		return true
-	}
-	info := p.dict(fields["Info"])
-	if info == nil {
-		return false
-	}
-	*dst = info["Path"].text()
-	return info["Path"] == nil || *dst != ""
 }
 
 type plistObject []byte

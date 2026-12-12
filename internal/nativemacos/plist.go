@@ -3,14 +3,16 @@ package nativemacos
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"io"
+	"strings"
 )
 
 var errManifest = errors.New("BuildManifest.plist 结构无效或字段超限")
 
-// 按路径读取身份字段，只保留恢复所需的两条组件路径。
+// 按路径读取身份字段，只保留选定组件的路径和摘要。
 // Ap,ProductType 等键含逗号，无法直接用 plist 结构体标签表示。
 func readManifest(src io.Reader, size int) (manifest, error) {
 	r := bufio.NewReader(src)
@@ -123,7 +125,7 @@ func (m *manifest) readArray(d *xml.Decoder, key string) error {
 			m.products = append(m.products, model)
 		case key == "BuildIdentities" && elem == "dict":
 			m.identities = append(m.identities, identity{})
-			if err := m.readFields(d, "identity"); err != nil {
+			if err := m.readFields(d, "identity", nil); err != nil {
 				return err
 			}
 		default:
@@ -136,10 +138,10 @@ func (m *manifest) readDict(d *xml.Decoder, scope string) error {
 	if err := expectTag(d, "dict"); err != nil {
 		return err
 	}
-	return m.readFields(d, scope)
+	return m.readFields(d, scope, nil)
 }
 
-func (m *manifest) readFields(d *xml.Decoder, scope string) error {
+func (m *manifest) readFields(d *xml.Decoder, scope string, ref *componentRef) error {
 	seen := make(map[string]bool)
 	for {
 		tag, err := nextTag(d)
@@ -165,14 +167,29 @@ func (m *manifest) readFields(d *xml.Decoder, scope string) error {
 			dst = &m.build
 		case "root.BuildIdentities", "root.SupportedProductTypes":
 			err = m.readArray(d, key)
-		case "identity.Info", "identity.Manifest", "Manifest.OS", "Manifest.RestoreRamDisk":
+		case "identity.Info", "identity.Manifest":
 			err = m.readDict(d, key)
-		case "OS.Info", "RestoreRamDisk.Info":
-			err = m.readDict(d, scope+"Info")
-		case "OSInfo.Path":
-			dst = &m.identities[len(m.identities)-1].systemImage
-		case "RestoreRamDiskInfo.Path":
-			dst = &m.identities[len(m.identities)-1].ramDisk
+		case "component.Info":
+			if err = expectTag(d, "dict"); err == nil {
+				err = m.readFields(d, "componentInfo", ref)
+			}
+		case "componentInfo.Img4PayloadType":
+			dst = &ref.payloadType
+		case "componentInfo.Path":
+			dst = &ref.path
+		case "component.Digest":
+			if err = expectTag(d, "data"); err != nil {
+				return err
+			}
+			text, err := readText(d)
+			if err != nil {
+				return err
+			}
+			data, err := base64.StdEncoding.Strict().DecodeString(strings.Join(strings.Fields(text), ""))
+			if err != nil || len(data) == 0 || len(data) > 64 {
+				return errManifest
+			}
+			ref.digest = string(data)
 		case "Info.RestoreBehavior":
 			dst = &m.identities[len(m.identities)-1].behavior
 		case "identity.Ap,ProductType":
@@ -182,7 +199,17 @@ func (m *manifest) readFields(d *xml.Decoder, scope string) error {
 		case "Info.DeviceClass":
 			dst = &m.identities[len(m.identities)-1].board
 		default:
-			err = skipValue(d)
+			if kind := componentKey(key); scope == "Manifest" && kind != "" {
+				if err = expectTag(d, "dict"); err != nil {
+					return err
+				}
+				var item componentRef
+				if err = m.readFields(d, "component", &item); err == nil {
+					err = m.identities[len(m.identities)-1].add(kind, item)
+				}
+			} else {
+				err = skipValue(d)
+			}
 		}
 		if err != nil {
 			return err

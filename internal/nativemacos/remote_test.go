@@ -66,6 +66,9 @@ func restoreZIP(t *testing.T, ids string, binary bool, system []byte) []byte {
 	add("ram.dmg", zip.Deflate, bytes.Repeat([]byte("ram"), 100000))
 	add("update.dmg", zip.Deflate, []byte("update"))
 	add("link.dmg", zip.Store, []byte("ram.dmg"))
+	for _, name := range []string{"kernelcache.release.vma2", "Firmware/tree", "base.dmg", "avb", "aux", "root_hash"} {
+		add(name, zip.Deflate, []byte("firmware"))
+	}
 	add("unselected.bin", zip.Store, make([]byte, 640<<10))
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
