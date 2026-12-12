@@ -7,11 +7,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -81,14 +85,23 @@ func TestRemoteZIPInspectAndSelectiveParallelExtract(t *testing.T) {
 	}
 
 	dest := t.TempDir()
+	var done, total int64
 	files, err := rz.ExtractSelected(ctx, dest, func(name string) bool {
 		return name == "BuildManifest.plist" || strings.HasSuffix(name, ".dmg.aea")
-	}, RemoteExtractOptions{Concurrency: 4, ChunkBytes: 256 << 10})
+	}, RemoteExtractOptions{Concurrency: 4, ChunkBytes: 256 << 10, Progress: func(name string, n, size int64) {
+		if n <= done || n > size || total != 0 && size != total {
+			t.Errorf("non-monotonic extraction progress at %s: %d/%d after %d/%d", name, n, size, done, total)
+		}
+		done, total = n, size
+	}})
 	if err != nil {
 		t.Fatalf("ExtractSelected failed: %v", err)
 	}
 	if len(files) != 2 {
 		t.Fatalf("expected 2 extracted files, got %d", len(files))
+	}
+	if done != total || total != files[0].Bytes+files[1].Bytes {
+		t.Fatalf("incomplete selection progress: %d/%d", done, total)
 	}
 	if _, err := os.Stat(filepath.Join(dest, "UnusedLargeBlob.bin")); !os.IsNotExist(err) {
 		t.Fatal("unused entry should not have been extracted")
@@ -126,4 +139,177 @@ func (c *countingResponseWriter) Write(p []byte) (int, error) {
 	n, err := c.ResponseWriter.Write(p)
 	c.n.Add(int64(n))
 	return n, err
+}
+
+func TestRemoteZIPDeflateStreamsOneRange(t *testing.T) {
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	raw := make([]byte, 1<<20)
+	if _, err := rand.NewChaCha8([32]byte{7}).Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	f, err := w.Create("firmware.dmg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive := buf.Bytes()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept-Encoding") != "identity" {
+			t.Error("transport encoding can invalidate archive offsets")
+		}
+		http.ServeContent(w, r, "test.ipsw", time.Time{}, bytes.NewReader(archive))
+	}))
+	defer srv.Close()
+	client := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}}
+	defer client.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rz, err := OpenRemoteZIP(ctx, client, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	files, err := rz.ExtractSelected(ctx, dest, func(string) bool { return true }, RemoteExtractOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].SHA256 != fmt.Sprintf("%x", sha256.Sum256(raw)) {
+		t.Fatal("incorrect extracted digest", files)
+	}
+	if n := rz.RangeRequests(); n > 3 {
+		t.Fatalf("expected just the tail, local header and compressed stream, got %d GETs", n)
+	}
+}
+
+func TestRemoteZIPRejectsInvalidRangeAndChangedEntity(t *testing.T) {
+	for _, fault := range []string{"etag", "interval", "encoding", "short"} {
+		t.Run(fault, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("ETag", `"initial"`)
+				w.Header().Set("Accept-Ranges", "bytes")
+				if r.Method == http.MethodHead {
+					w.Header().Set("Content-Length", "128")
+					return
+				}
+				if r.Header.Get("If-Match") != `"initial"` {
+					t.Error("no entity pin")
+				}
+				w.Header().Set("Content-Range", "bytes 0-127/128")
+				switch fault {
+				case "etag":
+					w.Header().Set("ETag", `"changed"`)
+				case "interval":
+					w.Header().Set("Content-Range", "bytes 1-128/129")
+				case "encoding":
+					w.Header().Set("Content-Encoding", "gzip")
+				}
+				w.WriteHeader(http.StatusPartialContent)
+				if fault != "short" {
+					_, _ = w.Write(make([]byte, 128))
+				}
+			}))
+			defer srv.Close()
+			if _, err := OpenRemoteZIP(context.Background(), srv.Client(), srv.URL); err == nil || errors.Is(err, zip.ErrFormat) {
+				t.Fatalf("response reached ZIP parser: %v", err)
+			}
+		})
+	}
+}
+
+func TestRemoteZIPStoredChecksumAndCancellation(t *testing.T) {
+	archive := buildTestRemoteIPSW(t, bytes.Repeat([]byte("payload"), 100000), make([]byte, 1<<20))
+	off := bytes.Index(archive, []byte("payloadpayload"))
+	if off < 0 {
+		t.Fatal("fixture missing stored payload")
+	}
+	archive[off] ^= 1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "test.ipsw", time.Time{}, bytes.NewReader(archive))
+	}))
+	defer srv.Close()
+	rz, err := OpenRemoteZIP(context.Background(), srv.Client(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	for _, cancelEarly := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		want := zip.ErrChecksum
+		if cancelEarly {
+			cancel()
+			want = context.Canceled
+		}
+		_, err := rz.ExtractSelected(ctx, dest, func(name string) bool { return strings.HasSuffix(name, ".dmg.aea") }, RemoteExtractOptions{ChunkBytes: 64 << 10})
+		cancel()
+		if !errors.Is(err, want) {
+			t.Fatalf("got %v, want %v", err, want)
+		}
+		if files, err := os.ReadDir(dest); err != nil || len(files) != 0 {
+			t.Fatalf("unverified data left behind: %v %v", files, err)
+		}
+	}
+}
+
+func TestRemoteZIPCancelsActiveStream(t *testing.T) {
+	archive := buildTestRemoteIPSW(t, make([]byte, 1<<20), make([]byte, 1<<20))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var started atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if started.Load() {
+			cancel()
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+				t.Error("extraction did not cancel its own request")
+			}
+			return
+		}
+		http.ServeContent(w, r, "test.ipsw", time.Time{}, bytes.NewReader(archive))
+	}))
+	defer srv.Close()
+	rz, err := OpenRemoteZIP(context.Background(), srv.Client(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started.Store(true)
+	_, err = rz.ExtractSelected(ctx, t.TempDir(), func(string) bool { return true }, RemoteExtractOptions{Concurrency: 1})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation returned %v", err)
+	}
+}
+
+func TestRemoteZIPWindowBoundaries(t *testing.T) {
+	// The same slot must survive replacement while another worker reads it.
+	data := make([]byte, remoteZIPWindowBytes*3+45)
+	for i := range data {
+		data[i] = byte(i*7 + i/remoteZIPWindowBytes)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "firmware", time.Time{}, bytes.NewReader(data))
+	}))
+	defer srv.Close()
+	src := &remoteRangeReaderAt{client: srv.Client(), ctx: context.Background(), url: srv.URL, size: int64(len(data)),
+		windows: make([]rangeWindow, 1), requests: new(atomic.Int64)}
+	var wg sync.WaitGroup
+	for i := range 3 {
+		wg.Go(func() {
+			off := (i+1)*remoteZIPWindowBytes - 15
+			dst := make([]byte, 60)
+			n, err := src.ReadAt(dst, int64(off))
+			if err != nil || n != len(dst) || !bytes.Equal(dst, data[off:off+60]) {
+				t.Error("incorrect range across cache eviction", err)
+			}
+		})
+	}
+	wg.Wait()
+	if n, err := src.ReadAt(make([]byte, 64), int64(len(data)-20)); n != 20 || !errors.Is(err, io.EOF) {
+		t.Fatalf("end of file: %d %v", n, err)
+	}
 }
