@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
@@ -134,6 +135,28 @@ func ensureShaderCacheDirs(vmDir string) error {
 		}
 	}
 	return nil
+}
+
+// Driver blobs must not travel with a guest bundle. The renderer treats
+// a non-absolute value as an explicit memory-only policy, even without HOME.
+func pipelineCacheEnv(spec vm.Spec) string {
+	const key = "SINAPIS_PIPELINE_CACHE_DIR="
+	root, err := os.UserCacheDir()
+	if err != nil || !filepath.IsAbs(root) || os.Getenv("SINAPIS_PIPELINE_CACHE_DIR") == "off" {
+		return key + "off"
+	}
+	id := sha256.Sum256([]byte(spec.ID + "\x00" + filepath.Clean(spec.Directory)))
+	for _, part := range []string{"sinapis", "pipeline-v1", fmt.Sprintf("%x", id[:16])} {
+		root = filepath.Join(root, part)
+		if err := os.MkdirAll(root, 0700); err != nil {
+			return key + "off"
+		}
+		info, err := os.Lstat(root)
+		if err != nil || !info.IsDir() || (runtime.GOOS != "windows" && info.Mode().Perm()&0022 != 0) {
+			return key + "off"
+		}
+	}
+	return key + root
 }
 
 func NativeExecutable(directory string) string {
@@ -302,13 +325,13 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 	cmd.Dir = spec.Directory
 	cmd.Env = append(os.Environ(), "REIMS_VGPU_WINDOW=0", "REIMS_VGPU_WINDOW_TITLE=芥子 · "+spec.Name, "REIMS_VGPU_WINDOW_REFRESH="+strconv.Itoa(hz))
 	if !options.Headless {
-		if err := ensureShaderCacheDirs(spec.Directory); err != nil {
-			return nil, fmt.Errorf("准备图形着色器缓存目录失败：%w", err)
+		if err := ensureShaderCacheDirs(spec.Directory); err == nil {
+			cmd.Env = append(cmd.Env, shaderCacheEnv(spec.Directory, runtime.GOOS, os.Getenv)...)
 		}
+		cmd.Env = append(cmd.Env, pipelineCacheEnv(spec))
 		// iOS accepts the USB touchscreen as its built-in digitizer only when
 		// the fixed QEMU xHCI reports the root ports as non-removable.
 		cmd.Env = append(cmd.Env, "VPHONE_XHCI_NONREMOVABLE=0x1fe")
-		cmd.Env = append(cmd.Env, shaderCacheEnv(spec.Directory, runtime.GOOS, os.Getenv)...)
 	}
 	// 恢复系统和 SSH 安装同样执行 ARM 客体；CPU 转译参数与是否创建图形设备无关。
 	// 沿用正常启动已固定的上游参数，并保留显式覆盖以进行同机性能对照。
