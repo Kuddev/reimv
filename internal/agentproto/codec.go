@@ -76,3 +76,12 @@ func Write(w io.Writer, message *pb.Envelope) error {
 	}
 	return nil
 }
+
+// ValidateVSock checks both ends of the firmware-to-guest contract. CID 0,
+// the local and host CIDs, and the wildcard are never device identities.
+func (b Bootstrap) ValidateVSock(cid uint32) error {
+	if cid < 3 || cid == ^uint32(0) || b != VSockBootstrap(cid) {
+		return errors.New("agent v1 vsock bootstrap does not match the guest CID and port")
+	}
+	return nil
+}
