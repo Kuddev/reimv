@@ -148,17 +148,31 @@ func builtinDefinition(system string) Definition {
 
 func MacRecipe() Definition { return builtinDefinition(MacOSARM64) }
 
+// A local JSON descriptor selects the offline bundle path. Direct IPSW
+// requests retain their original recipe and preparation receipt.
+func MacBundle(r uiapi.Request) bool {
+	return r.System == MacOSARM64 && strings.EqualFold(filepath.Ext(r.Path), ".json")
+}
+
+func MacBundleRecipe() Definition {
+	d := MacRecipe()
+	d.ID = "builtin-macos-arm64-bundle"
+	d.Steps[0].Name = "校验 IPSW 引导载荷与只读基盘"
+	d.Steps[1].Name = "组装私有 UEFI 和薄写层，登记设备"
+	return d
+}
+
 func ValidateMacRequest(r uiapi.Request) error {
 	if r.System != MacOSARM64 || r.Engine != uiapi.NativeIOSEngine || r.Model == "" || r.Version == "" ||
 		r.Endpoint != "" || r.Launch || r.Action != "provision" && r.Action != "provision.plan" {
-		return errors.New("macos-arm64 需要原生引擎、机型和版本，仅支持置备空白设备")
+		return errors.New("macos-arm64 需要原生引擎、机型和版本，置备后需单独启动")
 	}
 	if r.GuestCID < 3 || r.GuestCID == ^uint32(0) || !MacRecipe().Compatible(runtime.GOOS, runtime.GOARCH, r.Resources) {
 		return errors.New("macos-arm64 需要支持的宿主、有效 CID 和有效的资源配置")
 	}
 	for _, path := range []string{r.Directory, r.Path, r.Runtime} {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\r\n\x00") {
-			return errors.New("macos-arm64 需要设备目录、IPSW 和运行时的规范绝对路径")
+			return errors.New("macos-arm64 需要设备目录、IPSW 或离线描述文件和运行时的规范绝对路径")
 		}
 	}
 	return nil

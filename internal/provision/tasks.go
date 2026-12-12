@@ -24,6 +24,7 @@ import (
 var ErrWaiting = errors.New("设备准备需要处理")
 
 type Record struct {
+	MacReceipt   []byte        `json:"mac_receipt,omitempty"`
 	Recipe       *Definition   `json:"recipe,omitempty"`
 	RecipeSHA256 string        `json:"recipe_sha256,omitempty"`
 	Schema       int           `json:"schema"`
@@ -109,6 +110,9 @@ func (s Store) Create(ctx context.Context, r uiapi.Request) (Record, error) {
 			{ID: "setup", Type: "user.action", Name: "完成设置", Needs: []string{"boot"}},
 		}
 		return s.CreateRecipe(ctx, r, d)
+	}
+	if MacBundle(r) {
+		return s.CreateRecipe(ctx, r, MacBundleRecipe())
 	}
 	return s.CreateRecipe(ctx, r, builtinDefinition(r.System))
 }
@@ -372,6 +376,12 @@ type Driver interface {
 	RunStep(context.Context, Record, string, func(uiapi.Step)) error
 }
 
+// MacPreparer returns a private, bounded checkpoint after caching and
+// verifying all boot payloads. Registration can proceed offline.
+type MacPreparer interface {
+	PrepareMac(context.Context, Record, func(uiapi.Step)) ([]byte, error)
+}
+
 // Registrar returns the persistent VM identity, which differs from the task ID.
 type Registrar interface {
 	Register(context.Context, Record) (string, error)
@@ -429,7 +439,7 @@ func (s Store) Run(ctx context.Context, id string, driver Driver, emit func(uiap
 				err = ErrWaiting
 			}
 		} else {
-			err = driver.RunStep(ctx, r, step.ID, func(update uiapi.Step) {
+			updateStep := func(update uiapi.Step) {
 				if update.ID != "" && update.ID != step.ID {
 					return
 				}
@@ -454,7 +464,24 @@ func (s Store) Run(ctx context.Context, id string, driver Driver, emit func(uiap
 					last = time.Now()
 					publish()
 				}
-			})
+			}
+			if MacBundle(r.Request) && step.ID == "macos.prepare" {
+				if prep, ok := driver.(MacPreparer); ok {
+					var data []byte
+					data, err = prep.PrepareMac(ctx, r, updateStep)
+					if err == nil {
+						if len(data) == 0 || len(data) > 128<<10 || !json.Valid(data) {
+							err = errors.New("macOS 引导回执无效")
+						} else {
+							r.MacReceipt = data
+						}
+					}
+				} else {
+					err = ErrWaiting
+				}
+			} else {
+				err = driver.RunStep(ctx, r, step.ID, updateStep)
+			}
 		}
 		if err != nil {
 			r.Task.State = "failed"
