@@ -164,6 +164,26 @@ static inline bool same_rgb(const uint8_t *src, const uint8_t *last, unsigned wi
         }
     }
 #elif !defined(SINAPIS_SCALAR) && defined(__SSE2__)
+    /* Frequently changing rows can exit without a full cache-line load. */
+    if (width && ((load_pixel(src) ^ load_pixel(last)) & 0xffffffu)) {
+        return false;
+    }
+    /* Reduce four vectors to one RGB mask; alpha lanes never participate. */
+    for (; x + 16 <= width; x += 16) {
+        const uint8_t *a = src + 4 * x, *b = last + 4 * x;
+        __m128i m0 = _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)a),
+                                     _mm_loadu_si128((const __m128i *)b));
+        __m128i m1 = _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)(a + 16)),
+                                     _mm_loadu_si128((const __m128i *)(b + 16)));
+        __m128i m2 = _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)(a + 32)),
+                                     _mm_loadu_si128((const __m128i *)(b + 32)));
+        __m128i m3 = _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)(a + 48)),
+                                     _mm_loadu_si128((const __m128i *)(b + 48)));
+        __m128i equal = _mm_and_si128(_mm_and_si128(m0, m1), _mm_and_si128(m2, m3));
+        if ((_mm_movemask_epi8(equal) & 0x7777) != 0x7777) {
+            return false;
+        }
+    }
     for (; x + 4 <= width; x += 4) {
         __m128i a = _mm_loadu_si128((const __m128i *)(src + 4 * x));
         __m128i b = _mm_loadu_si128((const __m128i *)(last + 4 * x));

@@ -207,7 +207,7 @@ static void verify_pixels(Mapping *m, const uint8_t *src, unsigned stride,
 static void verify_box_edges(void)
 {
     unsigned seed = 7;
-    for (unsigned scale = 2; scale <= 4; scale *= 2) {
+    for (unsigned scale = 1; scale <= 4; scale *= 2) {
         for (unsigned width = 7; width <= 33; width++) {
             unsigned height = 8 + width % scale, stride = width * 4 + 3;
             size_t len = (height - 1) * stride + width * 4;
@@ -232,6 +232,21 @@ static void verify_box_edges(void)
             now_ns += 10000000;
             publish(id, pixels, stride, width, height);
             verify_pixels(&m, pixels, stride, width, height, scale);
+            if (scale == 1) {
+                /* The last row ends at the allocation boundary. Exercise
+                 * both the SIMD groups and the unaligned RGB tail. */
+                unsigned before = frame_events;
+                pixels[len - 1] ^= 255;
+                now_ns += 10000000;
+                publish(id, pixels, stride, width, height);
+                g_assert_cmpuint(frame_events, ==, before);
+                pixels[len - 2] ^= 1;
+                now_ns += 10000000;
+                publish(id, pixels, stride, width, height);
+                g_assert_cmpuint(frame_events, ==, before + 1);
+                verify_damage(&m, width - 1, height - 1, 1, 1);
+                verify_pixels(&m, pixels, stride, width, height, scale);
+            }
             sinapis_display_unregister(id);
             drop_mapping(&m);
             g_free(pixels - 1);
