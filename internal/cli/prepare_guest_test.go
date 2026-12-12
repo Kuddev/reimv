@@ -9,6 +9,30 @@ import (
 	"testing"
 )
 
+func TestFetchCryptexCLIValidatesBeforeNetwork(t *testing.T) {
+	var out, logs bytes.Buffer
+	run := func(args ...string) error {
+		return Run(t.Context(), append([]string{"ios", "fetch-cryptex"}, args...), &out, &logs)
+	}
+	if err := run("--help"); err != nil || !strings.Contains(logs.String(), "-directory") {
+		t.Fatal(logs.String(), err)
+	}
+	t.Chdir(t.TempDir())
+	for _, args := range [][]string{{}, {"--version", "26.6.2"}, {"--directory", "new"},
+		{"--version", "26.6.2", "--directory", "new", "--timeout", "0"},
+		{"--version", "unsupported", "--directory", "new"}} {
+		if err := run(args...); err == nil {
+			t.Fatal("accepted invalid arguments", args)
+		}
+	}
+	if err := run("--version", "26.6.2", "--directory", "."); err == nil || !strings.Contains(err.Error(), "BuildManifest.plist") {
+		t.Fatal("accepted incomplete local directory", err)
+	}
+	if entries, err := os.ReadDir("."); err != nil || len(entries) != 0 || out.Len() != 0 {
+		t.Fatal("modified local directory or reported success", entries, err, out.String())
+	}
+}
+
 func TestPrepareGuestCLIValidatesFlagsAndResolvesLocalPaths(t *testing.T) {
 	var out, logs bytes.Buffer
 	if err := Run(context.Background(), []string{"ios", "prepare-guest", "--help"}, &out, &logs); err != nil {

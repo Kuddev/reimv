@@ -13,6 +13,40 @@ import (
 	"github.com/Kuddev/sinapis/internal/nativeios"
 )
 
+func runFetchCryptex(ctx context.Context, args []string, out, errOut io.Writer) error {
+	f := flag.NewFlagSet("ios fetch-cryptex", flag.ContinueOnError)
+	f.SetOutput(errOut)
+	version := f.String("version", "", "目标 iOS 版本（26.6.2）")
+	dir := f.String("directory", "", "补取到新目录，或只读核对已有 iPhone 恢复目录")
+	timeout := f.Duration("timeout", 30*time.Minute, "下载及校验总超时")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 || *dir == "" || *version == "" || *timeout <= 0 {
+		return errors.New("fetch-cryptex 需要 --version、--directory 和正数超时，不接受位置参数")
+	}
+	directory, err := filepath.Abs(*dir)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	var last time.Time
+	result, err := nativeios.FetchCryptex(ctx, *version, directory, func(_ string, n, total int64) {
+		if !wantsJSON(ctx) && (n == total || time.Since(last) >= time.Second) {
+			fmt.Fprintf(errOut, "Cryptex %d / %d bytes\n", n, total)
+			last = time.Now()
+		}
+	})
+	if err != nil {
+		return err
+	}
+	return encode(out, result)
+}
+
 func runPrepareGuest(ctx context.Context, args []string, out, errOut io.Writer) error {
 	f := flag.NewFlagSet("ios prepare-guest", flag.ContinueOnError)
 	f.SetOutput(errOut)

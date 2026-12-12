@@ -43,6 +43,29 @@ cancellation, changed snapshots/base metadata and concurrent output publication.
 Real Windows guest files and first boot require the preserved installation site
 described in the [handoff](../handoff-20261206-native-ios.md).
 
+## Recovering Cryptex inputs
+
+`ios fetch-cryptex --version 26.6.2 --directory DIR` accepts the original
+iPhone tree or the merged restore tree, where the original manifest is named
+`iPhone-BuildManifest.plist`. Existing directories are verified locally, never
+repaired in place. If the directory does not exist, this command uses the
+bundled Apple URL, checks iPhone17,3 / d47ap / 23G90, then fetches just the
+original manifest and the two Cryptex OS images by HTTP Range. A per-target
+lock protects resumable partials. This does not replace the complete iPhone
+tree during a normal restore, unpack the SystemOS archive or modify a VM.
+
+The pins in `internal/nativeios/cryptex.go` are SHA-256 hashes of uncompressed
+ZIP entries. They were computed from the
+[23G90 IPSW](https://updates.cdn-apple.com/2026SummerFCS/29d685ce-f70d-45a0-9823-b1cd115f3927/iPhone17,3_26.6.2_23G90_Restore.ipsw)
+after checking 11,254,382,122 archive bytes against Apple's
+`x-amz-meta-digest-sha256` value
+`8c730c684c00c0f149d6654cdbbdab29be2ace8dc3a79dac8582f098245aaae1`.
+For a new build, check the whole archive and original BuildManifest, identify
+`Cryptex1,SystemOS` and `Cryptex1,AppOS` for the matching board, and derive
+new member pins. The manifest's SystemOS Digest does not match the SHA-384
+of the full AEA file. A selective download verifies member pins, not the
+whole archive or any restore ticket.
+
 ## Binding to a restored task
 
 `task.attach-install` uses the existing `sinapis.v1.Tasks.Run` operation with its

@@ -168,6 +168,25 @@ Cryptex、共享缓存和 guest dylibs。上传器不生成这些内容。下面
 权限设置或替换失败后留下的完整暂存文件会先读回校验，通过后继续提交，避免重复上传
 大文件。上传与读回日志包含文件序号、客体路径及已处理字节数。
 
+### 恢复 iOS 26.6.2 的 Cryptex 输入
+
+准备客体文件时，如果已保留 iPhone 解包目录或合并后的 `iPhone_Restore`，
+将 `--directory` 指向该目录即可离线核对。若原始恢复树已清理，请指定
+一个不存在的目录，只从 Apple 取回两份原始镜像及原始清单：
+
+```sh
+sinapis ios fetch-cryptex --version 26.6.2 --directory /data/work/23G90-cryptex
+```
+
+输出 JSON 包含 `system_os`、`app_os`、`manifest` 的路径、字节数和 SHA-256。
+已有目录只读，缺少或损坏文件时使用另一个新目录。新下载按剩余内容加 16 MiB
+预检，需要支持 Range 和强 ETag 的 Apple 源。中断后使用同一命令续传；
+保留同级的 `.cryptex.ranges` 目录。三份文件全部通过校验后才发布目标目录。
+
+这一步提供 SystemOS 的原始 AEA 容器和 AppOS 的 APFS 镜像，供后续解包及
+构建基础清单使用。不要将其作为 `prepared_restore` 或 `guest_install` 输入。
+版本和摘要来源见[客体准备](../../docs/arch/native-guest-preparation.md#recovering-cryptex-inputs)。
+
 ### 补齐已提取的 iOS 26.6.2 文件集
 
 `ios prepare-guest` 为 iPhone17,3 / 26.6.2 / 23G90 的基础 CFW 清单补入 Preboot、
