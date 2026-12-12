@@ -44,6 +44,10 @@ func macOSGuestProfile(spec vm.Spec) (GuestProfile, error) {
 			if err := vm.PrepareARM64UEFI(spec.Directory); err != nil {
 				return guestBoot{}, err
 			}
+			varsFormat, err := vm.ARM64VarsFormat(spec.Directory)
+			if err != nil {
+				return guestBoot{}, err
+			}
 			agent, err := json.Marshal(binding)
 			if err != nil {
 				return guestBoot{}, err
@@ -56,10 +60,16 @@ func macOSGuestProfile(spec vm.Spec) (GuestProfile, error) {
 				machineOptions: ",gic-version=3",
 				beforeRoot: []string{
 					"-drive", "file=" + filepath.Join(spec.Directory, vm.ARM64EFIFirmware) + ",if=pflash,unit=0,format=raw,readonly=on",
-					"-drive", "file=" + filepath.Join(spec.Directory, vm.ARM64EFIVars) + ",if=pflash,unit=1,format=raw,readonly=off",
+					"-drive", "file=" + filepath.Join(spec.Directory, vm.ARM64EFIVars) + ",if=pflash,unit=1,format=" + varsFormat + ",readonly=off",
 				},
 				afterRoot: []string{"-device", "virtio-blk-pci,drive=root-pci,bootindex=1"},
 				engineEnv: genericARM64Environment(),
+			}
+			if varsFormat == "qcow2" {
+				// The first writable snapshot-capable drive owns VM state.
+				// Keep guest RAM in the root overlay, never in the VARS bank.
+				boot.afterRoot = append(boot.beforeRoot, boot.afterRoot...)
+				boot.beforeRoot = nil
 			}
 			if !headless {
 				boot.machineOptions += ",memory-backend=ram0"
