@@ -8,6 +8,10 @@ const (
 	MacOSARM64 GuestProfileID = "macos-arm64"
 
 	ARM64EFIFirmware = "QEMU_EFI.fd"
+	ARM64EFIVars     = "QEMU_VARS.fd"
+
+	// QEMU virt splits its 128 MiB flash window into two equal banks.
+	ARM64EFIFlashBytes = 64 << 20
 )
 
 func (s Spec) NativeGuestID() GuestProfileID {
