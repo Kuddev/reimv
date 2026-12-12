@@ -24,6 +24,24 @@ func (s Spec) NativeGuestID() GuestProfileID {
 	return ""
 }
 
+// DefaultMemoryGiB must agree across admission, shared RAM and QEMU -m.
+func (id GuestProfileID) DefaultMemoryGiB() int {
+	switch id {
+	case IOSARM64:
+		return 6
+	case MacOSARM64:
+		return 4
+	}
+	return 0
+}
+
+func (s Spec) NativeMemoryGiB() int {
+	if s.MemoryGiB != 0 {
+		return s.MemoryGiB
+	}
+	return s.NativeGuestID().DefaultMemoryGiB()
+}
+
 // Static boot inputs travel with the source VM, not a cold snapshot.
 func (id GuestProfileID) StaticBootFiles() []string {
 	switch id {

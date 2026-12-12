@@ -29,7 +29,7 @@ func macOSGuestProfile(spec vm.Spec) (GuestProfile, error) {
 	return GuestProfile{
 		Board:            c.Board,
 		CPU:              ARM64Generic,
-		DefaultMemoryGiB: 4,
+		DefaultMemoryGiB: vm.MacOSARM64.DefaultMemoryGiB(),
 		requiredFiles:    vm.MacOSARM64.StaticBootFiles(),
 		boot: func(spec vm.Spec, cpus, hz int, headless bool) (guestBoot, error) {
 			if !headless && (!c.Graphics || !c.FrameBus) {

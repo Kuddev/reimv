@@ -3,6 +3,7 @@ package daemon
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -38,5 +39,39 @@ func TestPrepareNativeAccelerator(t *testing.T) {
 				t.Fatalf("unsupported accelerator prepared a guest channel: %v %v", cmd, err)
 			}
 		})
+	}
+}
+
+func TestPrepareNativeMacOSSharedMemory(t *testing.T) {
+	t.Setenv("SINAPIS_ACCELERATOR", "tcg")
+	t.Setenv("SINAPIS_PIPELINE_CACHE_DIR", "off")
+	dir := t.TempDir()
+	for name, data := range map[string]string{
+		filepath.Base(engine.NativeExecutable(dir)): "engine",
+		vm.ARM64EFIFirmware:                         "firmware", "Disk.img": "disk",
+		"manifest.json": `{"schema":1,"capabilities":{"board":"virt","cpu":"generic-arm64","accelerator":"tcg","graphics":true,"frames_shm":true}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := vm.Spec{Name: "desktop", Engine: "sinapis-ios", System: "macos", Directory: dir, Runtime: dir, CID: 7}
+	cmd, channels, err := prepareNative(&spec, "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channels.Close()
+	args := strings.Join(cmd.Args, " ")
+	if !strings.Contains(args, "-m 4G ") || !strings.Contains(args, "id=ram0,size=4G") || !strings.Contains(args, "sinapis-vsock-pci,guest-cid=7,") {
+		t.Fatal(args)
+	}
+	if runtime.GOOS == "linux" {
+		if len(cmd.ExtraFiles) != 1 {
+			t.Fatal("missing inherited RAM")
+		}
+		stat, err := cmd.ExtraFiles[0].Stat()
+		if err != nil || stat.Size() != 4<<30 {
+			t.Fatalf("shared memory disagrees with -m 4G: %v %v", stat, err)
+		}
 	}
 }

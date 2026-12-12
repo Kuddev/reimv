@@ -41,7 +41,7 @@ func prepareNative(spec *vm.Spec, qmp string, translationThreads int) (*exec.Cmd
 		l.Close()
 		return nil, nil, err
 	}
-	ram, ramPath, err := nativeRAM(spec.MemoryGiB, filepath.Join(spec.Directory, "guest-ram"))
+	ram, ramPath, err := nativeRAM(spec.NativeMemoryGiB(), filepath.Join(spec.Directory, "guest-ram"))
 	if err != nil {
 		l.Close()
 		bridge.Close()

@@ -15,7 +15,7 @@ func iosGuestProfile() GuestProfile {
 	return GuestProfile{
 		Board:            "vresearch101",
 		CPU:              ARM64AppleGXF,
-		DefaultMemoryGiB: 6,
+		DefaultMemoryGiB: vm.IOSARM64.DefaultMemoryGiB(),
 		requiredFiles:    append(vm.IOSARM64.StaticBootFiles(), "nvram.bin"),
 		boot:             iosBoot,
 	}

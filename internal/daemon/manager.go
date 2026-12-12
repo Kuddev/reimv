@@ -126,7 +126,10 @@ func (m *Manager) start(ctx context.Context, id string, force bool, warmTag stri
 	}
 	if m.Admission != nil {
 		memory := spec.MemoryMB
-		if memory == 0 {
+		if spec.NativeGuestID() != "" {
+			// Native commands allocate whole GiB, including rounded package values.
+			memory = spec.NativeMemoryGiB() * 1024
+		} else if memory == 0 {
 			memory = spec.MemoryGiB * 1024
 		}
 		if memory == 0 {
