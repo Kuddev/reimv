@@ -248,6 +248,21 @@ sinapis ios stage-graphics --image /data/work/094-39278-029.dmg \
 Cryptex；此时 `--directory` 须为该清单的父目录。返回的 `manifest` 保留原文件
 引用，新增四份签名包文件。后续仍需加入其它已准备的启动组件。
 
+### 准备本地开发代理
+
+将下例中的原件目录和基础清单替换为 `capture-originals` 与 `stage-graphics` 返回的路径：
+
+```sh
+sinapis ios stage-agent --resources /data/work/VPhone-2.17.1.zip \
+  --originals /data/work/guest-originals-123 --payload /data/work/cfw/graphics-456.json \
+  --apfs-helper /opt/sinapis/sinapis-apfs --output /data/work/cfw/agent.json
+```
+
+命令只读校验发布归档和 23G90 原始服务缓存，保留发行版 vphoned、服务配置和
+Swift 兼容库的原始字节，在缓存副本中追加服务。新清单与 `guest-agent-*` 目录
+须一起保留。省略 `--payload` 时只输出这四份文件的清单；只有使用流式镜像时才需要
+`--apfs-helper`。这一步保留发行版签名，客体内的代理权限和启动仍需实测。
+
 ### 补齐已提取的 iOS 26.6.2 文件集
 
 `ios prepare-guest` 为 iPhone17,3 / 26.6.2 / 23G90 的基础 CFW 清单补入 Preboot、

@@ -162,6 +162,24 @@ Set `SINAPIS_TEST_CLOUDOS_APFS`, `SINAPIS_TEST_VPHONE_ZIP` and
 `SINAPIS_TEST_APFS_HELPER` to exercise `TestStageGraphicsRealVolume`.
 Set `SINAPIS_TEST_RCODESIGN` as well to exercise signing and readback.
 
+## Staging the guest agent
+
+`ios stage-agent` reads the same pinned VPhone archive as the graphics
+worker. The arm64 executable loads `@rpath/libswiftCompatibilitySpan.dylib`;
+the payload supplies it under the executable's `/usr/lib/vphone` search path.
+Both binaries and the service description retain their exact release bytes.
+The worker accepts only the captured 23G90 binary service cache (SHA-256
+`12ded958abb69dc40e5c60664d8e2260a6f6214b6a2a52eabc9940f2621f2119`).
+It adds one job to a copy, round-trips the complete property list and records
+the original digest for installation. Duplicate jobs and conflicting targets
+fail before publication. The optional base manifest remains unchanged.
+
+Set `SINAPIS_TEST_GUEST_ORIGINALS` to the captured directory and
+`SINAPIS_TEST_VPHONE_ZIP` to the local archive for `TestStageAgentRealInputs`.
+The reference cache was independently decoded and compared with the original
+690 jobs and all other fields. This checks staging, not the guest's runtime
+permissions or its health response.
+
 ## Binding to a restored task
 
 `task.attach-install` uses the existing `sinapis.v1.Tasks.Run` operation with its

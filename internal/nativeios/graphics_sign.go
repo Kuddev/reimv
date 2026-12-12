@@ -15,8 +15,8 @@ import (
 
 // rcodesign 0.29.0, ad-hoc output. Independent verification covered the
 // CodeDirectory pages, Info.plist and both resource hash tables.
-func signedGraphicsFiles() []graphicsMember {
-	return []graphicsMember{
+func signedGraphicsFiles() []guestMember {
+	return []guestMember{
 		{"Info.plist", 1001, 0644, "285a9fd4c67852450bf13631f1319b3b25c920d6a90f4b867b9b6edbcd8a73aa"},
 		{graphicsDriver, 495872, 0755, "691b6285f74c8acbbcc81299dbda48dbd982805211797bd16e0bf2d1b6f064d4"},
 		{"_CodeSignature/CodeResources", 2086, 0644, "b744e195614599deeda5c575700d9c49ce907e43fd408bd8c13dd1ba2bbe19f4"},
@@ -53,7 +53,7 @@ func signGraphics(ctx context.Context, dir, signer, bundle string) (string, erro
 	return src, nil
 }
 
-func addGraphics(ctx context.Context, payload *InstallPayload, parent, bundle, helper string, files []graphicsMember) error {
+func addGraphics(ctx context.Context, payload *InstallPayload, parent, bundle, helper string, files []guestMember) error {
 	rel, err := filepath.Rel(parent, bundle)
 	if err != nil || !filepath.IsLocal(rel) {
 		return errors.New("graphics bundle outside payload directory")

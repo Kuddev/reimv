@@ -29,7 +29,7 @@ func TestStageGraphics(t *testing.T) {
 			dir := t.TempDir()
 			o := GraphicsOptions{Image: filepath.Join(dir, "cloud.apfs"), Resources: filepath.Join(dir, "resources.zip"), Helper: filepath.Join(dir, "apfs"), Directory: t.TempDir()}
 			s := graphics23E5207q()
-			pin := func(f *graphicsMember, data []byte) {
+			pin := func(f *guestMember, data []byte) {
 				hash := sha256.Sum256(data)
 				f.size, f.sum = int64(len(data)), hex.EncodeToString(hash[:])
 			}

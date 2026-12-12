@@ -79,6 +79,43 @@ func runCaptureOriginals(ctx context.Context, args []string, out, errOut io.Writ
 	return encode(out, result)
 }
 
+func runStageAgent(ctx context.Context, args []string, out, errOut io.Writer) error {
+	f := flag.NewFlagSet("ios stage-agent", flag.ContinueOnError)
+	f.SetOutput(errOut)
+	var o nativeios.AgentStageOptions
+	f.StringVar(&o.Resources, "resources", "", "VPhone-2.17.1.zip")
+	f.StringVar(&o.Originals, "originals", "", "capture-originals 采集的 23G90 原件目录")
+	f.StringVar(&o.Output, "output", "", "新基础清单文件")
+	f.StringVar(&o.BaseManifest, "payload", "", "要合并的同目录基础清单")
+	f.StringVar(&o.APFSHelper, "apfs-helper", "", "校验流式镜像来源的 sinapis-apfs")
+	timeout := f.Duration("timeout", 5*time.Minute, "提取和校验总超时")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 || o.Resources == "" || o.Originals == "" || o.Output == "" || *timeout <= 0 {
+		return errors.New("stage-agent 需要 --resources、--originals、--output 和正数超时，不接受位置参数")
+	}
+	for _, value := range []*string{&o.Resources, &o.Originals, &o.Output, &o.BaseManifest, &o.APFSHelper} {
+		if *value != "" {
+			name, err := filepath.Abs(*value)
+			if err != nil {
+				return err
+			}
+			*value = name
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	result, err := nativeios.StageAgent(ctx, o)
+	if err != nil {
+		return err
+	}
+	return encode(out, result)
+}
+
 func runStageGraphics(ctx context.Context, args []string, out, errOut io.Writer) error {
 	f := flag.NewFlagSet("ios stage-graphics", flag.ContinueOnError)
 	f.SetOutput(errOut)

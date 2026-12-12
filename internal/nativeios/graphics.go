@@ -1,14 +1,9 @@
 package nativeios
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -19,7 +14,7 @@ const (
 	graphicsDriver       = "AppleParavirtGPUMetalIOGPUFamily"
 	graphicsPlugin       = "libAppleParavirtCompilerPluginIOGPUFamily.dylib"
 	graphicsRoot         = "/System/Library/Extensions/" + graphicsDriver + ".bundle/"
-	graphicsPluginMember = "VPhone.bundle/Contents/Resources/guest-resources/" + graphicsPlugin
+	graphicsPluginMember = guestResourcePrefix + graphicsPlugin
 )
 
 type GraphicsOptions struct {
@@ -39,49 +34,24 @@ type GraphicsStage struct {
 	Manifest        string            `json:"manifest,omitempty"`
 }
 
-type graphicsMember struct {
-	name string
-	size int64
-	mode os.FileMode
-	sum  string
-}
-
 type graphicsSource struct {
-	image, resources, plugin graphicsMember
-	files                    []graphicsMember
+	image, resources, plugin guestMember
+	files                    []guestMember
 }
 
 // Pinned stock cloudOS 26.4 APFS and the matching VPhone release.
 // See docs/arch/native-guest-preparation.md for the separate AEA digest.
 func graphics23E5207q() graphicsSource {
 	return graphicsSource{
-		image:     graphicsMember{"094-39278-029.dmg", 1373634560, 0, "106cbaadc70f841ff23670a3850fec93887f37a6fa060d34fa1f749c60b45402"},
-		resources: graphicsMember{"VPhone-2.17.1.zip", 43422675, 0, "3aa6b4e97278b2fa4d0cede80569f135316310d69daf75ecd5a4ccfdd0b317e9"},
-		plugin:    graphicsMember{graphicsPlugin, 100704, 0755, "033c8d9d780863803ea7606c40c6bc738f82dd76bfc3b4a21270b9862810802a"},
-		files: []graphicsMember{
+		image:     guestMember{"094-39278-029.dmg", 1373634560, 0, "106cbaadc70f841ff23670a3850fec93887f37a6fa060d34fa1f749c60b45402"},
+		resources: vphoneArchive(),
+		plugin:    guestMember{graphicsPlugin, 100704, 0755, "033c8d9d780863803ea7606c40c6bc738f82dd76bfc3b4a21270b9862810802a"},
+		files: []guestMember{
 			{"Info.plist", 1001, 0644, "285a9fd4c67852450bf13631f1319b3b25c920d6a90f4b867b9b6edbcd8a73aa"},
 			{graphicsDriver, 508768, 0755, "29ba36c7bc87d82c40fa1cecdf357e7a383fa70eb46df0d75869f5ac562aedbc"},
 			{"_CodeSignature/CodeResources", 2467, 0644, "3c727b0f043e463c0227db49cef54c5567715986d08a46c98923c9bb73585e5a"},
 		},
 	}
-}
-
-func (f graphicsMember) verify(ctx context.Context, path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Size() != f.size {
-		return fmt.Errorf("expected %s: %d bytes", f.name, f.size)
-	}
-	n, hash, err := digestFile(ctx, path)
-	if err != nil {
-		return err
-	}
-	if n != f.size || hash != f.sum {
-		return fmt.Errorf("graphics input SHA-256 mismatch: %s", f.name)
-	}
-	return nil
 }
 
 func StageGraphics(ctx context.Context, o GraphicsOptions) (GraphicsStage, error) {
@@ -113,7 +83,7 @@ func (s graphicsSource) stage(ctx context.Context, o GraphicsOptions, open func(
 	if err := s.resources.verify(ctx, o.Resources); err != nil {
 		return empty, err
 	}
-	plugin, err := s.readPlugin(o.Resources)
+	plugin, err := s.plugin.readResource(o.Resources)
 	if err != nil {
 		return empty, err
 	}
@@ -181,51 +151,8 @@ func (s graphicsSource) stage(ctx context.Context, o GraphicsOptions, open func(
 	return result, nil
 }
 
-func (s graphicsSource) readPlugin(name string) ([]byte, error) {
-	z, err := zip.OpenReader(name)
-	if err != nil {
-		return nil, err
-	}
-	defer z.Close()
-	var found *zip.File
-	for _, f := range z.File {
-		if f.Name != graphicsPluginMember {
-			continue
-		}
-		if found != nil || !f.Mode().IsRegular() || f.UncompressedSize64 != uint64(s.plugin.size) {
-			return nil, errors.New("invalid or duplicate GPU compiler plugin")
-		}
-		found = f
-	}
-	if found == nil {
-		return nil, errors.New("GPU compiler plugin missing")
-	}
-	in, err := found.Open()
-	if err != nil {
-		return nil, err
-	}
-	data, err := io.ReadAll(io.LimitReader(in, s.plugin.size+1))
-	return data, errors.Join(err, in.Close())
-}
-
-func (r *GraphicsStage) put(ctx context.Context, f graphicsMember, data []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	sum := sha256.Sum256(data)
-	if int64(len(data)) != f.size || hex.EncodeToString(sum[:]) != f.sum {
-		return fmt.Errorf("graphics member mismatch: %s", f.name)
-	}
-	dest := filepath.Join(r.Bundle, filepath.FromSlash(f.name))
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, f.mode)
-	if err != nil {
-		return err
-	}
-	_, err = out.Write(data)
-	if err := errors.Join(err, out.Sync(), out.Close()); err != nil {
-		return err
-	}
-	if err := f.verify(ctx, dest); err != nil {
+func (r *GraphicsStage) put(ctx context.Context, f guestMember, data []byte) error {
+	if err := f.write(ctx, r.Bundle, data); err != nil {
 		return err
 	}
 	r.Hashes[f.name] = f.sum

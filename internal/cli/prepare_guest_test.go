@@ -57,6 +57,26 @@ func TestStageGraphicsCLI(t *testing.T) {
 	}
 }
 
+func TestStageAgentCLI(t *testing.T) {
+	var out, logs bytes.Buffer
+	run := func(args ...string) error {
+		return Run(t.Context(), append([]string{"ios", "stage-agent"}, args...), &out, &logs)
+	}
+	if err := run("--help"); err != nil || !strings.Contains(logs.String(), "-originals") {
+		t.Fatal(logs.String(), err)
+	}
+	t.Chdir(t.TempDir())
+	flags := []string{"--resources", "vphone.zip", "--originals", ".", "--output", "agent.json"}
+	for _, args := range [][]string{nil, flags[:4], append(flags, "--timeout", "0"), append(flags, "extra")} {
+		if err := run(args...); err == nil || !strings.Contains(err.Error(), "--resources") {
+			t.Fatal(args, err)
+		}
+	}
+	if err := run(flags...); err == nil || !strings.Contains(err.Error(), "vphone.zip") || out.Len() != 0 {
+		t.Fatal(out.String(), err)
+	}
+}
+
 func TestCaptureOriginalsCLI(t *testing.T) {
 	var out, logs bytes.Buffer
 	run := func(args ...string) error {
