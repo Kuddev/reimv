@@ -19,9 +19,11 @@ import (
 
 type CryptexExtractionOptions struct {
 	Kind, Image, SHA256, Helper, Output, BaseManifest, ReplaceLink string
+	Stream                                                         bool
 }
 
 type CryptexExtractionResult struct {
+	Volume      string `json:"volume,omitempty"`
 	Manifest    string `json:"manifest"`
 	Record      string `json:"record"`
 	Files       int    `json:"files"`
@@ -114,7 +116,11 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 	if err := v.verify(ctx, o.Image); err != nil {
 		return empty, err
 	}
-	if err := host.RequireDiskBytes(dir, uint64(v.contentBytes)+(16<<20)); err != nil {
+	space := uint64(16 << 20)
+	if !o.Stream {
+		space += uint64(v.contentBytes)
+	}
+	if err := host.RequireDiskBytes(dir, space); err != nil {
 		return empty, err
 	}
 	stage, err := os.MkdirTemp(dir, "cryptex-"+o.Kind+"-")
@@ -127,21 +133,38 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 			_ = os.RemoveAll(stage)
 		}
 	}()
-	img, err := iosbuild.OpenAPFSImage(ctx, o.Helper, o.Image, false)
+	image := o.Image
+	var volume string
+	if o.Stream {
+		volume = filepath.Join(stage, "volume.apfs")
+		if err := os.Link(image, volume); err != nil {
+			return empty, fmt.Errorf("流式清单须与镜像位于支持硬链接的同一分区：%w", err)
+		}
+		image = volume
+	}
+	img, err := iosbuild.OpenAPFSImage(ctx, o.Helper, image, false)
 	if err != nil {
 		return empty, err
 	}
 	previous := len(p.Files)
 	dirs, aliases := len(p.Directories), len(p.Aliases)
-	modes, copyErr := v.extract(ctx, img, stage, &p, o.ReplaceLink)
+	modes, copyErr := v.extract(ctx, img, stage, &p, o.ReplaceLink, o.Stream)
 	if err := errors.Join(copyErr, img.Close()); err != nil {
 		return empty, err
 	}
-	if err := v.verify(ctx, o.Image); err != nil {
+	if err := v.verify(ctx, image); err != nil {
 		return empty, err
 	}
-	if err := iosbuild.CheckGuestFiles(ctx, dir, p.Files); err != nil {
-		return empty, err
+	// Streamed entries were hashed directly from the verified source above.
+	// Recheck prior sources and any newly materialized files before publication.
+	verify := p
+	if o.Stream {
+		verify.Files = p.Files[:previous]
+	}
+	if len(verify.Files) != 0 {
+		if err := checkPayloadSources(ctx, dir, verify, o.Helper); err != nil {
+			return empty, err
+		}
 	}
 	record := filepath.Join(stage, "source.json")
 	if err := writeJSON(record, struct {
@@ -165,7 +188,7 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 		return empty, err
 	}
 	published = true
-	return CryptexExtractionResult{Manifest: o.Output, Record: record, Files: len(p.Files) - previous,
+	return CryptexExtractionResult{Manifest: o.Output, Record: record, Volume: volume, Files: len(p.Files) - previous,
 		Bytes: v.contentBytes, Directories: len(p.Directories) - dirs, Aliases: len(p.Aliases) - aliases}, nil
 }
 
@@ -175,7 +198,7 @@ type cryptexReader interface {
 	ReadFile(context.Context, string, io.Writer, int64) (int64, error)
 }
 
-func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage string, p *InstallPayload, replace string) (map[string]uint32, error) {
+func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage string, p *InstallPayload, replace string, stream bool) (map[string]uint32, error) {
 	first := len(p.Files)
 	modes, err := v.plan(ctx, img, filepath.Base(stage), p, replace)
 	if err != nil {
@@ -188,14 +211,26 @@ func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage str
 	defer root.Close()
 	for i := first; i < len(p.Files); i++ {
 		f := &p.Files[i]
-		out, err := root.OpenFile(path.Base(f.Source), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			return nil, err
-		}
+		member := strings.TrimPrefix(f.Target, v.target)
 		h := sha256.New()
-		n, readErr := img.ReadFile(ctx, strings.TrimPrefix(f.Target, v.target), io.MultiWriter(out, h), f.Bytes)
-		if err := errors.Join(readErr, out.Sync(), out.Close()); err != nil {
-			return nil, fmt.Errorf("读取 %s: %w", f.Target, err)
+		var dest io.Writer = h
+		var out *os.File
+		if stream {
+			f.Source = path.Join(filepath.Base(stage), "volume.apfs")
+			f.APFSPath = member
+		} else {
+			out, err = root.OpenFile(path.Base(f.Source), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if err != nil {
+				return nil, err
+			}
+			dest = io.MultiWriter(out, h)
+		}
+		n, readErr := img.ReadFile(ctx, member, dest, f.Bytes)
+		if out != nil {
+			readErr = errors.Join(readErr, out.Sync(), out.Close())
+		}
+		if readErr != nil {
+			return nil, fmt.Errorf("读取 %s: %w", f.Target, readErr)
 		}
 		if n != f.Bytes {
 			return nil, fmt.Errorf("Cryptex 文件长度已变化：%s", f.Target)

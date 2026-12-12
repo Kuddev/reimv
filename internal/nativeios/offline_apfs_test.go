@@ -245,7 +245,7 @@ func TestOfflineDirectoriesVerifiedOncePerVolumeSession(t *testing.T) {
 		aliases: []GuestAlias{{Path: "/mnt1/usr/lib/b/link", Target: "../a"}},
 	}
 	run := func() error {
-		_, err := applyOfflineVolumeWork(t.Context(), v, "", work, 0, 0, nil)
+		_, err := applyOfflineVolumeWork(t.Context(), v, nil, work, 0, 0, nil)
 		return err
 	}
 	if err := run(); err != nil {
@@ -340,7 +340,7 @@ func TestOfflineAPFSDiscoveryInstallAndDigestVerification(t *testing.T) {
 	}
 
 	start := time.Now()
-	written, err := InstallPayloadOffline(context.Background(), diskPath, payloadDir, payload, discovered, opener, nil)
+	written, err := InstallPayloadOffline(context.Background(), diskPath, payloadDir, "", payload, discovered, opener, nil)
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("InstallPayloadOffline: %v", err)
@@ -363,7 +363,7 @@ func TestOfflineAPFSDiscoveryInstallAndDigestVerification(t *testing.T) {
 	t.Logf("Offline APFS direct install verified %d bytes in %v", written, elapsed)
 
 	// Re-running with identical SHA256 should succeed idempotently.
-	if _, err := InstallPayloadOffline(context.Background(), diskPath, payloadDir, payload, discovered, opener, nil); err != nil {
+	if _, err := InstallPayloadOffline(context.Background(), diskPath, payloadDir, "", payload, discovered, opener, nil); err != nil {
 		t.Fatalf("idempotent re-install failed: %v", err)
 	}
 
@@ -376,7 +376,7 @@ func TestOfflineAPFSDiscoveryInstallAndDigestVerification(t *testing.T) {
 		Source: "vphoned", Target: "/mnt1/usr/local/bin/existing", Bytes: int64(len(blob)), Mode: 0o644,
 		SHA256: hex.EncodeToString(sum[:]),
 	}}
-	if _, err := InstallPayloadOffline(context.Background(), diskPath, payloadDir, overwritePayload, discovered, opener, nil); err == nil {
+	if _, err := InstallPayloadOffline(context.Background(), diskPath, payloadDir, "", overwritePayload, discovered, opener, nil); err == nil {
 		t.Fatal("overwrote existing file without PreviousSHA256")
 	}
 
@@ -386,7 +386,7 @@ func TestOfflineAPFSDiscoveryInstallAndDigestVerification(t *testing.T) {
 		Source: "vphoned", Target: "/mnt1/usr/local/bin/bad", Bytes: int64(len(blob)), Mode: 0o644,
 		SHA256: strings.Repeat("0", 64),
 	}}
-	if _, err := InstallPayloadOffline(context.Background(), diskPath, payloadDir, badPayload, discovered, opener, nil); err == nil {
+	if _, err := InstallPayloadOffline(context.Background(), diskPath, payloadDir, "", badPayload, discovered, opener, nil); err == nil {
 		t.Fatal("accepted SHA-256 digest mismatch")
 	}
 	if _, exists := sysVol.files["/usr/local/bin/bad"]; exists {

@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -212,12 +211,17 @@ type volumeWork struct {
 func InstallPayloadOffline(
 	ctx context.Context,
 	diskPath string,
-	payloadDir string,
+	payloadDir, apfsHelper string,
 	payload InstallPayload,
 	volumes OfflineVolumeMap,
 	opener OfflineAPFSOpener,
 	progress func(string, int64, int64),
-) (int64, error) {
+) (written int64, resultErr error) {
+	sources, err := openPayloadSources(ctx, payloadDir, payload, apfsHelper)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, sources.Close()) }()
 	byMount := map[string]*volumeWork{}
 	ensureWork := func(mount string) *volumeWork {
 		if w, ok := byMount[mount]; ok {
@@ -270,7 +274,7 @@ func InstallPayloadOffline(
 			return writtenBytes, err
 		}
 		work := byMount[mount]
-		mountBytes, workErr := applyOfflineVolumeWork(ctx, v, payloadDir, work, writtenBytes, totalBytes, progress)
+		mountBytes, workErr := applyOfflineVolumeWork(ctx, v, sources, work, writtenBytes, totalBytes, progress)
 		writtenBytes = mountBytes
 		if workErr != nil {
 			_ = v.Close()
@@ -290,7 +294,7 @@ func InstallPayloadOffline(
 func applyOfflineVolumeWork(
 	ctx context.Context,
 	v OfflineAPFSVolume,
-	payloadDir string,
+	sources *iosbuild.GuestSources,
 	work *volumeWork,
 	writtenBytes, totalBytes int64,
 	progress func(string, int64, int64),
@@ -339,11 +343,6 @@ func applyOfflineVolumeWork(
 			}
 			continue
 		}
-		srcPath := filepath.Join(payloadDir, filepath.FromSlash(f.Source))
-		src, err := os.Open(srcPath)
-		if err != nil {
-			return writtenBytes, err
-		}
 		mode := f.Mode
 		if mode == 0 {
 			mode = 0o644
@@ -358,8 +357,9 @@ func applyOfflineVolumeWork(
 			tag = "tmp"
 		}
 		stage := path.Join(path.Dir(rel), fmt.Sprintf(".sinapis-%s.partial", tag))
-		writeErr := v.WriteFile(ctx, stage, src, f.Bytes, mode)
-		_ = src.Close()
+		writeErr := sources.Read(ctx, f, func(src io.Reader) error {
+			return v.WriteFile(ctx, stage, src, f.Bytes, mode)
+		})
 		if writeErr != nil {
 			_ = v.Remove(ctx, stage)
 			return writtenBytes, fmt.Errorf("offline APFS write %s: %w", f.Target, writeErr)

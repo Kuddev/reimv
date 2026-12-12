@@ -88,6 +88,16 @@ match its hash and all files including existing sources must pass readback.
 Publication uses a new hard link beside the input manifest. A failed or
 concurrent invocation removes only its own staging directory.
 
+With `--stream` the manifest and image must share a filesystem. The worker
+hashes each file without writing a numbered host copy. Each entry records
+`source` (a relative hard link to the raw volume) and `apfs_path` (its absolute
+path inside that volume). Keep the image immutable: the link is not a snapshot.
+The 16 MiB staging check covers metadata, not guest storage. A single manifest
+can also include materialized files. Both offline and SFTP installation check
+the pinned volume and read files through a read-only helper supplied by the
+task's `apfs_helper`. Pass the same executable to `ios prepare-guest --apfs-helper`.
+Use a worker built with the bounded LKL decompression buffer for SystemOS.
+
 Set `SINAPIS_TEST_APFS_HELPER`, `SINAPIS_TEST_APPOS` and
 `SINAPIS_TEST_APFS_IMAGE` (a blank APFS fixture) to run the optional
 `TestCryptexAppOS` tests in `internal/nativeios`. All writes go to temporary
@@ -98,6 +108,9 @@ for `TestCryptexSystemOSLayout`. The test verifies the image digest and the
 complete install layout, including the two-hop libstdc++ link, without
 materializing the file tree. Alias resolution is bounded at 32 hops and must
 end at a file or subtree supplied by the manifest.
+Set the test temporary directory on the same filesystem as the raw image
+to run `TestCryptexSystemOSStream`, which decodes and checks all 2,100 files
+twice, including the large compressed dyld cache shards.
 
 ## Binding to a restored task
 

@@ -196,7 +196,7 @@ AppOS 可直接使用上一步取得的文件。SystemOS 需要先取得已解�
 ```sh
 sinapis ios extract-cryptex --kind app --image /data/work/23G90-cryptex/094-96441-094.dmg \
   --apfs-helper /opt/sinapis/sinapis-apfs --output /data/work/cfw/app.json
-sinapis ios extract-cryptex --kind system --image /data/work/system.apfs \
+sinapis ios extract-cryptex --kind system --stream --image /data/work/system.apfs \
   --apfs-helper /opt/sinapis/sinapis-apfs --payload /data/work/cfw/app.json --output /data/work/cfw/both.json
 ```
 
@@ -205,6 +205,12 @@ sinapis ios extract-cryptex --kind system --image /data/work/system.apfs \
 `--replace-link` 和从该设备读出的原目标，否则安装器拒绝替换该链接。
 提取时保留文件权限、空文件和客体别名，原目录权限见输出的 `record` 文件。
 保留清单旁的 `cryptex-*` 目录。只有两份 Cryptex 的清单还缺下文要求的签名组件。
+
+`--stream` 将原始镜像硬链接至清单旁的 `cryptex-*/volume.apfs`，逐文件读取并记录
+摘要。原始镜像与清单须同分区，提取阶段预留 16 MiB，无须再展开 6,372,213,920 字节的
+SystemOS 文件。请勿原地改写镜像或硬链接。跨分区时可省略此选项展开该卷，另一卷仍可流式读取。
+流式清单在 `ios prepare-guest` 时还须提供 `--apfs-helper`，安装任务的 `apfs_helper`
+也须指向含大卷解压修复的助手。客体盘仍需容纳全部文件。
 
 ### 补齐已提取的 iOS 26.6.2 文件集
 

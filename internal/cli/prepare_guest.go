@@ -53,6 +53,7 @@ func runExtractCryptex(ctx context.Context, args []string, out, errOut io.Writer
 	var o nativeios.CryptexExtractionOptions
 	f.StringVar(&o.Kind, "kind", "", "23G90 镜像类型：app 或 system")
 	f.StringVar(&o.Image, "image", "", "只读 APFS 镜像，不接受 AEA 容器")
+	f.BoolVar(&o.Stream, "stream", false, "通过同卷硬链接直接读取镜像，不展开文件树")
 	f.StringVar(&o.Helper, "apfs-helper", "", "支持目录读取的 sinapis-apfs")
 	f.StringVar(&o.Output, "output", "", "新基础清单文件")
 	f.StringVar(&o.SHA256, "sha256", "", "额外核对原始 APFS 的 SHA-256（两种镜像均内置摘要）")
@@ -93,6 +94,7 @@ func runPrepareGuest(ctx context.Context, args []string, out, errOut io.Writer) 
 	f.StringVar(&o.BaseManifest, "payload", "", "已提取、签名的 CFW 基础清单")
 	f.StringVar(&o.Originals, "originals", "", "按 mnt1/mnt6 路径保存的客体原件目录")
 	f.StringVar(&o.Helper, "firmware-helper", "", "支持 Preboot 和系统服务处理的原生固件助手")
+	f.StringVar(&o.APFSHelper, "apfs-helper", "", "校验流式镜像来源的 sinapis-apfs")
 	f.StringVar(&o.Donor, "donor", "", "原始 iPhone17,3 DeviceTree IM4P")
 	f.StringVar(&o.Output, "output", "", "与基础清单同目录的新清单文件")
 	timeout := f.Duration("timeout", 10*time.Minute, "本机准备总超时")
@@ -104,6 +106,13 @@ func runPrepareGuest(ctx context.Context, args []string, out, errOut io.Writer) 
 	}
 	if f.NArg() != 0 || *timeout <= 0 {
 		return errors.New("prepare-guest 不接受位置参数，timeout 必须大于 0")
+	}
+	if o.APFSHelper != "" {
+		absolute, err := filepath.Abs(o.APFSHelper)
+		if err != nil {
+			return err
+		}
+		o.APFSHelper = absolute
 	}
 	for _, value := range []*string{&o.BaseManifest, &o.Originals, &o.Helper, &o.Donor, &o.Output} {
 		if *value == "" {

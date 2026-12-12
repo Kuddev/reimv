@@ -18,6 +18,7 @@ import (
 
 type GuestPreparationOptions struct {
 	BaseManifest, Originals, Helper, Donor, Output string
+	APFSHelper                                     string
 }
 
 type GuestPreparationResult struct {
@@ -86,7 +87,7 @@ func PrepareGuest(ctx context.Context, o GuestPreparationOptions, emit func(iosb
 	if err := checkPayloadLayout(payload); err != nil {
 		return result, err
 	}
-	if err := iosbuild.CheckGuestFiles(ctx, baseDir, payload.Files); err != nil {
+	if err := checkPayloadSources(ctx, baseDir, payload, o.APFSHelper); err != nil {
 		return result, err
 	}
 	originals, err := os.OpenRoot(o.Originals)
@@ -213,7 +214,7 @@ func PrepareGuest(ctx context.Context, o GuestPreparationOptions, emit func(iosb
 		record.Files[i].Bytes, record.Files[i].SHA256 = n, hash
 		payload.Files = append(payload.Files, record.Files[i])
 	}
-	if err := CheckInstallPayload(ctx, baseDir, payload, payload.Model, payload.Version); err != nil {
+	if err := CheckInstallPayload(ctx, baseDir, payload, payload.Model, payload.Version, o.APFSHelper); err != nil {
 		return result, err
 	}
 	for _, input := range []struct{ name, hash string }{{o.BaseManifest, baseHash}, {o.Helper, helperHash}, {donorPath, donorHash}} {

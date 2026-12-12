@@ -108,7 +108,7 @@ func inspectInstall(ctx context.Context, inputs Inputs) (InstallPayload, install
 	if err := readJSONLimit(p.PayloadManifest, &payload, 32<<20); err != nil {
 		return payload, pin, nil, "", err
 	}
-	if err := CheckInstallPayload(ctx, filepath.Dir(p.PayloadManifest), payload, inputs.Model, inputs.Version); err != nil {
+	if err := CheckInstallPayload(ctx, filepath.Dir(p.PayloadManifest), payload, inputs.Model, inputs.Version, inputs.APFSHelper); err != nil {
 		return payload, pin, nil, "", err
 	}
 	if _, err := inspectTree(p.RestoreDirectory, "iPhone99,11", "vresearch101ap"); err != nil {
@@ -218,7 +218,7 @@ func (d Driver) install(ctx context.Context, r provision.Record, work string, in
 			vols, discErr := DiscoverOfflineVolumes(ctx, diskPath, payload, opener, 8)
 			if discErr == nil {
 				progress("检测到兼容的离线 APFS 卷，开始直写客体文件", 0, 0)
-				written, writeErr := InstallPayloadOffline(ctx, diskPath, filepath.Dir(inputs.GuestInstall.PayloadManifest), payload, vols, opener, progress)
+				written, writeErr := InstallPayloadOffline(ctx, diskPath, filepath.Dir(inputs.GuestInstall.PayloadManifest), inputs.APFSHelper, payload, vols, opener, progress)
 				if writeErr == nil {
 					receipt.GuestFilesVerified = true
 					if saveErr := writeJSON(name, receipt); saveErr != nil {
@@ -345,7 +345,12 @@ func (d Driver) install(ctx context.Context, r provision.Record, work string, in
 				// 卸载中断只需重放下面的别名与 gigalocker，避免重复读回数 GB 文件。
 				progress("沿用已同步并验证的全部客体文件，继续安装收尾", 0, 0)
 			} else {
-				if err := iosbuild.InstallGuestFiles(ctx, filepath.Dir(inputs.GuestInstall.PayloadManifest), payload.Files, fs, client, func(line string) { progress(line, 0, 0) }); err != nil {
+				sources, err := openPayloadSources(ctx, filepath.Dir(inputs.GuestInstall.PayloadManifest), payload, inputs.APFSHelper)
+				if err != nil {
+					return err
+				}
+				uploadErr := sources.Install(ctx, payload.Files, fs, client, func(line string) { progress(line, 0, 0) })
+				if err := errors.Join(uploadErr, sources.Close()); err != nil {
 					return err
 				}
 			}

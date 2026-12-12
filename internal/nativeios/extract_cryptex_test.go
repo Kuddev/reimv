@@ -53,7 +53,7 @@ func TestCryptexVolumePreservesGuestNamesModesAndAliases(t *testing.T) {
 				cancel()
 			}
 			stage := t.TempDir()
-			modes, err := v.extract(ctx, img, stage, &p, "old-target")
+			modes, err := v.extract(ctx, img, stage, &p, "old-target", false)
 			if test != "ok" {
 				if err == nil || test == "cancel" && !errors.Is(err, context.Canceled) {
 					t.Fatal("invalid result", err)
@@ -136,6 +136,74 @@ func TestCryptexSystemOSLayout(t *testing.T) {
 	}
 }
 
+// The layout walk alone never decodes the large compressed dyld cache shards.
+// Set TMPDIR to a scratch directory on the volume containing SINAPIS_TEST_SYSTEMOS.
+func TestCryptexSystemOSStream(t *testing.T) {
+	helper, image := os.Getenv("SINAPIS_TEST_APFS_HELPER"), os.Getenv("SINAPIS_TEST_SYSTEMOS")
+	if helper == "" || image == "" {
+		t.Skip("requires SINAPIS_TEST_APFS_HELPER and unpacked SINAPIS_TEST_SYSTEMOS")
+	}
+	dir := t.TempDir()
+	result, err := ExtractCryptex(t.Context(), CryptexExtractionOptions{
+		Kind: "system", Image: image, Helper: helper, Output: filepath.Join(dir, "system.json"), Stream: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p InstallPayload
+	if err := readJSONLimit(result.Manifest, &p, 32<<20); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Files) != 2100 || result.Bytes != 6372213920 || result.Volume == "" {
+		t.Fatal(result)
+	}
+	if err := checkPayloadSources(t.Context(), dir, p, helper); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStreamVolumesRejectInvalidManifest(t *testing.T) {
+	helper := filepath.Join(t.TempDir(), "helper")
+	pins := cryptex23G90()
+	const root = "/mnt1/System/Cryptexes/App"
+	for _, test := range []string{"helper", "build", "prefix", "suffix", "traversal", "source", "target", "member", "size", "missing"} {
+		t.Run(test, func(t *testing.T) {
+			h := helper
+			p := InstallPayload{Schema: 1, Model: pins.Model, Version: pins.Version, Build: pins.Build,
+				Files: []iosbuild.GuestFile{
+					{Source: "cryptex-app-123/volume.apfs", APFSPath: "/a", Target: root + "/a"},
+					{Source: "cryptex-app-123/volume.apfs", APFSPath: "/b", Target: root + "/b"},
+				}}
+			f := &p.Files[1]
+			switch test {
+			case "helper":
+				h = ""
+			case "build":
+				p.Build = "other"
+			case "prefix":
+				f.Source = "app-123/volume.apfs"
+			case "suffix":
+				f.Source = "cryptex-app-123x/volume.apfs"
+			case "traversal":
+				f.Source = "cryptex-app-123/../volume.apfs"
+			case "source":
+				f.Source = "cryptex-app-456/volume.apfs"
+			case "target":
+				f.Target = "/mnt1/b"
+			case "member":
+				f.APFSPath = "/../b"
+				f.Target = root + f.APFSPath
+			case "size":
+				f.Bytes = 1 << 40
+			}
+			_, err := payloadVolumes(p, h)
+			if err == nil || strings.Contains(err.Error(), "不完整") != (test == "missing") {
+				t.Fatal("unexpected volume validation", err)
+			}
+		})
+	}
+}
+
 func TestCryptexAppOSMergePublishesOnce(t *testing.T) {
 	helper, image := os.Getenv("SINAPIS_TEST_APFS_HELPER"), os.Getenv("SINAPIS_TEST_APPOS")
 	if helper == "" || image == "" {
@@ -182,12 +250,27 @@ func TestCryptexAppOSMergePublishesOnce(t *testing.T) {
 
 // Optional integration with a private 23G90 AppOS and a disposable blank APFS copy.
 func TestCryptexAppOSOfflineRoundTrip(t *testing.T) {
+	t.Run("expanded", func(t *testing.T) { cryptexRoundTrip(t, false) })
+	t.Run("stream", func(t *testing.T) { cryptexRoundTrip(t, true) })
+}
+
+func cryptexRoundTrip(t *testing.T, stream bool) {
 	helper, image, fixture := os.Getenv("SINAPIS_TEST_APFS_HELPER"), os.Getenv("SINAPIS_TEST_APPOS"), os.Getenv("SINAPIS_TEST_APFS_IMAGE")
 	if helper == "" || image == "" || fixture == "" {
 		t.Skip("requires SINAPIS_TEST_APFS_HELPER, SINAPIS_TEST_APPOS and a blank SINAPIS_TEST_APFS_IMAGE")
 	}
 	ctx, dir := t.Context(), t.TempDir()
-	o := CryptexExtractionOptions{Kind: "app", Helper: helper, Image: image, Output: filepath.Join(dir, "app.json")}
+	if stream {
+		data, err := os.ReadFile(image)
+		if err != nil {
+			t.Fatal(err)
+		}
+		image = filepath.Join(dir, "original.dmg")
+		if err := os.WriteFile(image, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o := CryptexExtractionOptions{Kind: "app", Helper: helper, Image: image, Output: filepath.Join(dir, "app.json"), Stream: stream}
 	start := time.Now()
 	got, err := ExtractCryptex(ctx, o)
 	if err != nil {
@@ -203,6 +286,26 @@ func TestCryptexAppOSOfflineRoundTrip(t *testing.T) {
 	}
 	if err := checkInstallComponents(p); err == nil {
 		t.Fatal("partial payload accepted as complete")
+	}
+	if stream {
+		original, err := os.Stat(image)
+		if err != nil {
+			t.Fatal(err)
+		}
+		linked, err := os.Stat(got.Volume)
+		if err != nil || !os.SameFile(original, linked) {
+			t.Fatal("volume copied", err)
+		}
+		entries, err := os.ReadDir(filepath.Dir(got.Volume))
+		if err != nil || len(entries) != 2 {
+			t.Fatal("materialized extra files", len(entries), err)
+		}
+		if err := os.Remove(image); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkPayloadSources(ctx, dir, p, helper); err != nil {
+			t.Fatal(err)
+		}
 	}
 	disk := filepath.Join(dir, "scratch.apfs")
 	src, err := os.Open(fixture)
@@ -222,7 +325,7 @@ func TestCryptexAppOSOfflineRoundTrip(t *testing.T) {
 		return iosbuild.OpenAPFSImage(ctx, helper, file, writable)
 	}
 	start = time.Now()
-	n, err := InstallPayloadOffline(ctx, disk, dir, p, OfflineVolumeMap{Volumes: map[string]uint32{"/mnt1": 0}}, open, nil)
+	n, err := InstallPayloadOffline(ctx, disk, dir, helper, p, OfflineVolumeMap{Volumes: map[string]uint32{"/mnt1": 0}}, open, nil)
 	if err != nil || n != got.Bytes {
 		t.Fatal(n, err)
 	}
@@ -247,4 +350,12 @@ func TestCryptexAppOSOfflineRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log("read-only reopen + verify", time.Since(start))
+	if stream {
+		if err := os.Truncate(got.Volume, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkPayloadSources(ctx, dir, p, helper); err == nil {
+			t.Fatal("changed volume accepted")
+		}
+	}
 }

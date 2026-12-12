@@ -13,7 +13,7 @@ import (
 // CheckInstallPayload applies the same admission checks used before ramdisk boot.
 // File hashes establish prepared bytes; the guest still verifies its own build
 // and the original replacement hashes before installation.
-func CheckInstallPayload(ctx context.Context, directory string, payload InstallPayload, model, version string) error {
+func CheckInstallPayload(ctx context.Context, directory string, payload InstallPayload, model, version, apfsHelper string) error {
 	if payload.Schema != 1 || payload.Model != model || payload.Version != version || payload.Build == "" {
 		return errors.New("CFW payload model/version/build does not match this task")
 	}
@@ -23,7 +23,7 @@ func CheckInstallPayload(ctx context.Context, directory string, payload InstallP
 	if err := checkInstallComponents(payload); err != nil {
 		return err
 	}
-	return iosbuild.CheckGuestFiles(ctx, directory, payload.Files)
+	return checkPayloadSources(ctx, directory, payload, apfsHelper)
 }
 
 func checkInstallComponents(payload InstallPayload) error {

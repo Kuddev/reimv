@@ -179,6 +179,43 @@ func TestPrepareGuestPublishesPinnedFilesAcceptedByInstaller(t *testing.T) {
 	}
 }
 
+func TestPrepareGuestStreamedAppOS(t *testing.T) {
+	helper, image := os.Getenv("SINAPIS_TEST_APFS_HELPER"), os.Getenv("SINAPIS_TEST_APPOS")
+	if helper == "" || image == "" {
+		t.Skip("requires SINAPIS_TEST_APFS_HELPER and SINAPIS_TEST_APPOS")
+	}
+	o, work, inputs := guestPreparationFixture(t)
+	dir := filepath.Dir(o.BaseManifest)
+	data, err := os.ReadFile(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "original.dmg")
+	write(t, src, data)
+	merged, err := ExtractCryptex(t.Context(), CryptexExtractionOptions{
+		Kind: "app", Image: src, Helper: helper, Stream: true,
+		BaseManifest: o.BaseManifest, Output: filepath.Join(dir, "merged.json"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.APFSHelper, o.BaseManifest = helper, merged.Manifest
+	result, err := PrepareGuest(t.Context(), o, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs.GuestInstall.PayloadManifest = result.Manifest
+	inputs.APFSHelper = helper
+	payload, _, _, _, err := loadInstall(t.Context(), work, inputs)
+	if err != nil || len(payload.Files) != 1106 || payload.Files[5].APFSPath == "" {
+		t.Fatal("streamed payload lost during preparation", len(payload.Files), err)
+	}
+	inputs.APFSHelper = ""
+	if _, _, _, _, err := loadInstall(t.Context(), work, inputs); err == nil {
+		t.Fatal("accepted streamed manifest without trusted helper")
+	}
+}
+
 func TestPrepareGuestRejectsInvalidInputsBeforeStartingHelper(t *testing.T) {
 	for _, scenario := range []string{"wrong build", "missing original", "ambiguous preboot", "outside output", "incomplete base", "existing target", "invalid base hash"} {
 		t.Run(scenario, func(t *testing.T) {
