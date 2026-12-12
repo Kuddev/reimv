@@ -21,10 +21,11 @@ type Options struct {
 }
 
 type Prepared struct {
-	Output            string            `json:"output"`
-	Removed           map[string]string `json:"removed"`
-	RequiresResigning bool              `json:"requires_resigning"`
-	AdHocSigned       bool              `json:"ad_hoc_signed,omitempty"`
+	Entitlements      []EntitlementChange `json:"entitlement_changes,omitempty"`
+	Output            string              `json:"output"`
+	Removed           map[string]string   `json:"removed"`
+	RequiresResigning bool                `json:"requires_resigning"`
+	AdHocSigned       bool                `json:"ad_hoc_signed,omitempty"`
 }
 
 func removableIssue(issue error) bool {
@@ -180,7 +181,11 @@ func Prepare(ctx context.Context, input, output string, opts Options) (Prepared,
 	if err := os.Link(tmp.Name(), output); err != nil {
 		return result, err
 	}
-	return Prepared{Output: output, Removed: a.remove, RequiresResigning: signed == nil, AdHocSigned: signed != nil}, nil
+	result = Prepared{Output: output, Removed: a.remove, RequiresResigning: signed == nil, AdHocSigned: signed != nil}
+	if signed != nil {
+		result.Entitlements = signed.changes
+	}
+	return result, nil
 }
 
 func (a *archive) removed(name string) bool {

@@ -65,7 +65,7 @@ func (t *signedTree) verifyBinary(ctx context.Context, b Binary, output *archive
 			slots[slot] = h.Sum(nil)
 		}
 	}
-	for _, s := range b.Slices {
+	for i, s := range b.Slices {
 		if !s.CodeSigned || s.sigLength < 12 || s.sigLength > 16<<20 {
 			return fmt.Errorf("%s: 缺少有效签名数据", s.Arch)
 		}
@@ -77,8 +77,12 @@ func (t *signedTree) verifyBinary(ctx context.Context, b Binary, output *archive
 		if err != nil {
 			return err
 		}
+		bound, err := t.verifyRights(b.Path, i, blob, slots)
+		if err != nil {
+			return err
+		}
 		code := io.NewSectionReader(f, int64(s.start), int64(s.sigOffset))
-		if err := checkCodeHashes(ctx, code, cd, slots); err != nil {
+		if err := checkCodeHashes(ctx, code, cd, bound); err != nil {
 			return fmt.Errorf("%s: %w", s.Arch, err)
 		}
 	}

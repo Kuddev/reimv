@@ -40,6 +40,7 @@ const (
 )
 
 type Slice struct {
+	fatIndex                    int
 	Arch                        string `json:"arch"`
 	Platform                    uint32 `json:"platform,omitempty"`
 	MinimumOS                   string `json:"minimum_os,omitempty"`
@@ -92,6 +93,7 @@ func inspectMachO(r io.Reader, size uint64) (executableMeta, error) {
 }
 
 type fatEntry struct {
+	index        int
 	offset, size uint64
 	cpu, subtype uint32
 }
@@ -136,6 +138,7 @@ func parseMachO(r io.Reader, size uint64, kind uint32, watch bool) (executableMe
 	for i := range entries {
 		b := table[uint64(i)*width:]
 		e := &entries[i]
+		e.index = i
 		e.cpu, e.subtype = order.Uint32(b), order.Uint32(b[4:])
 		if width == 32 {
 			e.offset, e.size = order.Uint64(b[8:]), order.Uint64(b[16:])
@@ -169,6 +172,7 @@ func parseMachO(r io.Reader, size uint64, kind uint32, watch bool) (executableMe
 			return executableMeta{}, errors.New("Fat Mach-O 架构表与切片 CPU 类型不一致")
 		}
 		thin.start = s.offset
+		thin.fatIndex = s.index
 		slices = append(slices, thin.Slice)
 		position = s.offset + s.size - uint64(section.N)
 		previousEnd = s.offset + s.size

@@ -20,6 +20,8 @@ import (
 const resourceSeal = "_CodeSignature/CodeResources"
 
 type signedTree struct {
+	expected map[string]map[int][32]byte
+	changes  []EntitlementChange
 	root     *os.Root
 	binaries map[string]Binary
 	bundles  map[string]bool
@@ -65,6 +67,7 @@ func (a *archive) sign(ctx context.Context, root *os.Root, signer string, before
 		return nil, errors.New("找不到本地 rcodesign 可执行文件")
 	}
 	t := &signedTree{root: root, binaries: make(map[string]Binary), bundles: make(map[string]bool), outputs: make(map[string]os.FileMode)}
+	targets := map[string]Binary{}
 	for _, b := range before.Binaries {
 		if a.removed(b.Path) {
 			continue
@@ -73,8 +76,11 @@ func (a *archive) sign(ctx context.Context, root *os.Root, signer string, before
 		t.outputs[b.Path] = 0755
 		if b.BundleID != "" {
 			dir := path.Dir(b.Path)
+			targets[dir+"/"] = b
 			t.bundles[dir] = true
 			t.outputs[dir+"/"+resourceSeal] = 0644
+		} else {
+			targets[b.Path] = b
 		}
 	}
 	for _, f := range a.zip.File {
@@ -90,7 +96,12 @@ func (a *archive) sign(ctx context.Context, root *os.Root, signer string, before
 			continue
 		}
 		name := strings.TrimSuffix(target, "/")
-		cmd := exec.CommandContext(ctx, signer, "-C", "/dev/null", "sign", "--shallow", "--timestamp-url", "none", filepath.FromSlash(name))
+		extra, err := t.entitlementArgs(targets[target])
+		if err != nil {
+			return nil, err
+		}
+		args := append([]string{"-C", "/dev/null", "sign", "--shallow", "--timestamp-url", "none"}, extra...)
+		cmd := exec.CommandContext(ctx, signer, append(args, filepath.FromSlash(name))...)
 		cmd.Dir = root.Name()
 		cmd.Env = []string{"RAYON_NUM_THREADS=2", "TEMP=.", "TMP=.", "TMPDIR=."}
 		cmd.WaitDelay = 2 * time.Second
