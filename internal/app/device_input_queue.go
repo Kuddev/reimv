@@ -28,6 +28,9 @@ func motion(input uiapi.DisplayInput) bool {
 		return false
 	}
 	for _, event := range input.Events {
+		if event.GetPointer() != nil {
+			continue
+		}
 		t := event.GetTouch()
 		if t == nil || t.Phase != agentv1.Touch_MOVE {
 			return false
@@ -42,7 +45,14 @@ func continuesMotion(prev, next uiapi.DisplayInput) bool {
 	}
 	for i, a := range prev.Events {
 		b := next.Events[i]
-		if a.Display != b.Display || a.GetTouch().Id != b.GetTouch().Id || a.Sequence >= b.Sequence {
+		if a.Display != b.Display || a.Sequence >= b.Sequence {
+			return false
+		}
+		if p := a.GetPointer(); p != nil {
+			if b.GetPointer() == nil || p.Buttons != b.GetPointer().Buttons {
+				return false
+			}
+		} else if b.GetTouch() == nil || a.GetTouch().Id != b.GetTouch().Id {
 			return false
 		}
 	}

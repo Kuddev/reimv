@@ -524,7 +524,7 @@ func (v *deviceView) pointer(e gfx.PointerEvent) gfx.EventResult {
 		v.input.cancelTouch()
 		return gfx.EventResult{Handled: e.Kind == gfx.PointerDown}
 	}
-	if e.Kind == gfx.PointerDown && e.Button == gfx.PointerButtonPrimary && e.Modifiers&gfx.ModifierAlt != 0 && !v.canInput(uiapi.InputMultitouch) {
+	if e.Kind == gfx.PointerDown && e.Button == gfx.PointerButtonPrimary && e.Modifiers&gfx.ModifierAlt != 0 && !v.canInput("input.pointer") && !v.canInput(uiapi.InputMultitouch) {
 		return gfx.EventResult{Handled: true}
 	}
 	_, inside := normalizedPoint(v.geometry.screen, e.X, e.Y)
@@ -546,7 +546,9 @@ func (v *deviceView) pointer(e gfx.PointerEvent) gfx.EventResult {
 		}
 	}
 	handled := false
-	if v.canInput(uiapi.InputTouch) {
+	if v.canInput("input.pointer") {
+		handled = v.input.tablet(e, v.geometry.screen)
+	} else if v.canInput(uiapi.InputTouch) {
 		handled = v.input.pointer(e, v.geometry.screen)
 	}
 	result := gfx.EventResult{Handled: handled, Repaint: true}
@@ -569,6 +571,9 @@ func (v *deviceView) key(e gfx.KeyEvent) gfx.EventResult {
 
 func (v *deviceView) scroll(e gfx.ScrollEvent) gfx.EventResult {
 	v.model.sampleEventTime()
+	if !v.overlayBlocksInput() && v.canInput("input.scroll") && v.canInput("input.pointer") {
+		return gfx.EventResult{Handled: v.input.tabletScroll(e, v.geometry.screen)}
+	}
 	if v.overlayBlocksInput() || !v.canInput(uiapi.InputTouch) {
 		return gfx.EventResult{}
 	}

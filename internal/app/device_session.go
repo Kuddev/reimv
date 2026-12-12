@@ -197,7 +197,7 @@ func (v *deviceView) readyToPresent(id string) bool {
 
 func (m *Model) canDisplay(device *uiapi.Device) bool {
 	_, ok := m.backend.(uiapi.DisplayBackend)
-	return ok && device != nil && device.System == "ios" && device.Capabilities["console.embed"].Available
+	return ok && device != nil && (device.System == "ios" || device.System == "macos") && device.Capabilities["console.embed"].Available
 }
 
 func (m *Model) syncDisplay() {
@@ -205,6 +205,9 @@ func (m *Model) syncDisplay() {
 	if v.focused && !v.canInput(uiapi.InputKeyboard) {
 		v.focused = false
 		v.input.reset()
+	}
+	if v.input.buttons != 0 && !v.canInput("input.pointer") {
+		v.input.cancelTouch()
 	}
 	if v.input.touch && (!v.canInput(uiapi.InputTouch) || (v.input.mode != 0 && !v.canInput(uiapi.InputMultitouch))) {
 		v.input.cancelTouch()
