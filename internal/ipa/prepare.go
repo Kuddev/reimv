@@ -62,6 +62,17 @@ func (a *archive) omit(target string, opts Options, issue error) bool {
 // Prepare never edits the source. With a signer, stage and sign only the
 // surviving app tree before publishing a new archive.
 func Prepare(ctx context.Context, input, output string, opts Options) (Prepared, error) {
+	src, err := os.Open(input)
+	if err != nil {
+		return Prepared{}, err
+	}
+	defer src.Close()
+	return PrepareFile(ctx, src, output, opts)
+}
+
+// PrepareFile reuses the source descriptor inspected by the caller. It does
+// not reopen a user-selected path or change the caller's file offset.
+func PrepareFile(ctx context.Context, src *os.File, output string, opts Options) (Prepared, error) {
 	var result Prepared
 	if !opts.StripWatch && !opts.StripIncompatible && opts.Signer == "" {
 		return result, errors.New("需要指定签名器或显式选择要移除的扩展类型")
@@ -72,11 +83,6 @@ func Prepare(ctx context.Context, input, output string, opts Options) (Prepared,
 	if _, err := os.Lstat(output); !errors.Is(err, os.ErrNotExist) {
 		return result, errors.New("IPA 输出路径必须为新文件")
 	}
-	src, err := os.Open(input)
-	if err != nil {
-		return result, err
-	}
-	defer src.Close()
 	stat, err := src.Stat()
 	if err != nil {
 		return result, err

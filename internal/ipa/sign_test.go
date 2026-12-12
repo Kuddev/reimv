@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Kuddev/sinapis/internal/testfixture"
+	"howett.net/plist"
 )
 
 func TestSigningOrder(t *testing.T) {
@@ -98,4 +100,21 @@ func TestRCodesignIPA(t *testing.T) {
 		t.Fatal(info, err)
 	}
 	t.Logf("%d signed executables, %d removed companions", len(info.Binaries), len(result.Removed))
+}
+
+func TestPrepareFilePinnedSource(t *testing.T) {
+	f, err := os.Open(testfixture.File(t, testfixture.IPA(t, plist.XMLFormat)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.Seek(7, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PrepareFile(t.Context(), f, filepath.Join(t.TempDir(), "test.ipa"), Options{StripIncompatible: true}); err == nil || !strings.Contains(err.Error(), "没有符合条件") {
+		t.Fatal(err)
+	}
+	if n, err := f.Seek(0, io.SeekCurrent); n != 7 || err != nil {
+		t.Fatal(n, err)
+	}
 }
