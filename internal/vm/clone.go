@@ -41,25 +41,38 @@ func CloneTemplate(ctx context.Context, source, target, taskID string, virtualBy
 	if taskID == "" || virtualBytes <= 0 {
 		return SnapshotRecord{}, errors.New("模板需要任务标识和虚拟容量")
 	}
-	// The registered template recipe currently provisions only iOS.
-	if opts.Profile != "" && opts.Profile != IOSARM64 {
-		return SnapshotRecord{}, errors.New("此模板置备配方仅适用于 iOS")
+	// Preserve the original iOS recipe for callers without a profile.
+	if opts.Profile == "" {
+		opts.Profile = IOSARM64
 	}
-	opts.Profile = IOSARM64
 	return cloneSnapshot(ctx, source, "clean", target, cloneOptions{SnapshotOptions: opts, taskID: taskID, virtualBytes: virtualBytes})
 }
 
 // CheckTemplateClone accepts only a published clone belonging to this task.
 // It does not reopen the template: both of its backing files are linked locally.
 func CheckTemplateClone(dir, taskID string, virtualBytes int64) error {
-	data, err := regularRead(filepath.Join(dir, snapshotsDirName, "clean", snapshotMetaFile), 1<<20)
+	return IOSARM64.CheckTemplateClone(dir, taskID, virtualBytes)
+}
+
+func (id GuestProfileID) CheckTemplateClone(dir, taskID string, virtualBytes int64) error {
+	snap := filepath.Join(dir, snapshotsDirName, "clean")
+	data, err := regularRead(filepath.Join(snap, snapshotMetaFile), 1<<20)
 	if err != nil {
 		return err
 	}
 	var reset SnapshotRecord
 	if json.Unmarshal(data, &reset) != nil || taskID == "" || reset.CloneTaskID != taskID ||
-		!reset.validCold("clean") || reset.EFIVarsSHA256 != "" || !reset.HasNVRAM || !reset.HasGfxRes || reset.BaseDiskBytes != virtualBytes {
+		!reset.validCold("clean") || reset.BaseDiskBytes != virtualBytes || snapshotProfile(reset.EFIVarsSHA256 != "") != id {
 		return errors.New("已有 VM 不是此任务的模板克隆")
+	}
+	efi, err := snapshotUEFI(dir, true)
+	if err != nil || snapshotProfile(efi) != id || !efi && (!reset.HasNVRAM || !reset.HasGfxRes) {
+		return errors.New("模板克隆的引导布局与客体类型不符")
+	}
+	if efi {
+		if _, err := checkFlash(filepath.Join(snap, ARM64EFIVars), os.O_RDONLY); err != nil {
+			return err
+		}
 	}
 	base, err := FindDiskBase(dir)
 	if err != nil {

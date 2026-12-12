@@ -127,6 +127,15 @@ func compactDisk(ctx context.Context, dir string, policy CompactPolicy, opts Sna
 		return result, fmt.Errorf("请先停止设备并释放磁盘锁：%w", err)
 	}
 	defer unlock()
+	if opts.Profile != "" {
+		efi, err := snapshotUEFI(dir, true)
+		if err != nil {
+			return result, err
+		}
+		if snapshotProfile(efi) != opts.Profile {
+			return result, errors.New("客体类型与瘦身设备引导布局不符")
+		}
+	}
 	parent, err := FindDiskBase(dir)
 	if err != nil {
 		return result, err

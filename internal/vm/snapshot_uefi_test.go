@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -163,5 +164,92 @@ func TestQEMUUEFIColdClone(t *testing.T) {
 		if _, hash, err := hashFile(t.Context(), filepath.Join(dir, ARM64EFIVars)); err != nil || (hash == rec.EFIVarsSHA256) != (dir != src) {
 			t.Fatal(dir, err)
 		}
+	}
+}
+
+func TestQEMUMacPackedClones(t *testing.T) {
+	img, qio := os.Getenv("SINAPIS_TEST_QEMU_IMG"), os.Getenv("SINAPIS_TEST_QEMU_IO")
+	if img == "" || qio == "" {
+		t.Skip("requires qemu-img and qemu-io")
+	}
+	ctx := t.Context()
+	src, root := t.TempDir(), t.TempDir()
+	const size = 64 << 30
+	syntheticFlash(t, filepath.Join(src, ARM64EFIFirmware), ARM64EFIFlashBytes)
+	syntheticFlash(t, filepath.Join(src, "Disk.img"), size)
+	if err := PrepareARM64UEFI(src); err != nil {
+		t.Fatal(err)
+	}
+	opts := SnapshotOptions{Profile: MacOSARM64, QEMUImg: img}
+	if _, err := CreateSnapshot(ctx, src, "original", opts); err != nil {
+		t.Fatal(err)
+	}
+	packed := filepath.Join(root, "packed")
+	if _, err := PackSnapshot(ctx, src, "original", packed, "zstd", opts); err != nil {
+		t.Fatal(err)
+	}
+	info := func(dir, name string) os.FileInfo {
+		st, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
+	for _, dst := range []string{a, b} {
+		if _, err := CloneTemplate(ctx, packed, dst, filepath.Base(dst), size, opts); err != nil {
+			t.Fatal(err)
+		}
+		if err := MacOSARM64.CheckTemplateClone(dst, filepath.Base(dst), size); err != nil {
+			t.Fatal(err)
+		}
+		if CheckTemplateClone(dst, filepath.Base(dst), size) == nil {
+			t.Fatal("iOS recipe accepted macOS")
+		}
+		if !os.SameFile(info(dst, PackedBase), info(packed, PackedBase)) || info(dst, PackedBase).Mode().Perm()&0222 != 0 {
+			t.Fatal("base not shared read-only")
+		}
+	}
+	if !os.SameFile(info(a, CloneBase), info(b, CloneBase)) || os.SameFile(info(a, ARM64EFIVars), info(b, ARM64EFIVars)) || os.SameFile(info(a, overlayName), info(b, overlayName)) {
+		t.Fatal("bad clone ownership")
+	}
+	ioCmd := func(dir, op string) {
+		if out, err := exec.CommandContext(ctx, qio, "-f", "qcow2", "-c", op, filepath.Join(dir, overlayName)).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
+	if r, err := CompactAfterStop(ctx, a, opts); err != nil || r.SkipReason != "small_layer" {
+		t.Fatal(r, err)
+	}
+	if _, err := CompactAfterStop(ctx, a, SnapshotOptions{Profile: IOSARM64}); err == nil {
+		t.Fatal("cross-profile compact")
+	}
+	before := info(a, PackedBase)
+	ioCmd(a, "write -P 0x72 0 8M")
+	f, err := os.OpenFile(filepath.Join(a, ARM64EFIVars), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteAt([]byte{42}, 9)
+	if err = errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the idle conversion path without allocating a 128 MiB sample.
+	r, err := compactDisk(ctx, a, CompactPolicy{Codec: "zstd", MinSavingsBytes: 1 << 20}, opts, true)
+	if err != nil || !r.Replaced {
+		t.Fatal(r, err)
+	}
+	t.Logf("64 GiB base shared, compact %d -> %d bytes", r.BeforeBytes, r.AfterBytes)
+	ioCmd(a, "read -P 0x72 0 8M")
+	ioCmd(b, "read -P 0 0 8M")
+	if _, err := ColdSnapshot(ctx, a, "snapshot.restore", "clean", opts); err != nil {
+		t.Fatal(err)
+	}
+	ioCmd(a, "read -P 0 0 8M")
+	_, digest, err := hashFile(ctx, filepath.Join(a, ARM64EFIVars))
+	_, original, e := hashFile(ctx, filepath.Join(b, ARM64EFIVars))
+	after := info(a, PackedBase)
+	if err != nil || e != nil || digest != original || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
+		t.Fatal("reset or shared base changed", err, e)
 	}
 }
