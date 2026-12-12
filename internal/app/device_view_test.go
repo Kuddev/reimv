@@ -413,7 +413,7 @@ func TestDeviceViewRejectsMalformedFramesAndInputQueueOverflow(t *testing.T) {
 	}
 	m.deviceView.err = ""
 	_, cancel := context.WithCancel(context.Background())
-	queue := &displayStream{cancel: cancel, input: make(chan uiapi.DisplayInput, 1)}
+	queue := &displayStream{cancel: cancel, input: newDisplayInputs(1)}
 	m.deviceView.stream = queue
 	m.enqueueDeviceInput(uiapi.DisplayInput{Button: "home"})
 	m.enqueueDeviceInput(uiapi.DisplayInput{Button: "lock"})

@@ -40,8 +40,9 @@ func TestDisplayStreamDeliversFramesWhileInputWaits(t *testing.T) {
 	wake := make(chan struct{}, 1)
 	s := newDisplayStream(t.Context(), session, "phone", 60, func() { wake <- struct{}{} })
 	defer s.stop()
-	s.input <- uiapi.DisplayInput{Button: "home"}
-	s.input <- uiapi.DisplayInput{Button: "lock"}
+	if !s.input.push(uiapi.DisplayInput{Button: "home"}) || !s.input.push(uiapi.DisplayInput{Button: "lock"}) {
+		t.Fatal("input queue full")
+	}
 	select {
 	case <-started:
 	case <-time.After(time.Second):
@@ -89,7 +90,9 @@ func TestDisplayStreamInputFailureRetainsPendingLease(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("frame not delivered")
 	}
-	s.input <- uiapi.DisplayInput{Button: "home"}
+	if !s.input.push(uiapi.DisplayInput{Button: "home"}) {
+		t.Fatal("input queue full")
+	}
 	select {
 	case <-s.done:
 	case <-time.After(time.Second):
@@ -157,7 +160,9 @@ func BenchmarkDisplayDelayedAck(b *testing.B) {
 	for b.Loop() {
 		base := v.sequence
 		start := time.Now()
-		v.stream.input <- uiapi.DisplayInput{Button: "home"}
+		if !v.stream.input.push(uiapi.DisplayInput{Button: "home"}) {
+			b.Fatal("input queue full")
+		}
 		for v.sequence < base+burst {
 			select {
 			case <-wake:

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
+	"github.com/Kuddev/sinapis/internal/design"
 	"github.com/Kuddev/sinapis/internal/uiapi"
 )
 
@@ -15,7 +17,7 @@ const deviceInputQueue = 128
 type displayStream struct {
 	id      string
 	cancel  context.CancelFunc
-	input   chan uiapi.DisplayInput
+	input   *displayInputs
 	done    chan struct{}
 	mu      sync.Mutex
 	pending *uiapi.DisplayUpdate
@@ -82,28 +84,28 @@ func (s *displayStream) stop() {
 // latest-frame mailbox during touch enumeration or a delayed acknowledgement.
 func (s *displayStream) sendInputs(ctx context.Context, session uiapi.DisplaySession) error {
 	timeout := uiapi.DisplayFirstInputTimeout
+	var moveAt time.Time
 	for {
-		select {
-		case <-ctx.Done():
+		input, ok := s.input.next(ctx, moveAt)
+		if !ok {
 			return ctx.Err()
-		case input := <-s.input:
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			inputCtx, cancel := context.WithTimeout(ctx, timeout)
-			err := session.Send(inputCtx, input)
-			cancel()
-			if err != nil {
-				return err
-			}
-			timeout = uiapi.DisplayInputTimeout
 		}
+		if motion(input) {
+			moveAt = time.Now().Add(design.DeviceInputInterval)
+		}
+		inputCtx, cancel := context.WithTimeout(ctx, timeout)
+		err := session.Send(inputCtx, input)
+		cancel()
+		if err != nil {
+			return err
+		}
+		timeout = uiapi.DisplayInputTimeout
 	}
 }
 
 func newDisplayStream(ctx context.Context, backend uiapi.DisplayBackend, id string, fps uint32, wake func()) *displayStream {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &displayStream{id: id, cancel: cancel, input: make(chan uiapi.DisplayInput, deviceInputQueue), done: make(chan struct{})}
+	s := &displayStream{id: id, cancel: cancel, input: newDisplayInputs(deviceInputQueue), done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
 		defer cancel()
@@ -281,9 +283,7 @@ func (m *Model) enqueueDeviceInput(input uiapi.DisplayInput) {
 	if v.stream == nil {
 		return
 	}
-	select {
-	case v.stream.input <- input:
-	default:
+	if !v.stream.input.push(input) {
 		v.err = "输入连接响应超时，请重新连接"
 		m.stopDisplay()
 	}

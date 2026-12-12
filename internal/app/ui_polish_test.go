@@ -149,7 +149,7 @@ func TestLandscapeFitDeviceUsesShortSideBezelAndNeverOverflowsSnap(t *testing.T)
 func TestUnresponsiveOverlayBlocksPointerAndScrollPenetration(t *testing.T) {
 	m, b := displayModel()
 	defer m.Close()
-	m.deviceView.stream = &displayStream{id: "device-0", cancel: func() {}, input: make(chan uiapi.DisplayInput, 8)}
+	m.deviceView.stream = &displayStream{id: "device-0", cancel: func() {}, input: newDisplayInputs(8)}
 	m.deviceView.frame = &uiapi.DisplayFrame{Frame: displayTestFrame(1)}
 	m.deviceView.geometry = fitDevice(gfx.Rect{Width: 1000, Height: 700}, 240, 520, 1, true)
 	m.deviceView.healthKnown = true
