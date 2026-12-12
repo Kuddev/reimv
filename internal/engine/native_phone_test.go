@@ -87,7 +87,7 @@ func TestNativeCommandKeepsLocalChannelsAnd60HzDefault(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		shared = "/proc/self/fd/3"
 	}
-	cmd, err := NativeCommand(spec, NativeOptions{QMP: "tcp://127.0.0.1:1337", GuestTransport: "127.0.0.1:9000", USBTransport: "127.0.0.1:9001", SharedMemory: shared})
+	cmd, err := NativeCommand(spec, NativeOptions{QMP: "tcp://127.0.0.1:1337", GuestTransport: "127.0.0.1:9000", USBTransport: "127.0.0.1:9001", SharedMemory: shared, TBSizeMB: 2048})
 	if err != nil {
 		t.Fatal(err)
 	}

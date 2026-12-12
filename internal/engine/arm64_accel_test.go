@@ -1,10 +1,40 @@
 package engine
 
 import (
+	"errors"
 	"runtime"
 	"slices"
 	"testing"
 )
+
+func TestARM64MemoryBudgets(t *testing.T) {
+	t.Setenv("SINAPIS_TCG_TB_SIZE", "bad")
+	for _, tt := range []struct {
+		guest, freeMB, want int
+	}{
+		{2, 32 << 10, 256}, {3, 32 << 10, 384}, {4, 32 << 10, 512},
+		{6, 32 << 10, 2048}, {6, 12 << 10, 1024}, {6, 9 << 10, 512},
+		{4, 6<<10 + 400, 384}, {4, 6 << 10, 256}, {4, 0, 256},
+	} {
+		free := func() (uint64, error) { return uint64(tt.freeMB) << 20, nil }
+		if n := resolveTBSizeMB(ARM64TCGOptions{MemoryGiB: tt.guest}, free); n != tt.want {
+			t.Errorf("guest=%d GiB free=%d MiB: tb-size=%d, want %d", tt.guest, tt.freeMB, n, tt.want)
+		}
+	}
+	noProbe := func() (uint64, error) { return 0, errors.New("unavailable") }
+	opts := ARM64TCGOptions{MemoryGiB: 3}
+	if n := resolveTBSizeMB(opts, noProbe); n != 384 {
+		t.Errorf("no host reading: tb-size=%d", n)
+	}
+	t.Setenv("SINAPIS_TCG_TB_SIZE", "8192")
+	if n := resolveTBSizeMB(opts, noProbe); n != 4096 {
+		t.Errorf("environment upper bound: tb-size=%d", n)
+	}
+	opts.TBSizeMB = 1
+	if n := resolveTBSizeMB(opts, noProbe); n != 256 {
+		t.Errorf("option lower bound: tb-size=%d", n)
+	}
+}
 
 func TestARM64AccelProfiles(t *testing.T) {
 	t.Setenv("VPHONE_TARGET_PAGE_BITS", "")

@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/Kuddev/sinapis/internal/scheduler"
 )
 
 // ARM64AccelProfile describes CPU and MMU assumptions, not a board or OS.
@@ -19,7 +21,9 @@ const (
 )
 
 type ARM64TCGOptions struct {
-	CPUs, TranslationThreads, TBSizeMB int
+	CPUs, TranslationThreads int
+	MemoryGiB                int // Configured guest RAM, independent of board topology.
+	TBSizeMB                 int // Explicit override; zero selects the automatic budget.
 }
 
 type ARM64TCGConfig struct {
@@ -56,7 +60,7 @@ func (profile ARM64AccelProfile) TCG(opts ARM64TCGOptions) (ARM64TCGConfig, erro
 	if cfg.CPUs <= 0 {
 		cfg.CPUs = RecommendedTranslationThreads(runtime.NumCPU())
 	}
-	cfg.Accel = fmt.Sprintf("tcg,thread=multi,tb-size=%d", resolveTBSizeMB(opts.TBSizeMB, os.Getenv))
+	cfg.Accel = fmt.Sprintf("tcg,thread=multi,tb-size=%d", resolveTBSizeMB(opts, scheduler.AvailableMemory))
 	return cfg, nil
 }
 
@@ -81,14 +85,33 @@ func RecommendedTBSizeMB(hostMemoryGiB int) int {
 	}
 }
 
-func resolveTBSizeMB(option int, getenv func(string) string) int {
+func resolveTBSizeMB(opts ARM64TCGOptions, available func() (uint64, error)) int {
+	option := opts.TBSizeMB
 	if option <= 0 {
-		if n, err := strconv.Atoi(strings.TrimSpace(getenv("SINAPIS_TCG_TB_SIZE"))); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("SINAPIS_TCG_TB_SIZE"))); err == nil {
 			option = n
 		}
 	}
-	if option <= 0 {
-		return DefaultTCG_TBSize
+	if option > 0 {
+		return max(256, min(option, 4096))
 	}
-	return max(256, min(option, 4096))
+
+	// Low-memory guests spend at most one eighth of RAM on translated code.
+	limit := DefaultTCG_TBSize
+	if opts.MemoryGiB > 0 && opts.MemoryGiB <= 4 {
+		limit = max(256, opts.MemoryGiB*128)
+	}
+	free, err := available()
+	if err != nil {
+		return limit
+	}
+	// Budget from current availability so subsequent VMs see host pressure.
+	// Leave room for guest RAM and the scheduler's host reserve before
+	// rounding down to 128 MiB increments, with a 256 MiB working minimum.
+	reserved := uint64(opts.MemoryGiB)<<30 + scheduler.HeadroomBytes
+	if free <= reserved {
+		return 256
+	}
+	spareMB := (free - reserved) >> 20
+	return min(limit, RecommendedTBSizeMB(int(free>>30)), max(256, int(spareMB/128)*128))
 }

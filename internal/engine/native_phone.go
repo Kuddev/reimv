@@ -154,9 +154,9 @@ func localChardev(id, address string, server bool) (string, error) {
 	return value, nil
 }
 
-func nativeRootDrive(path, format, goos string) string {
+func nativeRootDrive(path, format, goos string, memoryGiB int) string {
 	drive := "file=" + path + ",if=none,id=root-pci,format=" + format + ",file.locking=off,cache=writeback,aio=threads"
-	return drive + rootImageOptions(format, goos)
+	return drive + rootImageOptions(format, goos, memoryGiB)
 }
 
 // NativeCommand uses argv directly and never launches a shell or WSL. Graphic
@@ -177,15 +177,16 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 	if err != nil || ecid == 0 {
 		return nil, errors.New("设备ECID无效")
 	}
-	tcg, err := ARM64AppleGXF.TCG(ARM64TCGOptions{
-		CPUs: spec.CPUs, TranslationThreads: options.TranslationThreads, TBSizeMB: options.TBSizeMB,
-	})
-	if err != nil {
-		return nil, err
-	}
 	memory := spec.MemoryGiB
 	if memory == 0 {
 		memory = 6
+	}
+	tcg, err := ARM64AppleGXF.TCG(ARM64TCGOptions{
+		CPUs: spec.CPUs, MemoryGiB: memory,
+		TranslationThreads: options.TranslationThreads, TBSizeMB: options.TBSizeMB,
+	})
+	if err != nil {
+		return nil, err
 	}
 	hz := DisplayHz(spec.DisplayHz)
 	rom := filepath.Join(spec.Directory, "OpenSEP.bin")
@@ -242,7 +243,7 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 	if format == "qcow2" {
 		readOnly = ",readonly=on"
 	}
-	args = append(args, "-drive", "file="+disk+",if=pflash,format="+base.Format+",file.locking=off"+readOnly, "-drive", nativeRootDrive(rootDisk, format, runtime.GOOS))
+	args = append(args, "-drive", "file="+disk+",if=pflash,format="+base.Format+",file.locking=off"+readOnly, "-drive", nativeRootDrive(rootDisk, format, runtime.GOOS, memory))
 	if sep := filepath.Join(spec.Directory, "SEPStorage"); regular(sep) == nil {
 		args = append(args, "-drive", "file="+sep+",if=none,id=sep-storage,format=raw,file.locking=off")
 	}
