@@ -23,3 +23,32 @@ UTF-8 text, scroll, gamepad and sensor events. Validation rejects out-of-range
 coordinates, NaN/infinity, invalid UTF-8 and unknown event variants before an
 engine sees them. Native iOS agent installation and semantic UI extraction are
 separate capabilities and are not enabled by framing support.
+
+## Native agent calls
+
+Use a vsock stream or send an HTTP/1.1 GET to `/v1/agent` on an explicit
+loopback port with `Authorization: Bearer <token>`, `Connection: Upgrade` and
+`Upgrade: sinapis.agent.v1`. HTTP 101 starts the same framed stream. The
+request token is also required on each TCP envelope. Check the expected guest
+OS before sending any RPC. The handshake supplies the agent version.
+
+| Capability | Request payload | Successful response payload |
+| --- | --- | --- |
+| `health` | empty | literal `ok` |
+| `system.shutdown` | empty | empty or literal `ok` acknowledges the request |
+| `system.version` | empty | JSON `{"version":"26.0","build":"25A354"}` with optional build |
+| `display.info` | empty | JSON `{"width":1920,"height":1080}` in pixels |
+| `apps.launch` | JSON `{"id":"org.example.Editor"}` | JSON `{"pid":42}` for a started process |
+
+`files.write` and `files.read` use JSON blocks. Each request carries a random
+session-local `transfer` ID, a slash-separated `path` relative to the guest
+exchange directory and an absolute byte `offset` starting at zero. The agent
+must confine access to this directory, bind each ID to one path and direction,
+and discard abandoned staging files on timeout or disconnect.
+
+Each content block carries 1–262144 bytes as base64 `data`. Writes return
+the next offset. Reads return the requested offset and content. An extra
+block with no content carries the lowercase hex `sha256` of the entire file
+and the final size as its offset. The agent checks this block before committing
+a write and echoes the digest and final offset. On reads the host verifies
+this block before publishing the destination.

@@ -1,4 +1,4 @@
-// Package guest implements the vphoned protocol independently of the launcher UI.
+// Package guest implements native agent v1 and vphoned clients independently of the launcher UI.
 package guest
 
 import (
@@ -52,7 +52,12 @@ func DefaultEndpoint() string {
 	return "http://127.0.0.1:1339"
 }
 
-func New(endpoint string) (*Client, error) {
+type guestEndpoint struct {
+	address   string
+	cid, port uint32
+}
+
+func parseEndpoint(endpoint string) (*guestEndpoint, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("无效的客体地址：%w", err)
@@ -60,9 +65,6 @@ func New(endpoint string) (*Client, error) {
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return nil, errors.New("客体地址不能带认证、路径、查询或 fragment")
 	}
-	t := &http.Transport{Proxy: nil, DisableKeepAlives: true, ResponseHeaderTimeout: 30 * time.Second,
-		MaxResponseHeaderBytes: 64 << 10, MaxConnsPerHost: 1, ForceAttemptHTTP2: false}
-	base := ""
 	switch u.Scheme {
 	case "http":
 		host := u.Hostname()
@@ -82,8 +84,7 @@ func New(endpoint string) (*Client, error) {
 		if host == "localhost" {
 			host = "127.0.0.1"
 		}
-		base = "http://" + net.JoinHostPort(host, strconv.FormatUint(port, 10))
-		t.DialContext = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+		return &guestEndpoint{address: net.JoinHostPort(host, strconv.FormatUint(port, 10))}, nil
 	case "vsock":
 		cid, err := strconv.ParseUint(u.Hostname(), 10, 32)
 		if err != nil || cid < 3 || cid >= 1<<32-1 {
@@ -93,14 +94,29 @@ func New(endpoint string) (*Client, error) {
 		if err != nil || port == 0 || port >= 1<<32-1 {
 			return nil, errors.New("无效的 vsock 端口")
 		}
+		return &guestEndpoint{cid: uint32(cid), port: uint32(port)}, nil
+	default:
+		return nil, errors.New("客体地址应为 vsock://CID:PORT 或 http://127.0.0.1:PORT")
+	}
+}
+
+func New(endpoint string) (*Client, error) {
+	ep, err := parseEndpoint(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	t := &http.Transport{Proxy: nil, DisableKeepAlives: true, ResponseHeaderTimeout: 30 * time.Second,
+		MaxResponseHeaderBytes: 64 << 10, MaxConnsPerHost: 1, ForceAttemptHTTP2: false}
+	base := "http://" + ep.address
+	if ep.cid == 0 {
+		t.DialContext = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+	} else {
 		t.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
-			return dialVSock(ctx, uint32(cid), uint32(port))
+			return dialVSock(ctx, ep.cid, ep.port)
 		}
 		base = "http://localhost"
-	default:
-		return nil, errors.New("客体地址应为 vsock://CID:PORT 或 http://127.0.0.1:PORT")
 	}
 	h := &http.Client{Transport: t, Timeout: maxOperationTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &Client{http: h, transport: t, base: base}, nil

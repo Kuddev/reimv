@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"time"
@@ -65,34 +63,28 @@ type agentProbe struct {
 
 // Open a fresh stream so a reset or failed handshake cannot leave the
 // next readiness check bound to an obsolete session.
-func (p agentProbe) call(ctx context.Context, method string) ([]byte, error) {
+func (p agentProbe) connect(ctx context.Context) (*guest.AgentClient, error) {
 	conn, err := p.dial(ctx, agentproto.Port)
 	if err != nil {
 		return nil, err
 	}
-	session, err := agentproto.Connect(ctx, conn, "")
-	if err != nil {
-		return nil, err
-	}
-	defer session.Close()
-	if got := session.Handshake().Os; got != p.os {
-		return nil, fmt.Errorf("客体代理报告系统 %q，期望 %q", got, p.os)
-	}
-	return session.Call(ctx, method, nil)
+	return guest.ConnectAgent(ctx, conn, p.os, "")
 }
 
 func (p agentProbe) Health(ctx context.Context) error {
-	reply, err := p.call(ctx, "health")
+	client, err := p.connect(ctx)
 	if err != nil {
 		return err
 	}
-	if string(reply) != "ok" {
-		return errors.New("客体代理未确认健康状态")
-	}
-	return nil
+	defer client.Close()
+	return client.Health(ctx)
 }
 
 func (p agentProbe) Shutdown(ctx context.Context) error {
-	_, err := p.call(ctx, "system.shutdown")
-	return err
+	client, err := p.connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.Shutdown(ctx)
 }
