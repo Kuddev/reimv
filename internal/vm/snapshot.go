@@ -324,7 +324,10 @@ func DeleteSnapshot(vmDir, name string) error {
 	} else if err != nil {
 		return err
 	}
-	return os.RemoveAll(snapDir)
+	if err := plainDirectory(filepath.Dir(snapDir), false); err != nil {
+		return err
+	}
+	return removeDiskTree(snapDir, overlayName)
 }
 
 // Acquire the same ownership lock as Start, including for direct CLI access to

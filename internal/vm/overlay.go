@@ -27,6 +27,9 @@ func CheckRawBackedOverlay(ctx context.Context, dir, runtimeDir string, size int
 	if base.Format != "raw" || base.VirtualBytes != size || size <= 0 || size > 2048<<30 || size%4096 != 0 {
 		return "", errors.New("invalid raw backing disk size or format")
 	}
+	if _, err := backingFile(filepath.Join(dir, base.Name)); err != nil {
+		return "", err
+	}
 	if _, err := os.Lstat(filepath.Join(dir, CloneBase)); !errors.Is(err, os.ErrNotExist) {
 		return "", errors.New("refusing to patch a clone chain")
 	}

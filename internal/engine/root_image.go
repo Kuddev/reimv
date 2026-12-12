@@ -21,7 +21,11 @@ func writableRoot(dir string, base vm.DiskBase) (string, string, error) {
 	} else if err := vm.CheckRawLayout(dir); err != nil {
 		return "", "", err
 	}
-	if err := vm.CheckPrivateDisk(path); err != nil {
+	if format == "qcow2" {
+		if err := vm.CheckDiskOverlay(dir, base); err != nil {
+			return "", "", err
+		}
+	} else if err := vm.CheckPrivateDisk(path); err != nil {
 		return "", "", err
 	}
 	return path, format, nil

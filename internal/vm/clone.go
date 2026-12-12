@@ -63,12 +63,10 @@ func CheckTemplateClone(dir, taskID string, virtualBytes int64) error {
 	if base.Name != PackedBase || base.VirtualBytes != virtualBytes {
 		return errors.New("模板克隆的共享基盘与重置点不符")
 	}
-	for _, name := range []string{CloneBase, "Disk.qcow2"} {
-		if err := regularCloneFile(filepath.Join(dir, name)); err != nil {
-			return err
-		}
+	if err := regularCloneFile(filepath.Join(dir, CloneBase)); err != nil {
+		return err
 	}
-	return nil
+	return CheckDiskOverlay(dir, base)
 }
 
 type cloneOptions struct {
@@ -77,7 +75,7 @@ type cloneOptions struct {
 	virtualBytes  int64
 }
 
-func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneOptions) (SnapshotRecord, error) {
+func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneOptions) (record SnapshotRecord, err error) {
 	var empty SnapshotRecord
 	if err := ValidateSnapshotName(name); err != nil {
 		return empty, err
@@ -134,6 +132,9 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 			return empty, err
 		}
 	}
+	if err := CheckDiskOverlay(src, base); err != nil {
+		return empty, err
+	}
 	data, err := regularRead(meta, 1<<20)
 	if err != nil {
 		return empty, err
@@ -164,12 +165,32 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 			return empty, err
 		}
 	}
+	parents := []struct {
+		source, name string
+		original     os.FileInfo
+	}{
+		{filepath.Join(src, base.Name), base.Name, nil},
+		{overlay, CloneBase, nil},
+	}
+	for i, p := range parents {
+		d, err := backingFile(p.source)
+		if err != nil {
+			return empty, err
+		}
+		parents[i].original = d.info
+	}
+	if os.SameFile(parents[0].original, parents[1].original) {
+		return empty, errors.New("快照与根基盘不能使用同一文件")
+	}
 	n, hash, err := hashFile(ctx, overlay)
 	if err != nil {
 		return empty, err
 	}
 	if n != rec.OverlayBytes || hash != rec.OverlaySHA256 {
 		return empty, errors.New("克隆前快照 SHA-256 校验失败")
+	}
+	if err := checkBackingHeader(filepath.Join(src, overlayName), base); err != nil {
+		return empty, err
 	}
 	img, err := FindQEMUImg(opts.RuntimeDir, opts.QEMUImg, runtime.GOOS)
 	if err != nil {
@@ -183,10 +204,18 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 	if err != nil {
 		return empty, err
 	}
-	defer os.RemoveAll(stage)
-	for from, to := range map[string]string{filepath.Join(src, base.Name): base.Name, overlay: CloneBase} {
-		if err := os.Link(from, filepath.Join(stage, to)); err != nil {
+	defer func() {
+		if stage != "" {
+			err = errors.Join(err, removeDiskTree(stage, CloneBase, base.Name))
+		}
+	}()
+	for _, p := range parents {
+		to := filepath.Join(stage, p.name)
+		if err := os.Link(p.source, to); err != nil {
 			return empty, fmt.Errorf("克隆需要同一文件系统上的硬链接：%w", err)
+		}
+		if info, err := os.Lstat(to); err != nil || !os.SameFile(p.original, info) {
+			return empty, errors.New("克隆期间基盘文件被替换")
 		}
 	}
 	// The saved layer was copied from the bundle root. Re-establish its
@@ -229,9 +258,31 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
+	if opts.codec == "" {
+		// Retain the private-layer requirement even after the last clone
+		// disappears and the source's raw disk has a single link again.
+		if err := RequireOverlay(src); err != nil {
+			return empty, err
+		}
+		if err := RequireOverlay(stage); err != nil {
+			return empty, err
+		}
+		for _, p := range parents {
+			if err := sealBacking(filepath.Join(stage, p.name), p.original); err != nil {
+				return empty, err
+			}
+		}
+		if err := CheckDiskOverlay(stage, base); err != nil {
+			return empty, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
 	if err := os.Rename(stage, dest); err != nil {
 		return empty, err
 	}
+	stage = ""
 	return reset, syncDirectory(parent)
 }
 
@@ -268,28 +319,11 @@ func regularCloneFile(path string) error {
 }
 
 func validateCloneParent(ctx context.Context, img, stage string, base DiskBase) error {
-	cmd := exec.CommandContext(ctx, img, "info", "-f", "qcow2", "--output=json", CloneBase)
-	cmd.Dir = stage
-	out, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("读取克隆基线失败：%w", err)
+	if err := checkBackingHeader(filepath.Join(stage, CloneBase), base); err != nil {
+		return err
 	}
-	var info struct {
-		Backing     string `json:"backing-filename"`
-		Format      string `json:"backing-filename-format"`
-		VirtualSize int64  `json:"virtual-size"`
-		Specific    struct {
-			Data struct {
-				External string `json:"data-file"`
-				Corrupt  bool   `json:"corrupt"`
-			} `json:"data"`
-		} `json:"format-specific"`
-	}
-	if err := json.Unmarshal(out, &info); err != nil || info.Backing != base.Name || info.Format != base.Format ||
-		info.VirtualSize != base.VirtualBytes || info.Specific.Data.External != "" || info.Specific.Data.Corrupt {
-		return errors.New("只支持直接引用同目录 Disk.img 或 Base.qcow2 的完整 qcow2 快照")
-	}
-	return nil
+	_, err := inspectLayer(ctx, stage, img, CloneBase, base)
+	return err
 }
 
 func createCloneLeaf(ctx context.Context, img, stage, parentImage string) error {

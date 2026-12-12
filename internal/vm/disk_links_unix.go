@@ -20,3 +20,12 @@ func CheckPrivateDisk(path string) error {
 	}
 	return nil
 }
+
+func onlyCloneLinks(_ *os.File, info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Nlink == 2
+}
+
+func removeBackingLink(path string) error {
+	return os.Remove(path)
+}

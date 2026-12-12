@@ -103,7 +103,7 @@ func packBase(ctx context.Context, img, stage string, base DiskBase, codec strin
 		}
 	}
 	for _, name := range []string{CloneBase, base.Name} {
-		if err := os.Remove(filepath.Join(stage, name)); err != nil {
+		if err := removeBackingLink(filepath.Join(stage, name)); err != nil {
 			return err
 		}
 	}

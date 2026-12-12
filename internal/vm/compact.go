@@ -116,6 +116,10 @@ func inspectPrivateLayer(ctx context.Context, dir, tool, name string, parent Dis
 	if err := CheckPrivateDisk(path); err != nil {
 		return 0, err
 	}
+	return inspectLayer(ctx, dir, tool, name, parent)
+}
+
+func inspectLayer(ctx context.Context, dir, tool, name string, parent DiskBase) (int64, error) {
 	out, err := imageCommand(ctx, dir, tool, "info", "--output=json", "-f", "qcow2", name)
 	if err != nil {
 		return 0, err
@@ -173,6 +177,9 @@ func CompactDiskWithPolicy(ctx context.Context, dir string, policy CompactPolicy
 	original, err := os.Lstat(path)
 	if err != nil || !original.Mode().IsRegular() {
 		return result, errors.New("设备缺少独立的 Disk.qcow2 写层")
+	}
+	if err := CheckDiskOverlay(dir, parent); err != nil {
+		return result, err
 	}
 	tool, err := FindQEMUImg(opts.RuntimeDir, opts.QEMUImg, runtime.GOOS)
 	if err != nil {
@@ -252,6 +259,12 @@ func CompactDiskWithPolicy(ctx context.Context, dir string, policy CompactPolicy
 	current, err := os.Lstat(path)
 	if err != nil || !os.SameFile(original, current) || current.Size() != original.Size() || !current.ModTime().Equal(original.ModTime()) {
 		return result, errors.New("瘦身期间源写层发生变化")
+	}
+	if err := CheckPrivateDisk(path); err != nil {
+		return result, err
+	}
+	if err := CheckPrivateDisk(tmp.Name()); err != nil {
+		return result, err
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err

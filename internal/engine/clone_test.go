@@ -52,6 +52,9 @@ func TestNativeCommandCannotWriteSharedCloneBase(t *testing.T) {
 		_, err := NativeCommand(spec, NativeOptions{Headless: true})
 		return err
 	}
+	if err := os.Truncate(path("Disk.img"), 64<<20); err != nil {
+		t.Fatal(err)
+	}
 	shared := filepath.Join(t.TempDir(), "shared")
 	if err := os.Link(path("Disk.img"), shared); err != nil {
 		t.Fatal(err)
@@ -59,11 +62,43 @@ func TestNativeCommandCannotWriteSharedCloneBase(t *testing.T) {
 	if err := start(); err == nil {
 		t.Fatal("source raw base writable without its overlay")
 	}
-	if err := os.WriteFile(path("Disk.qcow2"), []byte("private"), 0600); err != nil {
+	header := make([]byte, 136)
+	copy(header, "QFI\xfb")
+	be := binary.BigEndian
+	be.PutUint32(header[4:], 3)
+	be.PutUint64(header[8:], 128)
+	be.PutUint32(header[16:], 8)
+	be.PutUint32(header[20:], 16)
+	be.PutUint64(header[24:], 64<<20)
+	be.PutUint32(header[100:], 104)
+	be.PutUint32(header[104:], 0xe2792aca)
+	be.PutUint32(header[108:], 3)
+	copy(header[112:], "raw")
+	copy(header[128:], "Disk.img")
+	if err := os.WriteFile(path("Disk.qcow2"), header, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := start(); err == nil {
+		t.Fatal("writable shared parent accepted")
+	}
+	if err := os.Chmod(shared, 0400); err != nil {
 		t.Fatal(err)
 	}
 	if err := start(); err != nil {
 		t.Fatal("private overlay rejected", err)
+	}
+	for _, off := range []int{31, 79, 112, 128} {
+		header[off] ^= 1
+		if err := os.WriteFile(path("Disk.qcow2"), header, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := start(); err == nil {
+			t.Fatalf("invalid shared chain accepted at %d", off)
+		}
+		header[off] ^= 1
+	}
+	if err := os.WriteFile(path("Disk.qcow2"), header, 0600); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Link(path("Disk.qcow2"), path(vm.CloneBase)); err != nil {
 		t.Fatal(err)

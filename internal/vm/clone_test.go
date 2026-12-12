@@ -281,8 +281,16 @@ func TestQEMUPackedTemplateAndIndependentClones(t *testing.T) {
 				t.Fatal("compressed base not shared", err)
 			}
 		}
-		if err := os.RemoveAll(template); err != nil {
+		if err := DeleteSnapshot(template, "clean"); err != nil {
 			t.Fatal(err)
+		}
+		if err := removeDiskTree(template, PackedBase); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{a, b} {
+			if err := CheckDiskOverlay(dir, DiskBase{PackedBase, "qcow2", rec.BaseDiskBytes}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		check(a, "write -P 0x44 0 4M")
 		check(b, "read -P 0x22 0 4M")
@@ -301,5 +309,161 @@ func TestQEMUPackedTemplateAndIndependentClones(t *testing.T) {
 		}
 		check(a, "read -P 0x22 0 4M")
 		run(a, img, "check", "-f", "qcow2", "Disk.qcow2")
+	}
+}
+
+func TestRemoveDiskTreePreservesReadOnlyLinks(t *testing.T) {
+	source, stage := t.TempDir(), t.TempDir()
+	for _, name := range []string{PackedBase, CloneBase} {
+		p := filepath.Join(source, name)
+		if err := os.WriteFile(p, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(p, filepath.Join(stage, name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := removeDiskTree(stage, PackedBase, CloneBase); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("stage remains", err)
+	}
+	for _, name := range []string{PackedBase, CloneBase} {
+		p := filepath.Join(source, name)
+		info, err := os.Stat(p)
+		if err != nil || info.Mode().Perm()&0222 != 0 || CheckPrivateDisk(p) != nil {
+			t.Fatal("cleanup changed source permissions or retained a link", info, err)
+		}
+	}
+}
+
+func TestQEMUCloneSharedBackingSafety(t *testing.T) {
+	img, qio := os.Getenv("SINAPIS_TEST_QEMU_IMG"), os.Getenv("SINAPIS_TEST_QEMU_IO")
+	if img == "" || qio == "" {
+		t.Skip("requires qemu-img and qemu-io")
+	}
+	ctx, src, root := t.Context(), cloneSource(t), t.TempDir()
+	opts := SnapshotOptions{QEMUImg: img}
+	rec, err := CreateSnapshot(ctx, src, "saved", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, saved := filepath.Join(src, "Disk.img"), filepath.Join(rec.Directory, overlayName)
+	dst, alias := filepath.Join(root, "clone"), filepath.Join(root, "foreign")
+	for _, p := range []string{raw, saved, filepath.Join(src, overlayName)} {
+		if err := os.Link(p, alias); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := CloneSnapshot(ctx, src, "saved", dst, opts); err == nil {
+			t.Fatal("accepted existing writable alias", p)
+		}
+		if info, err := os.Stat(alias); err != nil || info.Mode().Perm()&0222 == 0 {
+			t.Fatal("changed unrelated link", info, err)
+		}
+		if err := os.Remove(alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := CloneSnapshot(ctx, src, "saved", dst, opts); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		for _, p := range []string{raw, saved, filepath.Join(dst, "Disk.img"), filepath.Join(dst, CloneBase)} {
+			info, err := os.Stat(p)
+			if err != nil || info.Mode().Perm()&0222 != 0 {
+				t.Fatal("writable or missing shared file", p, err)
+			}
+		}
+		for _, dir := range []string{src, dst} {
+			base, err := FindDiskBase(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckDiskOverlay(dir, base); err != nil {
+				t.Fatal("invalid shared chain", dir, err)
+			}
+		}
+	}
+	check()
+	if _, err := PackSnapshot(ctx, src, "saved", filepath.Join(root, "packed"), "", opts); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	// Force failure after the temporary links and private leaf exist.
+	if err := os.Remove(filepath.Join(src, "OpenAVB.bin")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CloneSnapshot(ctx, src, "saved", filepath.Join(root, "failed"), opts); err == nil {
+		t.Fatal("published incomplete clone")
+	}
+	if files, _ := filepath.Glob(filepath.Join(root, ".sinapis-clone-*")); len(files) != 0 {
+		t.Fatal(files)
+	}
+	check()
+	if _, err := imageCommand(ctx, dst, qio, "-f", "qcow2", "-c", "write -P 0x53 12M 4M", overlayName); err != nil {
+		t.Fatal(err)
+	}
+	policy := CompactPolicy{MinSavingsBytes: 3 << 20}
+	r, err := CompactDiskWithPolicy(ctx, dst, policy, opts)
+	if err != nil || !r.Replaced || r.BeforeBytes-r.AfterBytes < policy.MinSavingsBytes {
+		t.Fatal(r, err)
+	}
+	check()
+	for dir, pattern := range map[string]string{src: "0", dst: "0x53"} {
+		if _, err := imageCommand(ctx, dir, qio, "-r", "-f", "qcow2", "-c", "read -P "+pattern+" 12M 4M", overlayName); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(saved, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CompactDiskWithPolicy(ctx, dst, CompactPolicy{EstimateOnly: true}, opts); err == nil {
+		t.Fatal("accepted writable clone parent")
+	}
+	if err := os.Chmod(saved, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteSnapshot(src, "saved"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(dst, CloneBase)); err != nil || info.Mode().Perm()&0222 != 0 {
+		t.Fatal("deleting snapshot changed clone permissions", info, err)
+	}
+	if err := removeDiskTree(dst, CloneBase, "Disk.img"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(src, overlayName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRawLayout(src); err == nil {
+		t.Fatal("source could revert to raw after last clone was removed")
+	}
+}
+
+func TestSealBackingRejectsUnexpectedNewAlias(t *testing.T) {
+	dir := t.TempDir()
+	src, link := filepath.Join(dir, "src"), filepath.Join(dir, "staged")
+	if err := os.WriteFile(src, []byte("raw"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{link, filepath.Join(dir, "unrelated")} {
+		if err := os.Link(src, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sealBacking(link, before); err == nil {
+		t.Fatal("changed permissions despite a third link")
+	}
+	if after, err := os.Stat(src); err != nil || after.Mode() != before.Mode() {
+		t.Fatal("source permissions changed", err)
 	}
 }
