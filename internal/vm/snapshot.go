@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Kuddev/sinapis/internal/filelock"
+	"github.com/Kuddev/sinapis/internal/sparse"
 )
 
 // SnapshotRecord describes a bundle baseline or a QEMU internal snapshot.
@@ -363,19 +365,22 @@ func atomicCopyReplace(ctx context.Context, src, dst string) error {
 	return replaceFile(tmp, dst)
 }
 
+var zeroChunk [256 << 10]byte
+
 func copyFileHashed(ctx context.Context, src, dst string) (int64, string, error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return 0, "", err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 	if err != nil {
 		return 0, "", err
 	}
 	hasher := sha256.New()
-	buf := make([]byte, 256<<10)
-	var total int64
+	buf := make([]byte, len(zeroChunk))
+	var total, writtenEnd int64
+	var triedSparse, canSkip bool
 	for {
 		if err := ctx.Err(); err != nil {
 			out.Close()
@@ -383,9 +388,17 @@ func copyFileHashed(ctx context.Context, src, dst string) (int64, string, error)
 		}
 		n, rerr := in.Read(buf)
 		if n > 0 {
-			if _, werr := out.Write(buf[:n]); werr != nil {
-				out.Close()
-				return 0, "", werr
+			zero := bytes.Equal(buf[:n], zeroChunk[:n])
+			if zero && !triedSparse {
+				triedSparse = true
+				canSkip = sparse.Enable(out) == nil
+			}
+			if !zero || !canSkip {
+				if _, werr := out.WriteAt(buf[:n], total); werr != nil {
+					out.Close()
+					return 0, "", werr
+				}
+				writtenEnd = total + int64(n)
 			}
 			_, _ = hasher.Write(buf[:n])
 			total += int64(n)
@@ -396,6 +409,13 @@ func copyFileHashed(ctx context.Context, src, dst string) (int64, string, error)
 		if rerr != nil {
 			out.Close()
 			return 0, "", rerr
+		}
+	}
+	// A trailing hole must still contribute to the logical file length.
+	if writtenEnd < total {
+		if err := out.Truncate(total); err != nil {
+			out.Close()
+			return 0, "", err
 		}
 	}
 	if err := out.Sync(); err != nil {
