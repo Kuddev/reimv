@@ -53,6 +53,16 @@ func Name(id string, display uint32) (string, error) {
 	}
 	return fmt.Sprintf("sinapis-frames-%s-%d", id, display), nil
 }
+
+// OutputSize negotiates a fresh mapping from physical scanout pixels. Scale
+// is the F7 sampling divisor, independent of the guest desktop's point scale.
+func OutputSize(width, height, scale uint32) (int, int, error) {
+	if width == 0 || height == 0 || width > 8192 || height > 8192 || (scale != 1 && scale != 2 && scale != 4) {
+		return 0, 0, errors.New("invalid frame mode or scale")
+	}
+	return int((width + scale - 1) / scale), int((height + scale - 1) / scale), nil
+}
+
 func Layout(width, height int) (int, int, error) {
 	if width < 1 || height < 1 || width > 8192 || height > 8192 {
 		return 0, 0, errors.New("invalid frame dimensions")
