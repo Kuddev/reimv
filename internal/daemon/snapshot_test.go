@@ -105,7 +105,7 @@ func TestSnapshotOwnershipAndQMP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if list := result.([]vm.SnapshotRecord); len(list) != 1 || !list[0].Live || list[0].Name != "warm" || list[0].VMStateBytes != 123 {
+	if list := result.([]vm.SnapshotRecord); len(list) != 1 || !list[0].Live || list[0].Profile != vm.IOSARM64 || list[0].Name != "warm" || list[0].VMStateBytes != 123 {
 		t.Fatal(list)
 	}
 	active.record.State = "running"
@@ -165,5 +165,41 @@ func serveSnapshotMonitor(conn net.Conn) {
 		if output.Encode(map[string]any{"id": request.ID, "return": result}) != nil {
 			return
 		}
+	}
+}
+
+func TestRestoreRechecksProfileAgent(t *testing.T) {
+	m := NewManager(t.TempDir())
+	spec, err := m.library.Create(vm.Spec{Name: "mac", System: "macos", Engine: uiapi.NativeIOSEngine, Directory: t.TempDir(), Runtime: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		if c, err := l.Accept(); err == nil {
+			serveSnapshotMonitor(c)
+		}
+	}()
+	p := &process{record: vm.Record{Spec: spec, State: "running", GuestReady: true}, channels: &nativeChannels{ready: make(chan struct{})}, done: make(chan struct{}), qmp: "tcp://" + l.Addr().String()}
+	defer close(p.done)
+	m.active[spec.ID] = p
+	req := uiapi.Request{Action: "snapshot.restore", ID: spec.ID, Name: "warm"}
+	p.readiness = &readyCheck{}
+	if _, err := m.Snapshot(t.Context(), req); !errors.Is(err, engine.ErrSnapshotBusy) {
+		t.Fatal(err)
+	}
+	p.readiness = nil
+	rec, err := m.Snapshot(t.Context(), req)
+	if err != nil || rec.(vm.SnapshotRecord).Profile != vm.MacOSARM64 {
+		t.Fatal(rec, err)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p.record.GuestReady || p.restoring || p.record.State != "starting" {
+		t.Fatal(p.record)
 	}
 }

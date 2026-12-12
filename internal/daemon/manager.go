@@ -25,6 +25,7 @@ type process struct {
 	qmp        string
 	channels   *nativeChannels
 	readiness  *readyCheck
+	restoring  bool
 	cancelTrim func()
 }
 type Manager struct {
@@ -314,6 +315,9 @@ func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) (vm.Rec
 	}
 	if state.Running && p.channels != nil && !p.record.GuestReady {
 		p.record.State = "starting"
+		if p.readiness == nil {
+			go m.awaitNativeReady(p)
+		}
 	}
 	p.record.Detail = "引擎已确认运行状态：" + state.Status
 	if m.OnState != nil {
