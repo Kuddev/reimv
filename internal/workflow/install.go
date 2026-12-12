@@ -22,12 +22,24 @@ type Guest interface {
 }
 
 type Result struct {
-	App               ipa.Info `json:"app"`
-	Installed         bool     `json:"installed"`
-	Launched          bool     `json:"launched"`
-	PID               int      `json:"pid"`
-	FrontmostVerified bool     `json:"frontmost_verified"`
-	Warning           string   `json:"warning,omitempty"`
+	App               ipa.Info            `json:"app"`
+	Installed         bool                `json:"installed"`
+	Launched          bool                `json:"launched"`
+	PID               int                 `json:"pid"`
+	FrontmostVerified bool                `json:"frontmost_verified"`
+	Warning           string              `json:"warning,omitempty"`
+	GuestInstall      guest.InstallResult `json:"-"`
+	GuestLaunch       guest.LaunchResult  `json:"-"`
+}
+
+func (r *Result) warn(warning string) {
+	if warning == "" {
+		return
+	}
+	if r.Warning != "" {
+		r.Warning += "。"
+	}
+	r.Warning += warning
 }
 
 // Update calls are serialized and finish before Install returns. Upload updates
@@ -35,10 +47,20 @@ type Result struct {
 type Update func(stage string, progress float32)
 
 func Install(ctx context.Context, client Guest, path string, launch bool, update Update) (Result, error) {
+	return InstallWithProgress(ctx, client, path, launch, func(stage string, progress float32, _ string, _ int64) {
+		if update != nil {
+			update(stage, progress)
+		}
+	})
+}
+
+// InstallWithProgress reports the bundle and byte count from the file
+// descriptor used for preflight and upload. Both are zero before inspection.
+func InstallWithProgress(ctx context.Context, client Guest, path string, launch bool, update func(stage string, progress float32, bundleID string, size int64)) (Result, error) {
 	var result Result
 	notify := func(stage string, progress float32) {
 		if update != nil {
-			update(stage, progress)
+			update(stage, progress, result.App.BundleID, result.App.Bytes)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -57,7 +79,7 @@ func Install(ctx context.Context, client Guest, path string, launch bool, update
 	if !s.Mode().IsRegular() {
 		return result, fmt.Errorf("IPA 必须是普通文件")
 	}
-	result.App, err = ipa.Read(f, s.Size())
+	result.App, err = ipa.ReadContext(ctx, f, s.Size())
 	result.App.File = s.Name()
 	if err != nil {
 		return result, err
@@ -65,7 +87,11 @@ func Install(ctx context.Context, client Guest, path string, launch bool, update
 	if !result.App.CodeSigned {
 		return result, ipa.ErrUnsigned
 	}
-	if err := checkMinimumIOS(ctx, client, result.App.MinimumOS); err != nil {
+	result.Warning, err = checkCompatibility(ctx, client, result.App)
+	if err != nil {
+		return result, err
+	}
+	if err := ctx.Err(); err != nil {
 		return result, err
 	}
 	var suffix [16]byte
@@ -96,6 +122,10 @@ func Install(ctx context.Context, client Guest, path string, launch bool, update
 		return result, fmt.Errorf("客体返回的安装应用 %q 与所选 IPA %q 不符；请检查设备中的应用列表", installed.BundleID, result.App.BundleID)
 	}
 	result.Installed = true
+	result.GuestInstall = installed
+	if count := len(installed.UnregisteredPlugins); count > 0 {
+		result.warn(fmt.Sprintf("客体有 %d 个应用扩展未注册", count))
+	}
 	if !launch {
 		return result, nil
 	}
@@ -108,7 +138,9 @@ func Install(ctx context.Context, client Guest, path string, launch bool, update
 		return result, fmt.Errorf("应用已安装，但启动失败：%w", err)
 	}
 	launched, err := guest.DecodeLaunch(data)
-	result.PID, result.FrontmostVerified, result.Warning = launched.PID, launched.FrontmostVerified, launched.Warning
+	result.GuestLaunch = launched
+	result.PID, result.FrontmostVerified = launched.PID, launched.FrontmostVerified
+	result.warn(launched.Warning)
 	if err != nil {
 		return result, fmt.Errorf("应用已安装，但启动未确认：%w", err)
 	}

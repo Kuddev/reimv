@@ -23,7 +23,7 @@ const guestOperationTimeout = 10 * time.Minute
 
 func (s *Service) guest(ctx context.Context, request uiapi.Request, emit func(uiapi.Event)) (uiapi.Event, error) {
 	if request.Action == "ipa.inspect" || request.Action == "inspect" {
-		info, err := ipa.Inspect(request.Path)
+		info, err := ipa.InspectContext(ctx, request.Path)
 		if err != nil {
 			return uiapi.Event{}, err
 		}
@@ -125,17 +125,13 @@ func (s *Service) guest(ctx context.Context, request uiapi.Request, emit func(ui
 	case "ipa.install", "install":
 		ctx, cancel := context.WithTimeout(ctx, guestOperationTimeout)
 		defer cancel()
-		info, err := ipa.Inspect(request.Path)
-		if err != nil {
-			return uiapi.Event{}, err
-		}
-		result, err := workflow.Install(ctx, client, request.Path, request.Launch, func(stage string, progress float32) {
+		result, err := workflow.InstallWithProgress(ctx, client, request.Path, request.Launch, func(stage string, progress float32, bundleID string, size int64) {
 			if emit == nil {
 				return
 			}
-			event := uiapi.Event{Stage: stage, BundleID: info.BundleID}
+			event := uiapi.Event{Stage: stage, BundleID: bundleID}
 			if progress >= 0 {
-				event.Total, event.Bytes = info.Bytes, int64(float64(progress)*float64(info.Bytes))
+				event.Total, event.Bytes = size, int64(float64(progress)*float64(size))
 			}
 			emit(event)
 		})

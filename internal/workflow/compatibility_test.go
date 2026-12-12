@@ -3,10 +3,12 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/Kuddev/sinapis/internal/ipa"
 	"github.com/Kuddev/sinapis/internal/testfixture"
 	"howett.net/plist"
 )
@@ -47,5 +49,36 @@ func TestMinimumIOSCompatibleVersions(t *testing.T) {
 		if err != nil || !result.Installed || !reflect.DeepEqual(g.calls, []string{"device.info", "upload", "apps.install"}) {
 			t.Fatalf("%+v: result=%+v calls=%v err=%v", tc, result, g.calls, err)
 		}
+	}
+}
+
+func TestNestedRequirementsBeforeUpload(t *testing.T) {
+	ext := testfixture.Metadata()
+	ext["MinimumOSVersion"] = "26.1"
+	ext["UIRequiredDeviceCapabilities"] = map[string]bool{"gps": true, "telephony": false}
+	const root = "Payload/Example.app/"
+	const plugin = root + "PlugIns/Camera.appex/"
+	path := testfixture.File(t, testfixture.Archive(t,
+		testfixture.Entry{Name: root + "Info.plist", Data: testfixture.Plist(t, testfixture.Metadata(), plist.BinaryFormat)},
+		testfixture.Entry{Name: root + "Example", Data: testfixture.MachO(false)},
+		testfixture.Entry{Name: plugin + "Info.plist", Data: testfixture.Plist(t, ext, plist.XMLFormat)},
+		testfixture.Entry{Name: plugin + "Example", Data: testfixture.MachO(false)},
+	))
+	for reply, want := range map[string]error{
+		`{"ios_version":"26.0"}`: ipa.ErrMinimumOS,
+		`{"ios_version":"26.1","device_capabilities":{"gps":false}}`: ipa.ErrCapability,
+		`{"ios_version":"26.1","device_capabilities":["telephony"]}`: ipa.ErrCapability,
+	} {
+		g := &scriptedGuest{deviceInfo: json.RawMessage(reply)}
+		_, err := Install(t.Context(), g, path, false, nil)
+		if !errors.Is(err, want) || !strings.Contains(err.Error(), plugin) || !reflect.DeepEqual(g.calls, []string{"device.info"}) {
+			t.Fatal(reply, g.calls, err)
+		}
+	}
+	ack := strings.Replace(string(installAcknowledgement("dev.sinapis.example")), `"unregistered_plugins":[]`, `"unregistered_plugins":["dev.sinapis.example.camera"]`, 1)
+	g := &scriptedGuest{install: json.RawMessage(ack), launch: json.RawMessage(`{"pid":99,"frontmost_verified":false,"warning":"pending"}`)}
+	result, err := Install(t.Context(), g, path, true, nil)
+	if err != nil || !result.Launched || result.FrontmostVerified || !strings.Contains(result.Warning, "gps") || !strings.Contains(result.Warning, "未注册") || !strings.Contains(result.Warning, "pending") {
+		t.Fatal(result, err)
 	}
 }
