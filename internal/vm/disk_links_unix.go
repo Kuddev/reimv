@@ -1,6 +1,6 @@
 //go:build !windows
 
-package engine
+package vm
 
 import (
 	"errors"
@@ -10,7 +10,7 @@ import (
 
 // A linked clone and its source both need their own writable layer, even
 // when somebody removed the source overlay outside Sinapis.
-func checkWritableDisk(path string) error {
+func CheckPrivateDisk(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err

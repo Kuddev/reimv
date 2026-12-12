@@ -20,7 +20,7 @@ func writableRoot(dir string, base vm.DiskBase) (string, string, error) {
 	} else if _, err := os.Lstat(filepath.Join(dir, vm.CloneBase)); !errors.Is(err, os.ErrNotExist) {
 		return "", "", errors.New("克隆设备缺少独立写层，拒绝写入共享基线")
 	}
-	if err := checkWritableDisk(path); err != nil {
+	if err := vm.CheckPrivateDisk(path); err != nil {
 		return "", "", err
 	}
 	return path, format, nil
@@ -45,7 +45,7 @@ func CheckRawInstallStorage(dir string, diskBytes int64) error {
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 			return fmt.Errorf("安装需要独立的常规文件：%s", name)
 		}
-		if err := checkWritableDisk(path); err != nil {
+		if err := vm.CheckPrivateDisk(path); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 	}

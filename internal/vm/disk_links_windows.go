@@ -1,4 +1,4 @@
-package engine
+package vm
 
 import (
 	"errors"
@@ -7,7 +7,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func checkWritableDisk(path string) error {
+func CheckPrivateDisk(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err

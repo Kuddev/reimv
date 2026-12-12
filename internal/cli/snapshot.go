@@ -14,6 +14,68 @@ import (
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
+func stoppedDevice(ctx context.Context, client *apiv1.Client, id string) (uiapi.Device, error) {
+	result, err := client.Run(ctx, uiapi.Request{Action: "refresh"}, nil)
+	if err != nil {
+		return uiapi.Device{}, err
+	}
+	if result.Snapshot != nil {
+		for _, device := range result.Snapshot.Devices {
+			if device.ID == id {
+				if device.State != "stopped" && device.State != "failed" {
+					return uiapi.Device{}, errors.New("离线磁盘操作需要先停止设备")
+				}
+				if !filepath.IsAbs(device.Directory) {
+					return uiapi.Device{}, errors.New("设备目录无效")
+				}
+				return device, nil
+			}
+		}
+	}
+	return uiapi.Device{}, errors.New("未找到匹配的设备 ID")
+}
+
+func runVMCompact(ctx context.Context, args []string, out, errOut io.Writer) error {
+	flags := flag.NewFlagSet("vm compact", flag.ContinueOnError)
+	flags.SetOutput(errOut)
+	root := flags.String("data-dir", "", "资料库与 daemon 数据目录")
+	noStart := flags.Bool("no-start", false, "只连接已有 daemon")
+	dir := flags.String("directory", "", "已停止的设备目录")
+	runtimeDir := flags.String("runtime", "", "包含 qemu-img 的运行时目录")
+	codec := flags.String("compression", "zstd", "zstd、zlib 或仅稀疏化 sparse")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if (*dir == "" && flags.NArg() != 1) || (*dir != "" && flags.NArg() != 0) {
+		return errors.New("vm compact 需要 --directory BUNDLE 或一个 VM_ID")
+	}
+	if *dir == "" {
+		client := apiv1.NewClient(*root)
+		client.NoStart = *noStart
+		defer client.Close()
+		device, err := stoppedDevice(ctx, client, flags.Arg(0))
+		if err != nil {
+			return err
+		}
+		*dir = device.Directory
+		if *runtimeDir == "" {
+			*runtimeDir = device.RuntimePath
+		}
+	}
+	abs, err := filepath.Abs(*dir)
+	if err != nil {
+		return err
+	}
+	result, err := vm.CompactDisk(ctx, abs, *codec, vm.SnapshotOptions{RuntimeDir: *runtimeDir})
+	if err != nil {
+		return err
+	}
+	return encode(out, result)
+}
+
 func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("用法：sinapis vm snapshot create|list|restore|delete|clone|pack [--directory BUNDLE | VM_ID] [--name NAME | --warm-slot N]")
@@ -99,24 +161,9 @@ func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) er
 			}
 			return encode(out, json.RawMessage(result.ResultJSON))
 		}
-		result, err := client.Run(ctx, uiapi.Request{Action: "refresh"}, nil)
+		matched, err := stoppedDevice(ctx, client, id)
 		if err != nil {
 			return err
-		}
-		var matched *uiapi.Device
-		if result.Snapshot != nil {
-			for i := range result.Snapshot.Devices {
-				if result.Snapshot.Devices[i].ID == id {
-					matched = &result.Snapshot.Devices[i]
-					break
-				}
-			}
-		}
-		if matched == nil {
-			return errors.New("未找到匹配的设备 ID")
-		}
-		if matched.State != "stopped" && matched.State != "failed" {
-			return errors.New("--runtime 用于停机态创建冷快照，运行中请省略该选项")
 		}
 		targetDir = matched.Directory
 
