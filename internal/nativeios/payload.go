@@ -24,10 +24,15 @@ func readBulkManifest(dir, name string) (InstallPayload, error) {
 	if err := readJSONLimit(name, &base, 32<<20); err != nil {
 		return base, err
 	}
+	return base, checkBulkManifest(base)
+}
+
+func checkBulkManifest(base InstallPayload) error {
+	pins := cryptex23G90()
 	if base.Schema != 1 || base.Model != pins.Model || base.Version != pins.Version || base.Build != pins.Build {
-		return base, errors.New("基础清单与 iPhone17,3 23G90 不匹配")
+		return errors.New("基础清单与 iPhone17,3 23G90 不匹配")
 	}
-	return base, checkPayloadLayout(base)
+	return checkPayloadLayout(base)
 }
 
 func publishBulkManifest(ctx context.Context, stage, output string, p InstallPayload) error {

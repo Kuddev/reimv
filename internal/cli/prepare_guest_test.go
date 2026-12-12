@@ -57,6 +57,33 @@ func TestStageGraphicsCLI(t *testing.T) {
 	}
 }
 
+func TestPayloadDeltaCLI(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, command := range []string{"export-delta", "apply-delta"} {
+		var out, logs bytes.Buffer
+		run := func(args ...string) error {
+			return Run(t.Context(), append([]string{"ios", command}, args...), &out, &logs)
+		}
+		if err := run("--help"); err != nil || !strings.Contains(logs.String(), "-base") {
+			t.Fatal(command, logs.String(), err)
+		}
+		flags := []string{"--base", "base.json", "--directory", "delta"}
+		if command == "export-delta" {
+			flags = append(flags, "--payload", "full.json")
+		} else {
+			flags = append(flags, "--output", "new.json", "--sha256", strings.Repeat("0", 64))
+		}
+		for _, args := range [][]string{nil, flags[:len(flags)-2], append(flags, "--timeout", "0"), append(flags, "extra")} {
+			if err := run(args...); err == nil || !strings.Contains(err.Error(), command) {
+				t.Fatal(args, err)
+			}
+		}
+		if err := run(flags...); err == nil || out.Len() != 0 {
+			t.Fatal(command, err, out.String())
+		}
+	}
+}
+
 func TestStageAgentCLI(t *testing.T) {
 	var out, logs bytes.Buffer
 	run := func(args ...string) error {

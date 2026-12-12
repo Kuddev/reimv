@@ -79,6 +79,52 @@ func runCaptureOriginals(ctx context.Context, args []string, out, errOut io.Writ
 	return encode(out, result)
 }
 
+func runPayloadDelta(ctx context.Context, command string, args []string, out, errOut io.Writer) error {
+	f := flag.NewFlagSet("ios "+command, flag.ContinueOnError)
+	f.SetOutput(errOut)
+	base := f.String("base", "", "接收端基础清单")
+	timeout := f.Duration("timeout", 5*time.Minute, "处理及校验总超时")
+	var dir, manifest, digest string
+	export := command == "export-delta"
+	if export {
+		f.StringVar(&dir, "directory", "", "存放增量的已有父目录")
+		f.StringVar(&manifest, "payload", "", "包含基础文件和新增文件的来源清单")
+	} else {
+		f.StringVar(&dir, "directory", "", "已传到基础清单旁的增量目录")
+		f.StringVar(&manifest, "output", "", "与基础清单同目录的新清单")
+		f.StringVar(&digest, "sha256", "", "导出时记录的 delta_sha256")
+	}
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 || *timeout <= 0 || *base == "" || dir == "" || manifest == "" || (!export && digest == "") {
+		return fmt.Errorf("%s 参数不完整、有位置参数或超时无效；运行 --help 查看用法", command)
+	}
+	for _, value := range []*string{base, &dir, &manifest} {
+		name, err := filepath.Abs(*value)
+		if err != nil {
+			return err
+		}
+		*value = name
+	}
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	var result nativeios.PayloadDeltaResult
+	var err error
+	if export {
+		result, err = nativeios.ExportPayloadDelta(ctx, *base, manifest, dir)
+	} else {
+		result, err = nativeios.ApplyPayloadDelta(ctx, *base, dir, digest, manifest)
+	}
+	if err != nil {
+		return err
+	}
+	return encode(out, result)
+}
+
 func runStageAgent(ctx context.Context, args []string, out, errOut io.Writer) error {
 	f := flag.NewFlagSet("ios stage-agent", flag.ContinueOnError)
 	f.SetOutput(errOut)

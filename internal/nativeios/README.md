@@ -274,6 +274,31 @@ Swift 兼容库的原始字节，在缓存副本中追加服务。新清单与 `
 须一起保留。省略 `--payload` 时只输出这四份文件的清单；只有使用流式镜像时才需要
 `--apfs-helper`。这一步保留发行版签名，客体内的代理权限和启动仍需实测。
 
+### 跨主机只传新增文件
+
+接收端已有两卷普通或 Zstd 来源时，只将 `both.json` 原样复制给可信的发送端。
+发送端的 `bulk-payload.json` 须覆盖这两卷，已有文件的客体路径、长度、权限、
+SHA-256 和替换前摘要必须相同。两边的宿主路径和压缩方式可以不同。
+发送端只需要新增文件的实际内容，合计上限 256 MiB。
+
+```powershell
+.\sinapisctl.exe ios export-delta --base .\both.json `
+  --payload 'E:\Sinapis\guest-preparation\cfw\bulk-payload.json' --directory .
+```
+
+将结果中 `directory` 对应的整个目录放到接收端的 `both.json` 旁边。
+通过可信渠道取得导出结果中的 `delta_sha256`，用它校验增量清单：
+
+```sh
+sinapisctl ios apply-delta --base /data/work/cfw/both.json \
+  --directory /data/work/cfw/payload-delta-123 --sha256 "$DELTA_SHA256" \
+  --output /data/work/cfw/combined.json
+```
+
+接收端先验证新增文件，再逐项检查本地来源，全部通过后发布新清单。
+已有内容不会被覆盖。保留增量目录和原两卷来源；`combined.json` 可作为
+`prepare-guest` 的基础清单，仍须满足下节的组件要求。
+
 ### 补齐已提取的 iOS 26.6.2 文件集
 
 `ios prepare-guest` 为 iPhone17,3 / 26.6.2 / 23G90 的基础 CFW 清单补入 Preboot、

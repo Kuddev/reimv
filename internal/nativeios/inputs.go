@@ -68,7 +68,11 @@ func readJSONLimit(path string, value any, limit int64) error {
 	if !info.Mode().IsRegular() || info.Size() > limit {
 		return errors.New("native preparation document must be a bounded regular file")
 	}
-	d := json.NewDecoder(io.LimitReader(f, limit+1))
+	return decodeJSON(io.LimitReader(f, limit+1), value)
+}
+
+func decodeJSON(r io.Reader, value any) error {
+	d := json.NewDecoder(r)
 	d.DisallowUnknownFields()
 	if err := d.Decode(value); err != nil {
 		return err
