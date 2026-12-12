@@ -49,3 +49,15 @@ func TestFirstBootProcessOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFirstBootCaches(t *testing.T) {
+	shader, pipeline := t.TempDir(), t.TempDir()
+	env := []string{"MESA_SHADER_CACHE_DIR=" + shader, "SINAPIS_PIPELINE_CACHE_DIR=" + pipeline}
+	a := firstBootCaches(env)
+	if a.Shader == "" || a.Pipeline == "" || a.Shader == a.Pipeline || a.Shader == shader || a.Pipeline == pipeline || firstBootCaches(env) != a {
+		t.Fatal(a)
+	}
+	if got := firstBootCaches(append(env, "MESA_SHADER_CACHE_DISABLE=true", "SINAPIS_PIPELINE_CACHE_DIR=off")); got != (BootCaches{}) {
+		t.Fatal(got)
+	}
+}

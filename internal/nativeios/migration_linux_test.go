@@ -27,13 +27,21 @@ func (c *managedBoot) FirstBoot(ctx context.Context, id string, start bool) (dae
 // races the readiness probe and log reader against the same Wait callback.
 func TestMigrationChildExit(t *testing.T) {
 	t.Setenv("SINAPIS_ACCELERATOR", "tcg")
-	t.Setenv("SINAPIS_PIPELINE_CACHE_DIR", "off")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("SINAPIS_PIPELINE_CACHE_DIR", "")
+	t.Setenv("MESA_SHADER_CACHE_DIR", "")
+	t.Setenv("MESA_SHADER_CACHE_DISABLE", "false")
 	t.Setenv("LP_NUM_THREADS", "32")
 	root, dir, work := t.TempDir(), t.TempDir(), t.TempDir()
 	for name, body := range map[string]string{
 		"OpenAVB.bin": "", "OpenSEP.bin": "", "Disk.img": "", "nvram.bin": "", "ecid": "0x42", "gfx-res": "393x852",
 		"manifest.json": `{"schema":1,"capabilities":{"graphics":true}}`,
 		"qemu-system-aarch64": `#!/bin/sh
+set -eu
+for cache in "$MESA_SHADER_CACHE_DIR" "$SINAPIS_PIPELINE_CACHE_DIR"; do
+ test -d "$cache"
+ echo "attempt" >> "$cache/attempts"
+done
 while test "$#" -gt 0; do
  if test "$1" = -smp; then echo "SMP=$2 LP=$LP_NUM_THREADS"; fi
  shift
@@ -66,6 +74,15 @@ exit 2
 	log, err := m.Log(s.ID)
 	if err != nil || strings.Count(string(log), panicLine) != 3 {
 		t.Fatal(err, string(log))
+	}
+	pipelines, err := filepath.Glob(filepath.Join(os.Getenv("XDG_CACHE_HOME"), "sinapis", "pipeline-v1", "*", "attempts"))
+	if err != nil || len(pipelines) != 1 {
+		t.Fatal(pipelines, err)
+	}
+	for _, path := range []string{pipelines[0], filepath.Join(dir, "cache", "shaders", "attempts")} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != strings.Repeat("attempt\n", 3) {
+			t.Fatal("cache lost across migration retries", err)
+		}
 	}
 	host := engine.EffectiveHostCPUs()
 	ap := min(4, max(1, host-2))

@@ -29,6 +29,8 @@ type process struct {
 	cancelTrim     func()
 	reclaim        *diskReclaim
 	bootLog        os.FileInfo
+	bootStart      time.Time
+	bootCaches     BootCaches
 	recovering     bool
 	migrationPanic bool
 }
@@ -258,6 +260,12 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 	}
 	defer releaseToken()
 
+	var bootStart time.Time
+	var caches BootCaches
+	if first {
+		caches = firstBootCaches(cmd.Environ())
+		bootStart = time.Now()
+	}
 	if err := cmd.Start(); err != nil {
 		channels.Close()
 		log.Close()
@@ -277,7 +285,7 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 	if spec.Engine == "sinapis-ios" && len(cmd.Args) >= 3 && cmd.Args[1] == "-accel" && cmd.Args[2] == "whpx" {
 		p.record.Accelerator = "whpx"
 	}
-	p.bootLog = bootLog
+	p.bootLog, p.bootStart, p.bootCaches = bootLog, bootStart, caches
 	p.record.CaptureMemoryBudget(cmd)
 	m.active[id] = p
 	if channels != nil {
