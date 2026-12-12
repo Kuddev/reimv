@@ -239,7 +239,8 @@ func (s *remoteDisplay) publish(update uiapi.DisplayUpdate) {
 	case previous := <-s.updates:
 		if update.Frame == nil {
 			update.Frame = previous.Frame
-		} else {
+		} else if previous.Frame != nil {
+			update.Frame.Dirty = nil
 			releaseFrame(previous.Frame)
 		}
 		if !update.HealthKnown {
@@ -395,7 +396,11 @@ func (s *remoteDisplay) mapFrame(id uint64, descriptor *uiapi.FrameDescriptor) (
 		s.mappings[d.Generation] = mapping
 		s.mapMu.Unlock()
 	}
-	frame, err := mapping.buffer.AcquireSequence(d.Sequence)
+	var after uint64
+	if p := s.lastFrame; p != nil && p.Generation == d.Generation && p.Revision+1 == d.Revision {
+		after = p.Sequence
+	}
+	frame, err := mapping.buffer.AcquireSequenceAfter(d.Sequence, after)
 	if err != nil {
 		return nil, status.Error(codes.DataLoss, "leased display sequence is unavailable")
 	}

@@ -346,17 +346,20 @@ func TestDisplayGenerationChangeRetainsBothMappings(t *testing.T) {
 	skipped := leaseFixture(t, path1, owner1, 3, 1, 2)
 	engine.updates <- uiapi.DisplayUpdate{Frame: skipped.frame}
 	intermediate := receive(t, s.Updates()).Frame
+	if len(intermediate.Dirty) != 1 || intermediate.Dirty[0] != (framebus.Rect{Width: 7, Height: 5}) {
+		t.Fatal("skipped sequence used stale damage", intermediate.Dirty)
+	}
 	if intermediate.Descriptor.Sequence != 3 || intermediate.Frame.BGRA[0] != 51 {
 		t.Fatal("dropped producer sequence rejected or substituted")
 	}
 	intermediate.Release()
 	receive(t, skipped.released)
 	// A new mapping restarts its sequence while the UI revision keeps advancing.
-	b := leaseFixture(t, path2, owner2, 1, 2, 3)
+	b := leaseFixture(t, path2, owner2, 2, 2, 3)
 	engine.updates <- uiapi.DisplayUpdate{Frame: b.frame}
 	second := receive(t, s.Updates()).Frame
 	defer second.Release()
-	if first.Frame.BGRA[0] != 17 || first.Frame.Width != 7 || first.Frame.Height != 5 || second.Frame.Width != 5 || second.Frame.Height != 7 || second.Frame.Revision != 3 || second.Descriptor.Sequence != 1 {
+	if first.Frame.BGRA[0] != 17 || first.Frame.Width != 7 || first.Frame.Height != 5 || second.Frame.Width != 5 || second.Frame.Height != 7 || second.Frame.Revision != 3 || second.Descriptor.Sequence != 2 || len(second.Dirty) != 1 || second.Dirty[0] != (framebus.Rect{Width: 5, Height: 7}) {
 		t.Fatal("generation mapping swapped")
 	}
 	s.Close()
