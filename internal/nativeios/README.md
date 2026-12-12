@@ -8,6 +8,12 @@ daemon 将 `provision` 请求交给本驱动，顺序建立 VM bundle、取得�
 正常启动前会将 iOS 26 的 LLB 缩放设为输入清单中的 `scale`，使 `gfx-res` 的像素尺寸
 对应完整的 393×852 点屏幕。
 
+使用内置版本创建时，Linux amd64 优先复用现有引擎。默认引擎缺失时，
+驱动把固定版本的引擎和引导 ROM 清单写入任务的 `host-components.json`，
+从已校验缓存或组件源安装，重试沿用该清单。启动 daemon 前可设置
+`SINAPIS_RELEASE_BASE_URL` 指向托管相同引擎归档的 HTTPS 镜像；
+文件大小与 SHA-256 仍须符合内置清单。Linux 固件助手和恢复工具需独立提供。
+
 在已安装原生引擎和 Linux 固件助手的宿主上运行：
 
 ```sh
@@ -38,6 +44,9 @@ sinapis vm provision --data-dir /data/sinapis \
 每个固件输入选择一种形式：
 
 - `path`：本地 IPSW。可附 `sha256`；没有预期哈希时，只记录观察到的哈希。
+- `url`：Apple 固件地址。无整包固定摘要且不限速时，支持 Range 的源可直接解包；
+  iPhone 使用强 ETag 续传大块未压缩文件并保留完整恢复树，cloudOS 仅提取合并项。
+  已有整包下载记录、配置限速或指定 `sha256` 时走整包缓存。
 - `object`：`store.Artifact` 描述的固定哈希下载，使用现有下载缓存和代理。
 - `directory`：专门用于本任务的预解包目录。驱动校验后将整个目录移入任务工作区，
   因此必须与工作区位于同一文件系统，原路径随后消失。此形式不接受归档的 `sha256`。

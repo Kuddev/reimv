@@ -8,24 +8,31 @@ import (
 	"github.com/Kuddev/sinapis/internal/store"
 )
 
-// WindowsBase names the installed runtime, restore helper and boot ROMs. The
-// firmware builder and guest payload are separate preparation dependencies.
-type WindowsBase struct {
+// Base names the installed runtime, optional restore helper and boot ROMs.
+// The firmware builder and guest payload are separate dependencies.
+type Base struct {
 	Runtime       string
 	RestoreHelper string
 	OpenAVB       string
 	OpenSEP       string
 }
 
-func (i Installer) EnsureWindowsBase(ctx context.Context, packages []Package, emit func(store.Progress)) (WindowsBase, error) {
-	var result WindowsBase
-	needed := map[string]bool{"ios-engine": true, "ios-restore": true, "ios-boot-roms": true}
+func (i Installer) EnsureBase(ctx context.Context, platform string, packages []Package, emit func(store.Progress)) (Base, error) {
+	var result Base
+	needed := map[string]bool{"ios-engine": true, "ios-boot-roms": true}
+	switch platform {
+	case "windows-amd64":
+		needed["ios-restore"] = true
+	case "linux-amd64":
+	default:
+		return result, errors.New("unsupported native component platform")
+	}
 	if len(packages) != len(needed) {
-		return result, errors.New("Windows component plan requires engine, restore and boot ROM packages")
+		return result, errors.New("incomplete native component plan")
 	}
 	for _, p := range packages {
-		if !needed[p.ID] || p.Platform != "windows-amd64" {
-			return result, errors.New("invalid Windows component plan")
+		if !needed[p.ID] || p.Platform != platform {
+			return result, errors.New("invalid native component plan for this host")
 		}
 		delete(needed, p.ID)
 		if _, err := p.key(); err != nil {
@@ -35,7 +42,7 @@ func (i Installer) EnsureWindowsBase(ctx context.Context, packages []Package, em
 	for _, p := range packages {
 		installed, err := i.Ensure(ctx, p, emit)
 		if err != nil {
-			return WindowsBase{}, err
+			return Base{}, err
 		}
 		switch p.ID {
 		case "ios-engine":

@@ -31,7 +31,7 @@ import (
 type Driver struct {
 	Root, CacheDir, Proxy string
 	DownloadOptions       *store.Options
-	InstallComponents     func(context.Context, func(store.Progress)) (nativecomponents.WindowsBase, error)
+	InstallComponents     func(context.Context, func(store.Progress)) (nativecomponents.Base, error)
 	HTTPClient            *http.Client
 	CheckSpace            func(string, uint64) error
 	Patch                 func(context.Context, iosbuild.FirmwareOptions, func(iosbuild.FirmwareProgress)) error
@@ -113,11 +113,9 @@ func (d Driver) RunStep(ctx context.Context, r provision.Record, step string, em
 			return err
 		}
 		if inputs.CatalogID != "" {
-			if runtime.GOOS == "windows" || d.InstallComponents != nil {
-				inputs, err = d.installWindowsComponents(ctx, work, inputs, progress)
-				if err != nil {
-					return err
-				}
+			inputs, err = d.installHostComponents(ctx, work, inputs, progress)
+			if err != nil {
+				return err
 			}
 			if err := checkEngine(inputs.Runtime); err != nil {
 				return err
@@ -184,8 +182,8 @@ func (d Driver) RunStep(ctx context.Context, r provision.Record, step string, em
 		progress("已验证两份 IPSW 的字节和机型；恢复票据由恢复引擎验证", phone.Bytes+cloud.Bytes, phone.Bytes+cloud.Bytes)
 		return nil
 	case "firmware.build":
-		if inputs.CatalogID != "" && (runtime.GOOS == "windows" || d.InstallComponents != nil) {
-			inputs, err = d.installWindowsComponents(ctx, work, inputs, progress)
+		if inputs.CatalogID != "" {
+			inputs, err = d.installHostComponents(ctx, work, inputs, progress)
 			if err != nil {
 				return err
 			}

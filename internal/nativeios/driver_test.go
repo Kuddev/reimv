@@ -336,8 +336,8 @@ func TestWizardSelectionDownloadsBeforeMissingFirmwareTools(t *testing.T) {
 	runtimeDir := filepath.Join(d.Root, "engines", "sinapis-ios")
 	write(t, filepath.Join(runtimeDir, "manifest.json"), []byte(`{"schema":1}`))
 	write(t, engine.NativeExecutable(runtimeDir), []byte("synthetic executable"))
-	d.InstallComponents = func(context.Context, func(store.Progress)) (nativecomponents.WindowsBase, error) {
-		return nativecomponents.WindowsBase{Runtime: runtimeDir, RestoreHelper: filepath.Join(runtimeDir, "restore.exe"), OpenAVB: local.OpenAVB, OpenSEP: local.OpenSEP}, nil
+	d.InstallComponents = func(context.Context, func(store.Progress)) (nativecomponents.Base, error) {
+		return nativecomponents.Base{Runtime: runtimeDir, RestoreHelper: filepath.Join(runtimeDir, "restore.exe"), OpenAVB: local.OpenAVB, OpenSEP: local.OpenSEP}, nil
 	}
 	phone, err := os.ReadFile(local.IPhone.Path)
 	if err != nil {
