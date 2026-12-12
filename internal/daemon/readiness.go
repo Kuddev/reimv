@@ -20,6 +20,13 @@ func (m *Manager) canProbe(p *process) bool {
 		(p.record.State == "starting" || p.record.State == "running" || p.record.State == "paused")
 }
 
+func readinessStopped(record vm.Record) error {
+	if record.State == "failed" || record.State == "stopped" {
+		return fmt.Errorf("客体就绪前引擎已退出：%s，请检查 engine.log", record.Detail)
+	}
+	return errors.New("native VM is not running")
+}
+
 // WaitReady belongs to an explicit first-boot task. The health request, engine
 // lifetime and timeout determine completion; starting QEMU is insufficient.
 func (m *Manager) WaitReady(ctx context.Context, id string) (vm.Record, error) {
@@ -41,8 +48,9 @@ func (m *Manager) waitProcessReady(ctx context.Context, p *process) (vm.Record, 
 		}
 		m.mu.Lock()
 		if !m.canProbe(p) {
+			record := p.record
 			m.mu.Unlock()
-			return vm.Record{}, errors.New("native VM is not running")
+			return record, readinessStopped(record)
 		}
 		check := p.readiness
 		if check == nil {
@@ -54,6 +62,11 @@ func (m *Manager) waitProcessReady(ctx context.Context, p *process) (vm.Record, 
 				m.confirmNativeReady(p)
 			}
 			m.mu.Lock()
+			// Process exit cancels the private probe context. Only an actual
+			// caller cancellation should pause the preparation task.
+			if ctx.Err() == nil && !m.canProbe(p) {
+				err = readinessStopped(p.record)
+			}
 			p.readiness = nil
 			check.ok = err == nil
 			close(check.done)

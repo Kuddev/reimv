@@ -5,9 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Kuddev/sinapis/internal/guest"
@@ -175,4 +177,31 @@ func TestReadinessDoesNotReviveExitedOrReplacedProcess(t *testing.T) {
 	if p.record.GuestReady {
 		t.Fatal("late health accepted for replaced process")
 	}
+}
+
+func TestReadinessEngineExitIsNotUserCancellation(t *testing.T) {
+	m := NewManager(t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		p := &process{record: vm.Record{Spec: vm.Spec{ID: "phone"}, State: "starting"},
+			done: make(chan struct{}), channels: &nativeChannels{ready: make(chan struct{})}}
+		m.active["phone"] = p
+		finished := make(chan error, 2)
+		for range 2 {
+			go func() {
+				_, err := m.WaitReady(t.Context(), "phone")
+				finished <- err
+			}()
+		}
+		synctest.Wait()
+		m.mu.Lock()
+		p.record.State, p.record.Detail = "failed", "exit status 17"
+		close(p.done)
+		m.mu.Unlock()
+		for range 2 {
+			err := <-finished
+			if err == nil || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "exit status 17") {
+				t.Fatalf("engine exit misreported: %v", err)
+			}
+		}
+	})
 }
