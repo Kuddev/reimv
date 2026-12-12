@@ -26,6 +26,9 @@ const (
 	cpuTypeARM64        = 0x0100000c
 	mhExecute           = 2
 	mhDylib             = 6
+	lcLoadDylib         = 0xc
+	lcLoadWeakDylib     = 0x80000018
+	lcRpath             = 0x8000001c
 	lcCodeSignature     = 0x1d
 	lcBuildVersion      = 0x32
 	platformIOS         = 2
@@ -39,6 +42,8 @@ type Slice struct {
 	MinimumOS                   string `json:"minimum_os,omitempty"`
 	CodeSigned                  bool   `json:"code_signed"`
 	start, sigOffset, sigLength uint64
+	loads                       []libraryLoad
+	rpaths                      []string
 }
 
 type executableMeta struct {
@@ -284,6 +289,17 @@ func inspectThin(r io.Reader, size uint64, kind uint32) (thinMeta, error) {
 			return thinMeta{}, errors.New("Mach-O 加载命令越界")
 		}
 		switch command {
+		case lcLoadDylib, lcLoadWeakDylib, lcRpath:
+			name, err := commandPath(command, data[:length], order)
+			if err != nil {
+				return thinMeta{}, err
+			}
+			if command == lcRpath {
+				meta.rpaths = append(meta.rpaths, name)
+			} else if strings.HasPrefix(name, "@") {
+				// Absolute system install names are supplied by the guest.
+				meta.loads = append(meta.loads, libraryLoad{name, command == lcLoadWeakDylib})
+			}
 		case 0x21, 0x2c:
 			minimum := uint32(20)
 			if command == 0x2c {

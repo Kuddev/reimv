@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"howett.net/plist"
@@ -119,6 +120,36 @@ func buildMachO(cpuType, platform uint32, encrypted, signed bool) []byte {
 	}
 	copy(data[headerEnd:], bytes.Repeat([]byte("synthetic-test-only"), 1024))
 	return data
+}
+
+// WithLoads appends dyld commands to a MachO fixture before the signature.
+// Commands are "load NAME", "weak NAME", or "path RUN_PATH".
+func WithLoads(image []byte, commands ...string) []byte {
+	le := binary.LittleEndian
+	for _, spec := range commands {
+		kind, name, _ := strings.Cut(spec, " ")
+		op, base := uint32(0xc), 24
+		switch kind {
+		case "load":
+		case "weak":
+			op = 0x80000018
+		case "path":
+			op, base = 0x8000001c, 12
+		default:
+			panic("unsupported fixture command: " + kind)
+		}
+		size := le.Uint32(image[20:])
+		cmd := image[32+size:]
+		length := (base + len(name) + 8) &^ 7
+		clear(cmd[:length])
+		le.PutUint32(cmd, op)
+		le.PutUint32(cmd[4:], uint32(length))
+		le.PutUint32(cmd[8:], uint32(base))
+		copy(cmd[base:], name)
+		le.PutUint32(image[16:], le.Uint32(image[16:])+1)
+		le.PutUint32(image[20:], size+uint32(length))
+	}
+	return image
 }
 
 func File(t testing.TB, data []byte) string {

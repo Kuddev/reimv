@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 )
 
 // Ad-hoc signatures have no CMS identity. Validate the CodeDirectory page
@@ -26,6 +27,9 @@ func (t *signedTree) verify(ctx context.Context, info Info, output *archive) err
 			before := original.Slices[i]
 			if before.Arch != after.Arch || before.Platform != after.Platform || before.MinimumOS != after.MinimumOS {
 				return fmt.Errorf("重签名后目标架构或系统版本变化：%s", b.Path)
+			}
+			if !slices.Equal(before.loads, after.loads) || !slices.Equal(before.rpaths, after.rpaths) {
+				return fmt.Errorf("重签名后动态库依赖或搜索路径变化：%s", b.Path)
 			}
 		}
 		if err := t.verifyBinary(ctx, b, output); err != nil {

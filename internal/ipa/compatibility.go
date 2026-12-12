@@ -1,6 +1,7 @@
 package ipa
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -93,25 +94,8 @@ func (b Binary) check(d Device) ([]string, error) {
 			return nil, fmt.Errorf("%w: %s=%t，设备为 %t", ErrCapability, key, b.Required[key], have)
 		}
 	}
-	// Prefer arm64e only when the device advertises it. An older arm64
-	// slice can have a lower deployment target than the arm64e variant.
-	var selected Slice
-	arm64e, known := d.Capabilities["arm64e"]
-	for _, s := range b.Slices {
-		if s.Platform != 0 && s.Platform != platformIOS {
-			continue
-		}
-		switch s.Arch {
-		case "arm64":
-			if selected.Arch == "" || !arm64e {
-				selected = s
-			}
-		case "arm64e":
-			if arm64e || (!known && selected.Arch == "") {
-				selected = s
-			}
-		}
-	}
+	selected := b.deviceSlice(d)
+	_, known := d.Capabilities["arm64e"]
 	if selected.Arch == "" {
 		return nil, fmt.Errorf("%w: 设备不支持 arm64e", ErrUnsupportedArch)
 	}
@@ -139,8 +123,44 @@ func (b Binary) check(d Device) ([]string, error) {
 	return unknown, nil
 }
 
+func (b Binary) deviceSlice(d Device) Slice {
+	// Prefer arm64e only when the device advertises it. An older arm64
+	// slice can have a lower deployment target than the arm64e variant.
+	var selected Slice
+	arm64e, known := d.Capabilities["arm64e"]
+	for _, s := range b.Slices {
+		if b.Watch {
+			if (s.Platform == 0 || s.Platform == platformWatchOS) &&
+				(s.Arch == "arm64" || s.Arch == "arm64e" || s.Arch == "arm64_32" || s.Arch == "armv7k") {
+				return s
+			}
+			continue
+		}
+		if s.Platform != 0 && s.Platform != platformIOS {
+			continue
+		}
+		switch s.Arch {
+		case "arm64":
+			if selected.Arch == "" || !arm64e {
+				selected = s
+			}
+		case "arm64e":
+			if arm64e || (!known && selected.Arch == "") {
+				selected = s
+			}
+		}
+	}
+	return selected
+}
+
 // CheckDevice reports unknown requirements separately from known conflicts.
 func (i Info) CheckDevice(d Device) ([]string, error) {
+	return i.CheckDeviceContext(context.Background(), d)
+}
+
+// CheckDeviceContext refreshes optional library diagnostics for the slices
+// selected by the running guest, which may prefer arm64e over arm64.
+func (i *Info) CheckDeviceContext(ctx context.Context, d Device) ([]string, error) {
 	var unknown []string
 	for _, b := range i.Binaries {
 		keys, err := b.check(d)
@@ -148,6 +168,10 @@ func (i Info) CheckDevice(d Device) ([]string, error) {
 			return nil, fmt.Errorf("%s: %w", b.Path, err)
 		}
 		unknown = append(unknown, keys...)
+	}
+	var budget libraryBudget
+	if _, err := i.checkLibraries(ctx, d, &budget); err != nil {
+		return nil, err
 	}
 	slices.Sort(unknown)
 	return slices.Compact(unknown), nil

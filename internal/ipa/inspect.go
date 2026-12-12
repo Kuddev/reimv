@@ -22,17 +22,18 @@ import (
 const maxPlistBytes = 4 << 20
 
 type Info struct {
-	File       string   `json:"file"`
-	BundleID   string   `json:"bundle_id"`
-	Name       string   `json:"name"`
-	Executable string   `json:"executable"`
-	Version    string   `json:"version"`
-	Build      string   `json:"build"`
-	MinimumOS  string   `json:"minimum_ios"`
-	Arch       string   `json:"arch,omitempty"`
-	CodeSigned bool     `json:"code_signed"`
-	Bytes      int64    `json:"bytes"`
-	Binaries   []Binary `json:"binaries,omitempty"`
+	File                 string   `json:"file"`
+	BundleID             string   `json:"bundle_id"`
+	Name                 string   `json:"name"`
+	Executable           string   `json:"executable"`
+	Version              string   `json:"version"`
+	Build                string   `json:"build"`
+	MinimumOS            string   `json:"minimum_ios"`
+	Arch                 string   `json:"arch,omitempty"`
+	CodeSigned           bool     `json:"code_signed"`
+	Bytes                int64    `json:"bytes"`
+	Binaries             []Binary `json:"binaries,omitempty"`
+	MissingWeakLibraries []string `json:"missing_weak_libraries,omitempty"`
 }
 
 // Binary records one bundle executable or embedded dynamic library. Slices
@@ -237,6 +238,7 @@ func (m metadata) checkPlatform(watch bool) error {
 
 func (a *archive) scan(ctx context.Context, opts Options) (Info, error) {
 	result := Info{Bytes: a.size}
+	var budget libraryBudget
 	for _, target := range a.targets {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -301,9 +303,19 @@ func (a *archive) scan(ctx context.Context, opts Options) (Info, error) {
 		if err != nil {
 			return result, fmt.Errorf("%s: %w", file, err)
 		}
+		if err := budget.add(b.Slices); err != nil {
+			return result, err
+		}
 		result.Binaries = append(result.Binaries, b)
 	}
-	return result, nil
+	for {
+		// A later component can disqualify its entire enclosing extension.
+		result.Binaries = slices.DeleteFunc(result.Binaries, func(b Binary) bool { return a.removed(b.Path) })
+		target, err := result.checkLibraries(ctx, opts.Device, &budget)
+		if err == nil || !a.omit(target, opts, err) {
+			return result, err
+		}
+	}
 }
 
 func ValidBundleID(value string) bool {

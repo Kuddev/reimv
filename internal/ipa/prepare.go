@@ -28,7 +28,7 @@ type Prepared struct {
 func removableIssue(issue error) bool {
 	return errors.Is(issue, ErrPlatform) || errors.Is(issue, ErrUnsupportedArch) ||
 		errors.Is(issue, ErrSimulatorBinary) || errors.Is(issue, ErrMinimumOS) ||
-		errors.Is(issue, ErrCapability) || errors.Is(issue, ErrUnsigned)
+		errors.Is(issue, ErrCapability) || errors.Is(issue, ErrUnsigned) || errors.Is(issue, ErrMissingDependency)
 }
 
 func (a *archive) omit(target string, opts Options, issue error) bool {
@@ -142,11 +142,8 @@ func Prepare(ctx context.Context, input, output string, opts Options) (Prepared,
 	if err != nil {
 		return result, err
 	}
-	info, err := outputArchive.scan(ctx, Options{})
+	info, err := outputArchive.scan(ctx, Options{Device: opts.Device})
 	if err != nil {
-		return result, err
-	}
-	if _, err := info.CheckDevice(opts.Device); err != nil {
 		return result, err
 	}
 	if signed != nil {

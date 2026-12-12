@@ -11,7 +11,7 @@ import (
 
 // Check the running guest once, even when only an embedded library has
 // a deployment target. Do not compare watchOS requirements with iOS.
-func checkCompatibility(ctx context.Context, client Guest, app ipa.Info) (string, error) {
+func checkCompatibility(ctx context.Context, client Guest, app *ipa.Info) (string, error) {
 	for _, b := range app.Binaries {
 		if b.Watch {
 			continue
@@ -31,7 +31,7 @@ func checkCompatibility(ctx context.Context, client Guest, app ipa.Info) (string
 		if err != nil {
 			return "", err
 		}
-		unknown, err := app.CheckDevice(ipa.Device{Version: version, Capabilities: caps})
+		unknown, err := app.CheckDeviceContext(ctx, ipa.Device{Version: version, Capabilities: caps})
 		if err != nil {
 			return "", err
 		}

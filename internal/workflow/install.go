@@ -87,9 +87,12 @@ func InstallWithProgress(ctx context.Context, client Guest, path string, launch 
 	if !result.App.CodeSigned {
 		return result, ipa.ErrUnsigned
 	}
-	result.Warning, err = checkCompatibility(ctx, client, result.App)
+	result.Warning, err = checkCompatibility(ctx, client, &result.App)
 	if err != nil {
 		return result, err
+	}
+	if weak := result.App.MissingWeakLibraries; len(weak) != 0 {
+		result.warn("缺少可选动态库：" + weak[0])
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
