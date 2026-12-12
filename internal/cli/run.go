@@ -37,6 +37,7 @@ const Help = `Sinapis / 芥子 v0.1 开发预览
   sinapis runtime fetch [--cache DIR] [--proxy URL] RECIPE
   sinapis cache list|remove [--cache DIR] [SHA256]
   sinapis ipa inspect FILE.ipa
+  sinapis ipa prepare --output NEW.ipa [--strip-incompatible] [--strip-watch] [--ios-version V] [--capability NAME=true|false] FILE.ipa
   sinapis ios fetch-cryptex --version 26.6.2 --directory DIR
   sinapis ios capture-originals --vm DIR --apfs-helper EXE --directory DIR
   sinapis ios stage-graphics --image APFS --resources ZIP --apfs-helper EXE --directory DIR [--signer EXE] [--payload BASE.json]
@@ -111,6 +112,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return fmt.Errorf("解析 IPA 路径: %w", err)
 		}
 		return apiRun(ctx, "", uiapi.Request{Action: "ipa.inspect", Path: path}, out, errOut)
+	}
+	if len(args) >= 2 && args[0] == "ipa" && args[1] == "prepare" {
+		return runIPAPrepare(ctx, args[2:], out, errOut)
 	}
 	if len(args) < 2 || args[0] != "ios" {
 		return errors.New("未知命令；运行 sinapis help 查看用法")
