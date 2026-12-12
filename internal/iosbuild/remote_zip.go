@@ -74,6 +74,9 @@ func CloudOSMergeMatcher(name string) bool {
 type RemoteExtractOptions struct {
 	Concurrency int
 	ChunkBytes  int64
+	// ResumeDir is a private, caller-locked sibling of the output tree.
+	// With a strong ETag, retain contiguous Store prefixes across retries.
+	ResumeDir string
 	// Progress is serialized. Counts are cumulative uncompressed bytes
 	// across the selection, including concurrently written entries.
 	Progress func(entry string, done, total int64)
@@ -137,6 +140,15 @@ func OpenRemoteZIP(ctx context.Context, client *http.Client, rawURL string) (*Re
 
 // RangeRequests returns the number of HTTP Range GET calls performed so far.
 func (rz *RemoteZIP) RangeRequests() int64 { return rz.source.requests.Load() }
+
+// CanResume reports whether If-Match can pin subsequent requests to this ZIP.
+func (rz *RemoteZIP) CanResume() bool {
+	return strongETag(rz.source.etag)
+}
+
+func strongETag(tag string) bool {
+	return len(tag) >= 2 && tag[0] == '"' && tag[len(tag)-1] == '"' && !strings.ContainsAny(tag[1:len(tag)-1], "\" \t\r\n")
+}
 
 // Inspect validates product/board metadata directly against the remote ZIP
 // without downloading the full IPSW.
@@ -208,6 +220,20 @@ func (rz *RemoteZIP) ExtractSelected(ctx context.Context, destDir string, match 
 	if len(selected) == 0 {
 		return nil, errors.New("远端归档中没有匹配目标的条目")
 	}
+	var resume *os.Root
+	if opts.ResumeDir != "" && rz.CanResume() {
+		resume, err = openResumeDir(opts.ResumeDir)
+		if err != nil {
+			return nil, err
+		}
+		defer resume.Close()
+		// Start the large system images first. Small adjacent components
+		// retain archive order so they still share the range windows.
+		sort.SliceStable(selected, func(i, j int) bool {
+			a, b := selected[i].CompressedSize64, selected[j].CompressedSize64
+			return a > uint64(chunkBytes) && a > b
+		})
+	}
 
 	results := make([]RemoteExtractedFile, len(selected))
 	var progress func(string, int64)
@@ -258,7 +284,13 @@ func (rz *RemoteZIP) ExtractSelected(ctx context.Context, destDir string, match 
 				if ctx.Err() != nil {
 					return
 				}
-				rec, err := rz.extractOne(ctx, destDir, j.entry, workers/workerCount, chunkBytes, progress)
+				var rec RemoteExtractedFile
+				var err error
+				if resume != nil && j.entry.Method == zip.Store && j.entry.UncompressedSize64 > uint64(chunkBytes) {
+					rec, err = rz.resumeStored(ctx, resume, j.entry, progress)
+				} else {
+					rec, err = rz.extractOne(ctx, destDir, j.entry, workers/workerCount, chunkBytes, progress)
+				}
 				if err != nil {
 					setErr(err)
 					return
@@ -282,6 +314,23 @@ dispatch:
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	// Keep completed images beside their partial siblings until every
+	// entry succeeds. A failed request must not cost another system image.
+	if resume != nil {
+		for i, rec := range results {
+			target := filepath.Join(destDir, filepath.FromSlash(rec.Name))
+			if rec.Path == target {
+				continue
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+				return nil, err
+			}
+			if err := os.Rename(rec.Path, target); err != nil {
+				return nil, err
+			}
+			results[i].Path = target
+		}
 	}
 	sort.Slice(results, func(i, j int) bool { return results[i].Name < results[j].Name })
 	return results, nil
@@ -409,7 +458,7 @@ func (rz *RemoteZIP) downloadStoreParallel(ctx context.Context, name string, dat
 				if ctx.Err() != nil {
 					return
 				}
-				if err := rz.source.fetchToWriterAt(ctx, dataOffset+sp.relStart, sp.length, f, sp.relStart, func(delta int64) {
+				if err := rz.source.fetchToWriter(ctx, dataOffset+sp.relStart, sp.length, io.NewOffsetWriter(f, sp.relStart), func(delta int64) {
 					if progress != nil {
 						progress(name, delta)
 					}
@@ -619,7 +668,7 @@ func (r *remoteRangeReaderAt) openRange(ctx context.Context, off, length int64) 
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, end))
-	if r.etag != "" {
+	if strongETag(r.etag) {
 		req.Header.Set("If-Match", r.etag)
 	}
 	r.requests.Add(1)
@@ -656,7 +705,7 @@ func (r *remoteRangeReaderAt) fetchRange(ctx context.Context, off int64, dst []b
 	return err
 }
 
-func (r *remoteRangeReaderAt) fetchToWriterAt(ctx context.Context, srcOff, length int64, dst io.WriterAt, dstOff int64, onChunk func(int64)) error {
+func (r *remoteRangeReaderAt) fetchToWriter(ctx context.Context, srcOff, length int64, dst io.Writer, onChunk func(int64)) error {
 	body, err := r.openRange(ctx, srcOff, length)
 	if err != nil {
 		return err
@@ -670,7 +719,7 @@ func (r *remoteRangeReaderAt) fetchToWriterAt(ctx context.Context, srcOff, lengt
 		}
 		n, rerr := body.Read(buf[:min(int64(len(buf)), length-written)])
 		if n > 0 {
-			if _, werr := dst.WriteAt(buf[:n], dstOff+written); werr != nil {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
 				return werr
 			}
 			written += int64(n)
