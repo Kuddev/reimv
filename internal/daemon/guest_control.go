@@ -96,6 +96,16 @@ func guestResult(result any) (uiapi.Event, error) {
 
 func runGuestControl(ctx context.Context, c guest.Control, r uiapi.Request, current func() error) (any, error) {
 	switch r.Action {
+	case "vm.guest.crash":
+		ios, ok := c.(guest.VphonedControl)
+		if !ok || ios.Client == nil || r.Path != "" || r.Directory != "" {
+			return nil, errors.New("崩溃诊断只接受 iOS 客体内的报告路径")
+		}
+		report, err := ios.DiagnoseCrash(ctx, r.Name)
+		if err != nil {
+			return nil, err
+		}
+		return report.Diagnosis, nil
 	case "vm.guest.version":
 		return c.Version(ctx)
 	case "vm.guest.resolution":
