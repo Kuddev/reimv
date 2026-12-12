@@ -53,3 +53,17 @@ block with no content carries the lowercase hex `sha256` of the entire file
 and the final size as its offset. The agent checks this block before committing
 a write and echoes the digest and final offset. On reads the host verifies
 this block before publishing the destination.
+
+## Guest service
+
+Run `sinapis-agent` inside the guest. The default listener accepts only
+host CID 2 on vsock port 6201. For local development use
+`sinapis-agent --http 127.0.0.1:6201` with `SINAPIS_AGENT_TOKEN` set by the
+service manager. The private exchange directory defaults to
+`~/SinapisExchange`. Uploads create new files only. Large screen captures
+are read once from the requesting session.
+
+Run the macOS bridge in the logged-in user's GUI session with Screen Recording
+permission. Launch uses a registered bundle identifier. Enable
+`--allow-shutdown` only for an account authorized to request shutdown.
+The Linux test service advertises version, health and file transfers.
