@@ -134,6 +134,11 @@ func validDisplayFrame(frame *uiapi.Frame) bool {
 	return frame != nil && frame.Revision > 0 && frame.Width > 0 && frame.Width <= 8192 && frame.Height > 0 && frame.Height <= 8192 && frame.Stride >= frame.Width*4 && frame.Stride <= 8192*4+63 && len(frame.BGRA) >= frame.Stride*(frame.Height-1)+frame.Width*4
 }
 
+func (v *deviceView) readyToPresent(id string) bool {
+	return v.freshFrame && v.frame != nil && v.frameID == id && v.sequence != 0 &&
+		v.stream != nil && v.stream.id == id && !v.hidden && v.err == ""
+}
+
 func (m *Model) canDisplay(device *uiapi.Device) bool {
 	_, ok := m.backend.(uiapi.DisplayBackend)
 	return ok && device != nil && device.System == "ios" && device.Capabilities["console.embed"].Available
