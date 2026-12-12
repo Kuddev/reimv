@@ -66,14 +66,30 @@ func checkInstallComponents(payload InstallPayload) error {
 		"/mnt1/sbin/launchd", "/mnt1/usr/bin/vphoned",
 		"/mnt1/System/Library/LaunchDaemons/vphoned.plist",
 		"/mnt1/System/Library/xpc/launchd.plist",
-		"/mnt1/System/Library/Extensions/AppleParavirtGPUMetalIOGPUFamily.bundle/AppleParavirtGPUMetalIOGPUFamily",
+		"/mnt1" + graphicsRoot + graphicsDriver,
 	}
 	if payload.Version == "26.6.2" {
 		required = append(required, "/mnt1/usr/libexec/seputil", "/mnt1/usr/libexec/launchd_cache_loader", "/mnt1/usr/libexec/mobileactivationd")
 	}
+	const gpu = "/mnt1" + graphicsRoot
+	if payload.Build == "23G90" {
+		required = append(required, gpu+"Info.plist", gpu+"_CodeSignature/CodeResources", gpu+graphicsPlugin)
+	}
 	present := make(map[string]bool, len(payload.Files))
 	preboot := false
 	for _, file := range payload.Files {
+		if payload.Build == "23G90" && strings.HasPrefix(file.Target, gpu) {
+			switch strings.TrimPrefix(file.Target, gpu) {
+			case graphicsDriver, graphicsPlugin:
+				if file.Mode&0111 == 0 || file.Bytes <= 0 {
+					return fmt.Errorf("missing executable graphics component: %s", file.Target)
+				}
+			case "Info.plist", "_CodeSignature/CodeResources":
+				if file.Bytes <= 0 {
+					return fmt.Errorf("empty graphics metadata: %s", file.Target)
+				}
+			}
+		}
 		present[file.Target] = true
 		preboot = preboot || strings.HasPrefix(file.Target, "/mnt6/")
 	}

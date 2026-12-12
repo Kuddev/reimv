@@ -23,7 +23,13 @@ func installFixture(t *testing.T) (string, Inputs, InstallPayload) {
 		t.Fatal(err)
 	}
 	payload := InstallPayload{Schema: 1, Model: inputs.Model, Version: inputs.Version, Build: "23G90"}
-	for i, target := range []string{"/mnt1/sbin/launchd", "/mnt1/usr/bin/vphoned", "/mnt1/System/Library/LaunchDaemons/vphoned.plist", "/mnt1/System/Library/xpc/launchd.plist", "/mnt6/restored-volume/usr/standalone/firmware/devicetree.img4", "/mnt1/System/Library/Extensions/AppleParavirtGPUMetalIOGPUFamily.bundle/AppleParavirtGPUMetalIOGPUFamily", "/mnt1/usr/libexec/seputil", "/mnt1/usr/libexec/launchd_cache_loader", "/mnt1/usr/libexec/mobileactivationd"} {
+	const gpu = "/mnt1" + graphicsRoot
+	for i, target := range []string{
+		"/mnt1/sbin/launchd", "/mnt1/usr/bin/vphoned", "/mnt1/System/Library/LaunchDaemons/vphoned.plist",
+		"/mnt1/System/Library/xpc/launchd.plist", "/mnt6/restored-volume/usr/standalone/firmware/devicetree.img4",
+		gpu + graphicsDriver, "/mnt1/usr/libexec/seputil", "/mnt1/usr/libexec/launchd_cache_loader", "/mnt1/usr/libexec/mobileactivationd",
+		gpu + "Info.plist", gpu + "_CodeSignature/CodeResources", gpu + graphicsPlugin,
+	} {
 		source := string(rune('a' + i))
 		data := []byte("synthetic prepared CFW " + source)
 		if err := os.WriteFile(filepath.Join(root, source), data, 0600); err != nil {
@@ -56,7 +62,7 @@ func installFixture(t *testing.T) (string, Inputs, InstallPayload) {
 func TestInstallInputsPinRamdiskPayloadAndHostKeyWithoutSavingPassword(t *testing.T) {
 	work, inputs, payload := installFixture(t)
 	got, pin, host, secret, err := loadInstall(context.Background(), work, inputs)
-	if err != nil || len(got.Files) != 9 || secret != "test-password-only" || host == nil || pin.RestoreSHA256 == "" {
+	if err != nil || len(got.Files) != len(payload.Files) || secret != "test-password-only" || host == nil || pin.RestoreSHA256 == "" {
 		t.Fatal(err)
 	}
 	record, err := os.ReadFile(filepath.Join(work, "install-inputs.json"))
@@ -79,7 +85,11 @@ func TestInstallRejectsIncompleteOrConflictingPayloadBeforePinning(t *testing.T)
 	}{
 		{"missing seputil", func(p *InstallPayload) { p.Files = append(p.Files[:6], p.Files[7:]...) }},
 		{"missing cache loader", func(p *InstallPayload) { p.Files = append(p.Files[:7], p.Files[8:]...) }},
-		{"missing activation service", func(p *InstallPayload) { p.Files = p.Files[:8] }},
+		{"missing activation service", func(p *InstallPayload) { p.Files = append(p.Files[:8], p.Files[9:]...) }},
+		{"missing driver metadata", func(p *InstallPayload) { p.Files = append(p.Files[:9], p.Files[10:]...) }},
+		{"missing resource table", func(p *InstallPayload) { p.Files = append(p.Files[:10], p.Files[11:]...) }},
+		{"missing compiler plugin", func(p *InstallPayload) { p.Files = p.Files[:11] }},
+		{"nonexecutable plugin", func(p *InstallPayload) { p.Files[11].Mode = 0644 }},
 		{"directory overlaps file", func(p *InstallPayload) { p.Directories = []GuestDirectory{{Path: p.Files[0].Target}} }},
 		{"alias overlaps file", func(p *InstallPayload) {
 			p.Aliases = []GuestAlias{{Path: p.Files[0].Target, Target: "/usr/bin/vphoned"}}
