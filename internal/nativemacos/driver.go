@@ -238,6 +238,9 @@ func (d Driver) Register(ctx context.Context, r provision.Record) (string, error
 	if d.Registry == nil || r.Task.ID == "" {
 		return "", errors.New("缺少 macos-arm64 置备任务或资料库")
 	}
+	if provision.MacBundle(r.Request) {
+		return d.registerBundle(ctx, r)
+	}
 	p, err := inspectPlan(ctx, r.Request)
 	if err != nil {
 		return "", err
@@ -245,11 +248,14 @@ func (d Driver) Register(ctx context.Context, r provision.Record) (string, error
 	if err := p.verify(ctx, r.Task.ID); err != nil {
 		return "", err
 	}
+	return d.registerVerified(ctx, p.Spec)
+}
+
+func (d Driver) registerVerified(ctx context.Context, s vm.Spec) (string, error) {
 	list, err := d.Registry.List(ctx)
 	if err != nil {
 		return "", err
 	}
-	s := p.Spec
 	if s.Directory, err = filepath.EvalSymlinks(s.Directory); err != nil {
 		return "", err
 	}

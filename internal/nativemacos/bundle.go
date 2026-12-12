@@ -27,7 +27,11 @@ func createBundle(ctx context.Context, spec vm.Spec, code string, seal func(stri
 // initially blank bank happens to be sparse.
 const firmwareBytes = 2 * vm.ARM64EFIFlashBytes
 
-func stageBundle(ctx context.Context, spec vm.Spec, code string, shared *vm.SharedDiskPlan, seal func(string) error) (err error) {
+func stageBundle(ctx context.Context, spec vm.Spec, code string, shared *vm.SharedDiskPlan, seal func(string) error) error {
+	return stageAndPublish(ctx, spec, code, shared, seal, publishBundle)
+}
+
+func stageAndPublish(ctx context.Context, spec vm.Spec, code string, shared *vm.SharedDiskPlan, seal func(string) error, publish func(string, string) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -104,7 +108,7 @@ func stageBundle(ctx context.Context, spec vm.Spec, code string, shared *vm.Shar
 		return err
 	}
 	// 首次检查之后可能已有另一个创建者完成，发布操作本身也必须排他。
-	return publishBundle(stage, spec.Directory)
+	return publish(stage, spec.Directory)
 }
 
 func copyCode(ctx context.Context, stage string, src *os.File, before os.FileInfo) (err error) {
