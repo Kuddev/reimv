@@ -34,6 +34,7 @@ type NativeDisplay struct {
 	endpoint                             string
 	lock                                 *filelock.Lock
 	buffer                               *framebus.Buffer
+	previous                             <-chan struct{}
 	path                                 string
 	mode, generation, sequence, revision uint64
 	inputMu                              sync.Mutex
@@ -87,7 +88,25 @@ func (s *NativeDisplay) Updates() <-chan NativeDisplayUpdate { return s.updates 
 func (s *NativeDisplay) Close() error                        { s.cancel(); <-s.done; return s.cleanupErr }
 
 func (s *NativeDisplay) bind(ctx context.Context) error {
-	for attempt := 0; attempt < 3; attempt++ {
+	// A mode event has detached the old producer. Keep at most one old
+	// mapping pinned alongside the new one, even during a resize storm.
+	if s.buffer != nil {
+		s.dropPending()
+		done := s.retire()
+		if s.previous != nil {
+			select {
+			case <-s.previous:
+			case <-done:
+				done = s.previous
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-s.qmp.done:
+				return errors.New("display disconnected during resize")
+			}
+		}
+		s.previous = done
+	}
+	for {
 		mode := s.qmp.signal(s.display).Mode
 		data, err := s.qmp.call(ctx, "x-sinapis-display-info", map[string]any{"display": s.display})
 		if err != nil {
@@ -97,8 +116,8 @@ func (s *NativeDisplay) bind(ctx context.Context) error {
 		if err = json.Unmarshal(data, &info); err != nil {
 			return err
 		}
-		if info.Width > 8192 || info.Height > 8192 {
-			return errors.New("invalid native display mode")
+		if s.qmp.signal(s.display).Mode != mode {
+			continue
 		}
 		if info.Width == 0 || info.Height == 0 {
 			if _, err = s.qmp.call(ctx, "x-sinapis-display-unbind", map[string]any{"display": s.display}); err != nil {
@@ -108,60 +127,80 @@ func (s *NativeDisplay) bind(ctx context.Context) error {
 			s.mode = mode
 			return nil
 		}
+		width, height, err := framebus.OutputSize(info.Width, info.Height, s.scale)
+		if err != nil {
+			return err
+		}
 		dir, err := os.MkdirTemp(s.directory, "frames-")
 		if err != nil {
 			return err
 		}
 		path := filepath.Join(dir, "pixels")
-		b, err := framebus.Create(path, int((info.Width+s.scale-1)/s.scale), int((info.Height+s.scale-1)/s.scale))
+		b, err := framebus.Create(path, width, height)
 		if err != nil {
 			os.Remove(dir)
 			return err
 		}
 		b.SetSubscribers(1)
 		_, err = s.qmp.call(ctx, "x-sinapis-display-bind", map[string]any{"display": s.display, "path": path, "fps": s.fps, "scale": s.scale})
-		if err != nil {
-			retireDisplayBuffer(b, path)
-			if s.qmp.signal(s.display).Mode != mode {
+		if changed := s.qmp.signal(s.display).Mode != mode; changed || err != nil {
+			<-retireDisplayBuffer(b, path)
+			if changed {
 				continue
 			}
 			return err
 		}
-		s.retire()
 		s.buffer, s.path, s.mode = b, path, mode
 		s.generation++
 		s.sequence = 0
 		return nil
 	}
-	return errors.New("display mode changed repeatedly while binding")
 }
 
-func retireDisplayBuffer(b *framebus.Buffer, path string) {
+func retireDisplayBuffer(b *framebus.Buffer, path string) <-chan struct{} {
 	b.SetSubscribers(0)
 	done := b.Retire()
 	go func() {
 		<-done
 		if b.RetireError() == nil {
-			os.Remove(path)
-			os.Remove(filepath.Dir(path))
+			// A Windows client can still be unmapping a cached view.
+			for delay := time.Millisecond; delay <= time.Second; delay *= 2 {
+				err := os.Remove(path)
+				if err == nil || errors.Is(err, os.ErrNotExist) {
+					os.Remove(filepath.Dir(path))
+					break
+				}
+				time.Sleep(delay)
+			}
 		}
 	}()
+	return done
 }
-func (s *NativeDisplay) retire() {
+func (s *NativeDisplay) retire() <-chan struct{} {
 	if s.buffer != nil {
-		retireDisplayBuffer(s.buffer, s.path)
+		done := retireDisplayBuffer(s.buffer, s.path)
 		s.buffer = nil
 		s.path = ""
+		return done
 	}
+	return nil
 }
 
-func (s *NativeDisplay) publish(update NativeDisplayUpdate) {
+func (s *NativeDisplay) dropPending() bool {
 	select {
 	case old := <-s.updates:
 		if old.Frame != nil {
 			old.Frame.Release()
+			return true
 		}
 	default:
+	}
+	return false
+}
+
+func (s *NativeDisplay) publish(update NativeDisplayUpdate) {
+	if s.dropPending() && update.Frame != nil {
+		update.Frame.Dirty = nil
 	}
 	s.updates <- update
 }
@@ -197,13 +236,7 @@ func (s *NativeDisplay) run() {
 		}
 		select {
 		case <-s.ctx.Done():
-			select {
-			case old := <-s.updates:
-				if old.Frame != nil {
-					old.Frame.Release()
-				}
-			default:
-			}
+			s.dropPending()
 			return
 		case <-s.qmp.done:
 			s.qmp.mu.Lock()
