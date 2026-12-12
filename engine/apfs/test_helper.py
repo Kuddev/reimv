@@ -28,6 +28,8 @@ def responses(data):
 
 
 class ImageTests(unittest.TestCase):
+    wine = None
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='sinapis-apfs-')
         self.addCleanup(temporary.cleanup)
@@ -35,7 +37,14 @@ class ImageTests(unittest.TestCase):
         shutil.copyfile(self.fixture, self.image)
 
     def run_worker(self, data, mode='write', success=True):
-        result = subprocess.run([str(self.helper), 'session', str(self.image), mode],
+        cmd = [str(self.helper)]
+        image = str(self.image)
+        if self.wine:
+            cmd.insert(0, self.wine)
+            # A stock Wine prefix maps Z: to the host root. Pass the Unicode
+            # path as one argument, just as native wmain receives it.
+            image = 'Z:' + self.image.resolve().as_posix().replace('/', '\\')
+        result = subprocess.run([*cmd, 'session', image, mode],
                                 input=data, capture_output=True, timeout=30)
         diagnostics = result.stderr.decode('utf-8', errors='replace')[-4000:]
         if success:
@@ -110,6 +119,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--helper', type=Path, required=True)
     parser.add_argument('--image', type=Path, required=True)
+    parser.add_argument('--wine', metavar='LOADER', help='Run the Win64 helper under Wine (default Z: mapping)')
     args = parser.parse_args()
+    ImageTests.wine = args.wine
+    print('Image checks:', 'Wine: ' + args.wine if args.wine else 'native', flush=True)
     ImageTests.helper, ImageTests.fixture = args.helper.resolve(), args.image.resolve()
     unittest.main(argv=[__file__], verbosity=2)

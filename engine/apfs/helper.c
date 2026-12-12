@@ -302,6 +302,12 @@ int wmain(int argc, wchar_t **argv) {
     }
     const int writable = !wcscmp(argv[3], L"write");
     struct lkl_disk disk = {0};
+    /* LKL schedules one virtual CPU. Running its host threads on one allowed
+       processor avoids intermittent session timeouts observed under Wine. */
+    DWORD_PTR allowed, system_mask;
+    HANDLE self = GetCurrentProcess();
+    if (GetProcessAffinityMask(self, &allowed, &system_mask) && allowed)
+        SetProcessAffinityMask(self, allowed & (0 - allowed));
     _setmode(_fileno(stdin), _O_BINARY); _setmode(_fileno(stdout), _O_BINARY);
     disk.handle = CreateFileW(argv[2], GENERIC_READ | (writable ? GENERIC_WRITE : 0), 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (disk.handle == INVALID_HANDLE_VALUE) { fprintf(stderr, "cannot open image: %lu\n", GetLastError()); return 1; }
