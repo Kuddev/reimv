@@ -14,6 +14,7 @@ type GuestProfile struct {
 	CPU              ARM64AccelProfile
 	DefaultMemoryGiB int
 	requiredFiles    []string
+	validateFirmware func(dir string) error
 	boot             func(spec vm.Spec, cpus, hz int, headless bool) (guestBoot, error)
 }
 
@@ -45,7 +46,17 @@ func validateNative(spec vm.Spec) (vm.DiskBase, error) {
 	if err != nil {
 		return vm.DiskBase{}, err
 	}
-	return profile.validateFiles(spec)
+	base, err := profile.validateFiles(spec)
+	if err != nil {
+		return vm.DiskBase{}, err
+	}
+	// A validation probe must leave first-boot firmware state untouched.
+	if profile.validateFirmware != nil {
+		if err := profile.validateFirmware(spec.Directory); err != nil {
+			return vm.DiskBase{}, err
+		}
+	}
+	return base, nil
 }
 
 func (p GuestProfile) validateFiles(spec vm.Spec) (vm.DiskBase, error) {

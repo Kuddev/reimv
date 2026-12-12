@@ -31,21 +31,32 @@ func macOSGuestProfile(spec vm.Spec) (GuestProfile, error) {
 		CPU:              ARM64Generic,
 		DefaultMemoryGiB: vm.MacOSARM64.DefaultMemoryGiB(),
 		requiredFiles:    vm.MacOSARM64.StaticBootFiles(),
-		boot: func(spec vm.Spec, cpus, hz int, headless bool) (guestBoot, error) {
+		validateFirmware: vm.ValidateARM64UEFI,
+		boot: func(spec vm.Spec, cpus, _ int, headless bool) (guestBoot, error) {
 			if !headless && (!c.Graphics || !c.FrameBus) {
 				return guestBoot{}, errors.New("macos-arm64 图形模式需要引擎声明 graphics 和 frames_shm")
 			}
+			if err := vm.PrepareARM64UEFI(spec.Directory); err != nil {
+				return guestBoot{}, err
+			}
 			boot := guestBoot{
 				smp:            strconv.Itoa(cpus),
-				firmwareArgs:   []string{"-cpu", "max", "-bios", filepath.Join(spec.Directory, vm.ARM64EFIFirmware)},
+				firmwareArgs:   []string{"-cpu", "max"},
 				machineOptions: ",gic-version=3",
-				afterRoot:      []string{"-device", "virtio-blk-pci,drive=root-pci,bootindex=1"},
-				engineEnv:      genericARM64Environment(),
+				beforeRoot: []string{
+					"-drive", "file=" + filepath.Join(spec.Directory, vm.ARM64EFIFirmware) + ",if=pflash,unit=0,format=raw,readonly=on",
+					"-drive", "file=" + filepath.Join(spec.Directory, vm.ARM64EFIVars) + ",if=pflash,unit=1,format=raw,readonly=off",
+				},
+				afterRoot: []string{"-device", "virtio-blk-pci,drive=root-pci,bootindex=1"},
+				engineEnv: genericARM64Environment(),
 			}
 			if !headless {
 				boot.machineOptions += ",memory-backend=ram0"
-				// Skip the x86 VGA option ROM. QEMU's EDID rate is in millihertz.
-				boot.afterRoot = append(boot.afterRoot, "-device", fmt.Sprintf("bochs-display,romfile=,refresh_rate=%d", hz*1000))
+				boot.afterRoot = append(boot.afterRoot,
+					"-device", "virtio-gpu-pci",
+					"-device", "virtio-keyboard-pci",
+					"-device", "virtio-tablet-pci",
+				)
 			}
 			return boot, nil
 		},

@@ -21,14 +21,17 @@ func macOSFixture(t *testing.T) vm.Spec {
 		Directory: t.TempDir(), Runtime: t.TempDir(), DisplayHz: 120,
 	}
 	for path, data := range map[string]string{
-		NativeExecutable(spec.Runtime):               "engine",
-		filepath.Join(spec.Runtime, "manifest.json"): virtManifest,
-		filepath.Join(spec.Directory, "QEMU_EFI.fd"): "firmware",
-		filepath.Join(spec.Directory, "Disk.img"):    "disk",
+		NativeExecutable(spec.Runtime):                     "engine",
+		filepath.Join(spec.Runtime, "manifest.json"):       virtManifest,
+		filepath.Join(spec.Directory, vm.ARM64EFIFirmware): "",
+		filepath.Join(spec.Directory, "Disk.img"):          "disk",
 	} {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.Truncate(filepath.Join(spec.Directory, vm.ARM64EFIFirmware), vm.ARM64EFIFlashBytes); err != nil {
+		t.Fatal(err)
 	}
 	return spec
 }
@@ -37,6 +40,10 @@ func TestGuestProfileMacOSARM64(t *testing.T) {
 	spec := macOSFixture(t)
 	if err := Validate(spec); err != nil {
 		t.Fatal(err)
+	}
+	vars := filepath.Join(spec.Directory, vm.ARM64EFIVars)
+	if _, err := os.Lstat(vars); !os.IsNotExist(err) {
+		t.Fatalf("validation touched VARS: %v", err)
 	}
 	t.Setenv("VPHONE_TARGET_PAGE_BITS", "14")
 	t.Setenv("VPHONE_XHCI_NONREMOVABLE", "1")
@@ -59,7 +66,9 @@ func TestGuestProfileMacOSARM64(t *testing.T) {
 		}
 		args := strings.Join(cmd.Args[1:], "\n")
 		for _, want := range []string{
-			"-accel\ntcg,thread=multi,tb-size=512\n-smp\n4\n-m\n4G\n-cpu\nmax\n-bios\n" + filepath.Join(spec.Directory, "QEMU_EFI.fd"),
+			"-accel\ntcg,thread=multi,tb-size=512\n-smp\n4\n-m\n4G\n-cpu\nmax\n",
+			"-drive\nfile=" + filepath.Join(spec.Directory, vm.ARM64EFIFirmware) + ",if=pflash,unit=0,format=raw,readonly=on\n" +
+				"-drive\nfile=" + vars + ",if=pflash,unit=1,format=raw,readonly=off\n",
 			"-M\nvirt,gic-version=3", "-drive\nfile=" + filepath.Join(spec.Directory, root),
 			"-device\nvirtio-blk-pci,drive=root-pci,bootindex=1", "socket,id=vsock,host=127.0.0.1,port=9000,server=off",
 			"sinapis-vsock-pci,guest-cid=42,chardev=vsock",
@@ -68,9 +77,16 @@ func TestGuestProfileMacOSARM64(t *testing.T) {
 				t.Fatalf("missing %q: %s", want, args)
 			}
 		}
-		if strings.Count(args, "-drive\n") != 1 || strings.Contains(args, "memory-backend") == headless ||
-			slices.Contains(cmd.Args, "bochs-display,romfile=,refresh_rate=120000") == headless {
+		if info, err := os.Stat(vars); err != nil || info.Size() != vm.ARM64EFIFlashBytes {
+			t.Fatalf("invalid VARS: %v %v", info, err)
+		}
+		if strings.Count(args, "-drive\n") != 3 || strings.Contains(args, "memory-backend") == headless {
 			t.Fatalf("unexpected root or display, headless=%t: %s", headless, args)
+		}
+		for _, dev := range []string{"virtio-gpu-pci", "virtio-keyboard-pci", "virtio-tablet-pci"} {
+			if strings.Contains(args, "-device\n"+dev+"\n") == headless {
+				t.Errorf("unexpected %s configuration, headless=%t: %s", dev, headless, args)
+			}
 		}
 		if !headless {
 			if !slices.Contains(cmd.Args, "virt,gic-version=3,memory-backend=ram0") ||
@@ -79,7 +95,7 @@ func TestGuestProfileMacOSARM64(t *testing.T) {
 				t.Fatalf("missing shared RAM: %s", args)
 			}
 		}
-		for _, key := range []string{"vresearch", "apple-gfx", "maxcpus", "pflash", "ecid", "OpenAVB", "SEP", "nvram", "vusb"} {
+		for _, key := range []string{"vresearch", "apple-gfx", "maxcpus", "-bios", "bochs-display", "ecid", "OpenAVB", "SEP", "nvram", "vusb"} {
 			if strings.Contains(args, key) {
 				t.Errorf("unexpected %s in %s", key, args)
 			}
@@ -148,10 +164,29 @@ func TestGuestProfileMacOSValidation(t *testing.T) {
 		t.Error("accepted unsupported refresh rate")
 	}
 	spec.DisplayHz = 0
-	if err := os.Remove(filepath.Join(spec.Directory, "QEMU_EFI.fd")); err != nil {
+	if err := os.Remove(filepath.Join(spec.Directory, vm.ARM64EFIFirmware)); err != nil {
 		t.Fatal(err)
 	}
 	if err := Validate(spec); err == nil {
 		t.Error("accepted missing UEFI firmware")
+	}
+}
+
+func TestGuestProfileMacOSRejectsInvalidFlash(t *testing.T) {
+	for _, name := range []string{vm.ARM64EFIFirmware, vm.ARM64EFIVars} {
+		spec := macOSFixture(t)
+		path := filepath.Join(spec.Directory, name)
+		if err := os.WriteFile(path, []byte("short"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Validate(spec); err == nil {
+			t.Errorf("validated truncated %s", name)
+		}
+		if cmd, err := NativeCommand(spec, NativeOptions{Headless: true}); err == nil || cmd != nil {
+			t.Errorf("accepted truncated %s", name)
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != "short" {
+			t.Errorf("overwrote %s", name)
+		}
 	}
 }

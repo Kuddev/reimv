@@ -48,12 +48,16 @@ func TestPrepareNativeMacOSSharedMemory(t *testing.T) {
 	dir := t.TempDir()
 	for name, data := range map[string]string{
 		filepath.Base(engine.NativeExecutable(dir)): "engine",
-		vm.ARM64EFIFirmware:                         "firmware", "Disk.img": "disk",
-		"manifest.json": `{"schema":1,"capabilities":{"board":"virt","cpu":"generic-arm64","accelerator":"tcg","graphics":true,"frames_shm":true}}`,
+		vm.ARM64EFIFirmware:                         "",
+		"Disk.img":                                  "disk",
+		"manifest.json":                             `{"schema":1,"capabilities":{"board":"virt","cpu":"generic-arm64","accelerator":"tcg","graphics":true,"frames_shm":true}}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.Truncate(filepath.Join(dir, vm.ARM64EFIFirmware), vm.ARM64EFIFlashBytes); err != nil {
+		t.Fatal(err)
 	}
 	spec := vm.Spec{Name: "desktop", Engine: "sinapis-ios", System: "macos", Directory: dir, Runtime: dir, CID: 7}
 	cmd, channels, err := prepareNative(&spec, "", 2)
