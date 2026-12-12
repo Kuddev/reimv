@@ -18,12 +18,13 @@ import (
 )
 
 type process struct {
-	control  sync.Mutex
-	record   vm.Record
-	command  *exec.Cmd
-	done     chan struct{}
-	qmp      string
-	channels *nativeChannels
+	control   sync.Mutex
+	record    vm.Record
+	command   *exec.Cmd
+	done      chan struct{}
+	qmp       string
+	channels  *nativeChannels
+	readiness *readyCheck
 }
 type Manager struct {
 	Admission          *scheduler.Admission

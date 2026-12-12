@@ -9,6 +9,17 @@ import (
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
+type readyCheck struct {
+	done chan struct{}
+	ok   bool
+}
+
+// Caller holds m.mu.
+func (m *Manager) canProbe(p *process) bool {
+	return m.active[p.record.ID] == p &&
+		(p.record.State == "starting" || p.record.State == "running" || p.record.State == "paused")
+}
+
 // WaitReady belongs to an explicit first-boot task. The health request, engine
 // lifetime and timeout determine completion; starting QEMU is insufficient.
 func (m *Manager) WaitReady(ctx context.Context, id string) (vm.Record, error) {
@@ -18,6 +29,62 @@ func (m *Manager) WaitReady(ctx context.Context, id string) (vm.Record, error) {
 	if p == nil || p.channels == nil {
 		return vm.Record{}, errors.New("native VM is not running")
 	}
+	return m.waitProcessReady(ctx, p)
+}
+
+// The background startup check and provisioner share one in-flight request.
+// A later explicit check still has to obtain a fresh health response.
+func (m *Manager) waitProcessReady(ctx context.Context, p *process) (vm.Record, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return vm.Record{}, err
+		}
+		m.mu.Lock()
+		if !m.canProbe(p) {
+			m.mu.Unlock()
+			return vm.Record{}, errors.New("native VM is not running")
+		}
+		check := p.readiness
+		if check == nil {
+			check = &readyCheck{done: make(chan struct{})}
+			p.readiness = check
+			m.mu.Unlock()
+			err := probeNativeReady(ctx, p)
+			if err == nil {
+				m.confirmNativeReady(p)
+			}
+			m.mu.Lock()
+			p.readiness = nil
+			check.ok = err == nil
+			close(check.done)
+			m.mu.Unlock()
+			if err != nil {
+				return vm.Record{}, err
+			}
+		} else {
+			m.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return vm.Record{}, ctx.Err()
+			case <-check.done:
+				if !check.ok {
+					// Another caller's timeout does not expire our own budget.
+					continue
+				}
+			}
+		}
+		m.mu.Lock()
+		record := p.record
+		live := m.active[record.ID] == p
+		m.mu.Unlock()
+		if live && record.GuestReady && record.State == "running" {
+			return record, nil
+		}
+		return record, errors.New("guest responded after VM left its running state")
+	}
+}
+
+func probeNativeReady(ctx context.Context, p *process) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() {
@@ -30,30 +97,23 @@ func (m *Manager) WaitReady(ctx context.Context, id string) (vm.Record, error) {
 	select {
 	case <-p.channels.ready:
 	case <-ctx.Done():
-		return vm.Record{}, ctx.Err()
+		return ctx.Err()
 	}
-	var last error
+	delay := 50 * time.Millisecond
 	for {
 		probe, stop := context.WithTimeout(ctx, 30*time.Second)
-		_, last = p.channels.client.Health(probe)
+		_, last := p.channels.client.Health(probe)
 		stop()
 		if last == nil {
-			m.confirmNativeReady(p)
-			m.mu.Lock()
-			record := p.record
-			live := m.active[id] == p
-			m.mu.Unlock()
-			if live && record.GuestReady && record.State == "running" {
-				return record, nil
-			}
-			return record, errors.New("guest responded after VM left its running state")
+			return ctx.Err()
 		}
-		timer := time.NewTimer(2 * time.Second)
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return vm.Record{}, fmt.Errorf("waiting for guest readiness: %w", errors.Join(ctx.Err(), last))
+			return fmt.Errorf("waiting for guest readiness: %w", errors.Join(ctx.Err(), last))
 		case <-timer.C:
+			delay = min(delay*2, 2*time.Second)
 		}
 	}
 }
@@ -63,13 +123,13 @@ func (m *Manager) WaitReady(ctx context.Context, id string) (vm.Record, error) {
 func (m *Manager) awaitNativeReady(p *process) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
-	_, _ = m.WaitReady(ctx, p.record.ID)
+	_, _ = m.waitProcessReady(ctx, p)
 }
 
 func (m *Manager) confirmNativeReady(p *process) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.active[p.record.ID] != p || (p.record.State != "starting" && p.record.State != "paused" && p.record.State != "running") {
+	if !m.canProbe(p) {
 		return
 	}
 	p.record.GuestReady = true
