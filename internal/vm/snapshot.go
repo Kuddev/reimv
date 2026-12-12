@@ -175,6 +175,9 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 		}
 	}()
 
+	if err := CheckPrivateDisk(overlayPath); err != nil {
+		return rec, err
+	}
 	overlayBytes, overlayHash, err := copyFileHashed(ctx, overlayPath, filepath.Join(tmpDir, "Disk.qcow2"))
 	if err != nil {
 		return rec, fmt.Errorf("复制 Disk.qcow2 快照失败：%w", err)
@@ -420,6 +423,9 @@ func (r SnapshotRecord) validCold(name string) bool {
 		return false
 	}
 	efi := r.EFIVarsSHA256 != ""
+	if _, err := hex.DecodeString(r.EFIVarsSHA256); err != nil {
+		return false
+	}
 	if efi && (r.HasNVRAM || r.HasSEPStorage || r.HasGfxRes || len(r.EFIVarsSHA256) != sha256.Size*2) {
 		return false
 	}
@@ -445,6 +451,8 @@ func (r SnapshotRecord) validCold(name string) bool {
 // Keep snapshot records comparable across repeated QMP inventory reads.
 func (r SnapshotRecord) bootDigest(file string) string {
 	switch file {
+	case ARM64EFIVars:
+		return strings.ToLower(r.EFIVarsSHA256)
 	case "nvram.bin":
 		return r.NVRAMSHA256
 	case "SEPStorage":
@@ -550,7 +558,17 @@ func hashFile(ctx context.Context, path string) (int64, string, error) {
 func ColdSnapshot(ctx context.Context, dir, op, name string, opts SnapshotOptions) (any, error) {
 	switch op {
 	case "snapshot.list":
-		return ListSnapshots(dir)
+		records, err := ListSnapshots(dir)
+		if err != nil || opts.Profile == "" {
+			return records, err
+		}
+		out := records[:0]
+		for _, rec := range records {
+			if rec.Profile == opts.Profile {
+				out = append(out, rec)
+			}
+		}
+		return out, nil
 	case "snapshot.create":
 		return CreateSnapshot(ctx, dir, name, opts)
 	case "snapshot.restore":

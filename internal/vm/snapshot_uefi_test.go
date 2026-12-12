@@ -103,3 +103,65 @@ func TestColdSnapshotUEFIVariableBank(t *testing.T) {
 	}
 	assertState("base", rec.EFIVarsSHA256)
 }
+
+func TestQEMUUEFIColdClone(t *testing.T) {
+	img := os.Getenv("SINAPIS_TEST_QEMU_IMG")
+	if img == "" {
+		t.Skip("requires qemu-img")
+	}
+	src := t.TempDir()
+	for _, name := range []string{ARM64EFIFirmware, "Disk.img"} {
+		syntheticFlash(t, filepath.Join(src, name), ARM64EFIFlashBytes)
+	}
+	if err := PrepareARM64UEFI(src); err != nil {
+		t.Fatal(err)
+	}
+	opts := SnapshotOptions{Profile: MacOSARM64, QEMUImg: img}
+	rec, err := CreateSnapshot(t.Context(), src, "base", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other, err := ColdSnapshot(t.Context(), src, "snapshot.list", "", SnapshotOptions{Profile: IOSARM64}); err != nil || len(other.([]SnapshotRecord)) != 0 {
+		t.Fatal("cross-profile list", err)
+	}
+	dst := filepath.Join(t.TempDir(), "child")
+	if _, err := CloneSnapshot(t.Context(), src, "base", dst, SnapshotOptions{Profile: IOSARM64, QEMUImg: img}); err == nil {
+		t.Fatal("cross-profile clone")
+	}
+	write := func(dir string, b byte) {
+		f, err := os.OpenFile(filepath.Join(dir, ARM64EFIVars), os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.WriteAt([]byte{b}, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err = f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(src, 1)
+	write(rec.Directory, 2)
+	if _, err := CloneSnapshot(t.Context(), src, "base", dst, opts); err == nil {
+		t.Fatal("copied corrupt variables")
+	}
+	write(rec.Directory, 0)
+	clean, err := CloneSnapshot(t.Context(), src, "base", dst, opts)
+	if err != nil || clean.Profile != MacOSARM64 || rec.EFIVarsSHA256 != clean.EFIVarsSHA256 {
+		t.Fatal(clean, err)
+	}
+	for _, dir := range []string{src, dst} {
+		if err := ValidateARM64UEFI(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(dst, 3)
+	if _, err := RestoreSnapshot(t.Context(), dst, "clean"); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{src, dst, rec.Directory, clean.Directory} {
+		if _, hash, err := hashFile(t.Context(), filepath.Join(dir, ARM64EFIVars)); err != nil || (hash == rec.EFIVarsSHA256) != (dir != src) {
+			t.Fatal(dir, err)
+		}
+	}
+}

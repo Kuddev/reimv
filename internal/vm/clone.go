@@ -41,6 +41,11 @@ func CloneTemplate(ctx context.Context, source, target, taskID string, virtualBy
 	if taskID == "" || virtualBytes <= 0 {
 		return SnapshotRecord{}, errors.New("模板需要任务标识和虚拟容量")
 	}
+	// The registered template recipe currently provisions only iOS.
+	if opts.Profile != "" && opts.Profile != IOSARM64 {
+		return SnapshotRecord{}, errors.New("此模板置备配方仅适用于 iOS")
+	}
+	opts.Profile = IOSARM64
 	return cloneSnapshot(ctx, source, "clean", target, cloneOptions{SnapshotOptions: opts, taskID: taskID, virtualBytes: virtualBytes})
 }
 
@@ -53,7 +58,7 @@ func CheckTemplateClone(dir, taskID string, virtualBytes int64) error {
 	}
 	var reset SnapshotRecord
 	if json.Unmarshal(data, &reset) != nil || taskID == "" || reset.CloneTaskID != taskID ||
-		reset.Name != "clean" || reset.Live || reset.BaseDiskBytes != virtualBytes {
+		!reset.validCold("clean") || reset.EFIVarsSHA256 != "" || !reset.HasNVRAM || !reset.HasGfxRes || reset.BaseDiskBytes != virtualBytes {
 		return errors.New("已有 VM 不是此任务的模板克隆")
 	}
 	base, err := FindDiskBase(dir)
@@ -140,18 +145,37 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 		return empty, err
 	}
 	var rec SnapshotRecord
-	if err := json.Unmarshal(data, &rec); err != nil || !rec.validCold(name) || !rec.HasNVRAM || !rec.HasGfxRes {
-		return empty, errors.New("需要包含 NVRAM 和显示配置的完整冷快照")
+	if err := json.Unmarshal(data, &rec); err != nil || !rec.validCold(name) {
+		return empty, errors.New("冷快照元数据无效")
 	}
 	if base.VirtualBytes != rec.BaseDiskBytes || base.VirtualBytes == 0 {
 		return empty, errors.New("快照原始基线磁盘大小不符")
 	}
-	files := map[string]string{"nvram.bin": snap, "gfx-res": snap}
-	for _, name := range IOSARM64.StaticBootFiles() {
-		files[name] = src
+	efi, err := snapshotUEFI(src, false)
+	if err != nil {
+		return empty, err
 	}
-	if rec.HasSEPStorage {
-		files["SEPStorage"] = snap
+	profile := snapshotProfile(efi)
+	if efi != (rec.EFIVarsSHA256 != "") || opts.Profile != "" && opts.Profile != profile {
+		return empty, errors.New("快照与克隆客体类型不符")
+	}
+	files := make(map[string]string)
+	for _, file := range profile.StaticBootFiles() {
+		files[file] = src
+	}
+	if efi {
+		if _, err := checkFlash(filepath.Join(snap, ARM64EFIVars), os.O_RDONLY); err != nil {
+			return empty, err
+		}
+		files[ARM64EFIVars] = snap
+	} else {
+		if !rec.HasNVRAM || !rec.HasGfxRes {
+			return empty, errors.New("需要包含 NVRAM 和显示配置的完整冷快照")
+		}
+		files["nvram.bin"], files["gfx-res"] = snap, snap
+		if rec.HasSEPStorage {
+			files["SEPStorage"] = snap
+		}
 	}
 	if opts.taskID != "" {
 		if base.Name != PackedBase || base.VirtualBytes != opts.virtualBytes {
@@ -237,6 +261,11 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 		from := filepath.Join(dir, file)
 		if err := regularCloneFile(from); err != nil {
 			return empty, err
+		}
+		if dir == snap {
+			if err := CheckPrivateDisk(from); err != nil {
+				return empty, err
+			}
 		}
 		_, digest, err := copyFileHashed(ctx, from, filepath.Join(stage, file))
 		if err != nil {

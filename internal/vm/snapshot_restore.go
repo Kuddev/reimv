@@ -58,6 +58,12 @@ func restoreColdFiles(ctx context.Context, dir string, rec SnapshotRecord, meta 
 		if err != nil || !info.Mode().IsRegular() {
 			return fmt.Errorf("冷快照文件缺失或无效：%s", name)
 		}
+		// A saved disk may back linked clones. Firmware is always private.
+		if name != overlayName {
+			if err := CheckPrivateDisk(filepath.Join(rec.Directory, name)); err != nil {
+				return err
+			}
+		}
 		if name == "Disk.qcow2" && info.Size() != rec.OverlayBytes {
 			return fmt.Errorf("快照 %q 磁盘大小异常", rec.Name)
 		}
