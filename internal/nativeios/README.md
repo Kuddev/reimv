@@ -76,6 +76,31 @@ Windows 使用同一命令和输入格式，路径改为本机绝对路径，工
 固件助手必须支持 `patch-firmware` 和所选版本的完整补丁流程。Windows 的组件助手
 仅提供单个组件命令，尚不能执行这一完整步骤。真实固件处理还需要对应助手的宿主工具。
 
+## 从已有设备快速置备
+
+使用已安装完成、能正常启动并响应代理的本机设备。先退出个人账号并停机；
+模板保留原设备身份、所有文件和应用数据，仅用于同一用户的私有环境。
+模板、源设备和新设备目录须在同一支持硬链接的文件系统上。以下示例使用
+iOS 26.6.2；按源设备填写实际版本，选择未占用的 CID。
+
+```sh
+sinapis vm snapshot create --directory SOURCE --runtime ENGINE --name ready
+sinapis vm snapshot pack --directory SOURCE --runtime ENGINE --name ready --target TEMPLATE
+sinapis vm provision --template TEMPLATE --runtime ENGINE --directory NEW_BUNDLE \
+  --version 26.6.2 --cid 42 --memory-gib 3 --wait 1h
+```
+
+前两步只需执行一次，默认使用 zstd，详见[模板格式](../../docs/arch/F9-snapshot-restore.md)。
+按模板原容量创建独立写层，不能用 `--disk-gib` 调整容量。任务依次执行
+克隆、启动和设置，等待真实代理、数据迁移及解锁响应。启动失败可使用
+`sinapis task retry --wait 1h TASK_ID`；中断后使用 `task resume`。保留新设备的
+`clean` 快照直至任务完成，重试不需要重新下载固件或重做恢复。
+
+完整恢复仍检查数据目录 60 GiB、设备目录 25 GiB。模板模式只检查数据位置
+16 MiB、设备位置 16 MiB 元数据和 512 MiB 初始写入余量，再加私有 ROM、
+设备标识、启动状态及重置副本的文件长度，不重复计算共享基盘。余量不是
+写入上限；安装应用和保存热快照前需另留空间。
+
 ## 已准备的 SSH ramdisk 与 CFW 文件
 
 在输入清单加入下列字段。SSH 恢复目录须已包含 ramdisk、对应 trust cache、research

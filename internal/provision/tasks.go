@@ -90,9 +90,26 @@ func recipe(system string) []uiapi.Step {
 	return steps
 }
 
+const TemplateRecipe = "builtin-ios-template"
+
 func (s Store) Create(ctx context.Context, r uiapi.Request) (Record, error) {
+	if r.Action == "provision.template" {
+		if r.System != "ios" || r.Engine != uiapi.NativeIOSEngine || !filepath.IsAbs(r.Path) || !filepath.IsAbs(r.Runtime) ||
+			strings.ContainsAny(r.Path+r.Runtime, ",\r\n\x00") || r.GuestCID < 3 || r.GuestCID == ^uint32(0) {
+			return Record{}, errors.New("模板置备需要原生 iOS、模板和引擎绝对路径以及有效 CID")
+		}
+		d := builtinDefinition(r.System)
+		d.ID = TemplateRecipe
+		d.Steps = []RecipeStep{
+			{ID: "template.clone", Type: "snapshot", Name: "校验模板并创建独立写层"},
+			{ID: "boot", Type: "guest.wait", Name: "启动并等待客体", Needs: []string{"template.clone"}},
+			{ID: "setup", Type: "user.action", Name: "完成设置", Needs: []string{"boot"}},
+		}
+		return s.CreateRecipe(ctx, r, d)
+	}
 	return s.CreateRecipe(ctx, r, builtinDefinition(r.System))
 }
+
 func (s Store) CreateRecipe(ctx context.Context, r uiapi.Request, definition Definition) (Record, error) {
 	if r.System == "ios" && (r.Resources.DiskGiB < uiapi.MinDiskGiB || r.Resources.DiskGiB > uiapi.MaxDiskGiB) {
 		return Record{}, fmt.Errorf("iOS 磁盘容量须为 %d–%d GiB", uiapi.MinDiskGiB, uiapi.MaxDiskGiB)

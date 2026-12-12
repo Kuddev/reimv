@@ -9,6 +9,7 @@ import (
 
 	"github.com/Kuddev/sinapis/internal/apiv1"
 	"github.com/Kuddev/sinapis/internal/uiapi"
+	"github.com/Kuddev/sinapis/internal/vm"
 )
 
 func runProvision(ctx context.Context, args []string, out, errOut io.Writer) error {
@@ -16,6 +17,8 @@ func runProvision(ctx context.Context, args []string, out, errOut io.Writer) err
 	f.SetOutput(errOut)
 	root := f.String("data-dir", "", "daemon 数据目录")
 	inputs := f.String("inputs", "", "原生引擎与固件输入 JSON")
+	template := f.String("template", "", "已停机的压缩模板目录，使用 clean 冷快照")
+	runtimeDir := f.String("runtime", "", "模板使用的原生引擎目录")
 	directory := f.String("directory", "", "新 VM bundle 的绝对路径")
 	name := f.String("name", "iPhone 16", "设备名称")
 	version := f.String("version", "", "与输入清单一致的 iOS 版本")
@@ -47,6 +50,34 @@ func runProvision(ctx context.Context, args []string, out, errOut io.Writer) err
 		}
 	}
 	request := uiapi.Request{Action: "provision", Engine: uiapi.NativeIOSEngine, System: "ios", Name: *name, Model: *model, Version: *version, Directory: path, Path: inputPath, GuestCID: uint32(*cid), Resources: uiapi.Resources{CPUs: *cpu, MemoryGiB: *memory, DiskGiB: *disk}}
+	if *template != "" || *runtimeDir != "" {
+		if *template == "" || *runtimeDir == "" || *inputs != "" {
+			return errors.New("模板置备须同时指定 --template 和 --runtime，不可与 --inputs 并用")
+		}
+		request.Action = "provision.template"
+		if request.Path, err = filepath.Abs(*template); err != nil {
+			return err
+		}
+		if request.Runtime, err = filepath.Abs(*runtimeDir); err != nil {
+			return err
+		}
+		base, err := vm.FindDiskBase(request.Path)
+		if err != nil {
+			return err
+		}
+		if base.Name != vm.PackedBase || base.VirtualBytes%(1<<30) != 0 {
+			return errors.New("需要由 vm snapshot pack 生成、容量为整 GiB 的模板")
+		}
+		request.Resources.DiskGiB = int(base.VirtualBytes >> 30)
+		f.Visit(func(option *flag.Flag) {
+			if option.Name == "disk-gib" && *disk != request.Resources.DiskGiB {
+				err = errors.New("不能通过 --disk-gib 改变模板容量")
+			}
+		})
+		if err != nil {
+			return err
+		}
+	}
 	client := apiv1.NewClient(*root)
 	client.NoStart = *noStart
 	defer client.Close()

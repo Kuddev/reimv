@@ -24,6 +24,7 @@ import (
 
 // SnapshotRecord describes a bundle baseline or a QEMU internal snapshot.
 type SnapshotRecord struct {
+	CloneTaskID   string    `json:"clone_task_id,omitempty"`
 	Live          bool      `json:"live,omitempty"`
 	VMStateBytes  int64     `json:"vm_state_bytes,omitempty"`
 	Name          string    `json:"name"`

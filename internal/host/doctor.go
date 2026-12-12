@@ -34,10 +34,23 @@ func Inspect() Report {
 // RequireDiskSpace checks the actual target volume, including a not-yet-created
 // VM directory. Capacity of a sparse guest disk is separate from host free bytes.
 func RequireDiskSpace(directory string, minimumGiB uint64) error {
+	return requireSpace(directory, minimumGiB<<30, fmt.Sprintf("%d GiB", minimumGiB))
+}
+
+// RequireDiskBytes is for incremental allocations smaller than a full install.
+func RequireDiskBytes(directory string, minimum uint64) error {
+	mib := minimum >> 20
+	if minimum%(1<<20) != 0 {
+		mib++
+	}
+	return requireSpace(directory, minimum, fmt.Sprintf("%d MiB", mib))
+}
+
+func requireSpace(directory string, minimum uint64, label string) error {
 	for _, check := range InspectDirectory(directory).Checks {
 		if check.Resource == "disk" {
-			if check.Bytes < minimumGiB<<30 {
-				return fmt.Errorf("磁盘空间不足：%s 所在分区剩余 %.1f GiB，当前准备阶段至少需要 %d GiB；请选择其他位置或释放空间后继续", directory, float64(check.Bytes)/(1<<30), minimumGiB)
+			if check.Bytes < minimum {
+				return fmt.Errorf("磁盘空间不足：%s 所在分区剩余 %.1f GiB，当前准备阶段至少需要 %s；请选择其他位置或释放空间后继续", directory, float64(check.Bytes)/(1<<30), label)
 			}
 			return nil
 		}

@@ -39,16 +39,24 @@ func (d Driver) boot(ctx context.Context, r provision.Record, work string, input
 	if d.Controller == nil {
 		return waiting("正常启动需要当前 daemon 的原生 VM 管理器")
 	}
-	var installed installReceipt
-	if err := readJSON(filepath.Join(work, "install.json"), &installed); err != nil {
-		return err
-	}
 	var bundle iosbuild.Bundle
-	if err := readJSON(filepath.Join(r.Request.Directory, "sinapis-bundle.json"), &bundle); err != nil {
-		return err
-	}
-	if installed.TaskID != r.Task.ID || installed.ECID != bundle.ECID || !installed.GuestFilesVerified || !installed.BootPrepared {
-		return errors.New("normal boot requires verified guest installation and completed disk preparation")
+	if r.Recipe != nil && r.Recipe.ID == provision.TemplateRecipe {
+		var err error
+		bundle, err = templateBundle(r)
+		if err != nil {
+			return err
+		}
+	} else {
+		var installed installReceipt
+		if err := readJSON(filepath.Join(work, "install.json"), &installed); err != nil {
+			return err
+		}
+		if err := readJSON(filepath.Join(r.Request.Directory, "sinapis-bundle.json"), &bundle); err != nil {
+			return err
+		}
+		if installed.TaskID != r.Task.ID || installed.ECID != bundle.ECID || !installed.GuestFilesVerified || !installed.BootPrepared {
+			return errors.New("normal boot requires verified guest installation and completed disk preparation")
+		}
 	}
 	records, err := d.Controller.List(ctx)
 	if err != nil {

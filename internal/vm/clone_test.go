@@ -60,6 +60,25 @@ func cloneSource(t *testing.T) string {
 	return dir
 }
 
+func TestPrivateCloneBytesExcludesSharedImages(t *testing.T) {
+	dir := t.TempDir()
+	snap := t.TempDir()
+	files := map[string]string{"rom": dir, "state": snap}
+	for name, root := range files {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := privateCloneBytes(files, snap)
+	if err != nil || got != (528<<20)+3+2*5 {
+		t.Fatal(got, err)
+	}
+	files["missing"] = snap
+	if _, err := privateCloneBytes(files, snap); err == nil {
+		t.Fatal("accepted an incomplete source")
+	}
+}
+
 func TestCloneRefusesBusyExistingAndDamagedSource(t *testing.T) {
 	dir := cloneSource(t)
 	ctx := t.Context()

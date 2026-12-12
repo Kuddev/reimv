@@ -42,7 +42,7 @@ func route(action string) (policy, bool) {
 		return policy{"Vms", "read", false}, true
 	case "start", "start.warm", "stop", "pause", "resume", "snapshot.create", "snapshot.restore", "snapshot.delete", "vm.display-scale", "vm.configure":
 		return policy{"Vms", "operate", true}, true
-	case "register", "provision":
+	case "register", "provision", "provision.template":
 		return policy{"Vms", "install", true}, true
 	case "task.resume", "task.retry", "task.pause", "task.cancel":
 		return policy{"Tasks", "operate", true}, true

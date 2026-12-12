@@ -23,6 +23,7 @@ const Help = `Sinapis / 芥子 v0.1 开发预览
   sinapis mcp [--data-dir DIR] [--no-start]
   sinapis vm create --directory BUNDLE --runtime RUNTIME --name NAME [--cid 3]
   sinapis vm provision [--inputs INPUTS.json] [--wait 4h] --directory NEW_BUNDLE --version VERSION
+  sinapis vm provision --template TEMPLATE --runtime ENGINE --directory NEW_BUNDLE --version VERSION --cid CID
   sinapis vm list|start|stop|log [--data-dir DIR] [VM_ID]
   sinapis vm display-scale --scale 1|2|3 [--stop] [--directory BUNDLE | VM_ID]
   sinapis vm display-stats [--data-dir DIR] [--seconds 30] VM_ID

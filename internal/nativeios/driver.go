@@ -77,9 +77,23 @@ func (d Driver) RunStep(ctx context.Context, r provision.Record, step string, em
 	if err := os.MkdirAll(work, 0700); err != nil {
 		return err
 	}
-	inputs, err := d.inputs(r, work)
-	if err != nil {
-		return err
+	var inputs Inputs
+	if r.Recipe != nil && r.Recipe.ID == provision.TemplateRecipe {
+		if !absolute(r.Request.Runtime) || !absolute(r.Request.Path) || !absolute(r.Request.Directory) || r.Request.Model != "iPhone17,3" {
+			return errors.New("模板任务的路径或客体机型无效")
+		}
+		inputs = Inputs{Runtime: r.Request.Runtime, Version: r.Request.Version, Model: r.Request.Model}
+		if step != "template.clone" && step != "boot" && step != "setup" {
+			return errors.New("模板任务不能执行完整恢复步骤")
+		}
+	} else {
+		if step == "template.clone" {
+			return errors.New("完整恢复任务不能切换到模板")
+		}
+		inputs, err = d.inputs(r, work)
+		if err != nil {
+			return err
+		}
 	}
 	var previousTime time.Time
 	var previousBytes int64
@@ -108,6 +122,9 @@ func (d Driver) RunStep(ctx context.Context, r provision.Record, step string, em
 		}
 	}
 	switch step {
+	case "template.clone":
+		progress("校验已停机的压缩模板和私有写层空间", 0, 0)
+		return d.cloneTemplate(ctx, r)
 	case "engine":
 		if err := d.checkSpace(r); err != nil {
 			return err

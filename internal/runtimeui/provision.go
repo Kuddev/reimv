@@ -155,7 +155,9 @@ func (b *Backend) prepare(ctx context.Context, request uiapi.Request, emit func(
 	store := b.taskStore()
 	var record provision.Record
 	var err error
-	if request.Action == "provision" {
+	create := request.Action == "provision" || request.Action == "provision.template"
+	start := create || request.Action == "task.resume" || request.Action == "task.retry"
+	if create {
 		record, err = store.Create(ctx, request)
 	} else if request.Action == "task.attach-install" {
 		binder, ok := b.Provisioner.(provision.InputBinder)
@@ -173,7 +175,7 @@ func (b *Backend) prepare(ctx context.Context, request uiapi.Request, emit func(
 	if err != nil {
 		return uiapi.Event{}, err
 	}
-	if request.Action == "provision" || request.Action == "task.resume" || request.Action == "task.retry" {
+	if start {
 		record, err = b.startPreparation(store, record.Task.ID, emit)
 	}
 	task := record.Task.Clone()
@@ -182,7 +184,7 @@ func (b *Backend) prepare(ctx context.Context, request uiapi.Request, emit func(
 		stage = "安装输入已绑定，可恢复任务"
 	} else if request.Action == "task.pause" {
 		stage = "设备准备已暂停"
-	} else if request.Action == "provision" || request.Action == "task.resume" || request.Action == "task.retry" {
+	} else if start {
 		stage = "设备准备已接受，后台继续执行"
 	}
 	if task.State == "completed" {

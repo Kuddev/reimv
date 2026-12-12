@@ -39,6 +39,12 @@ func TestRequireDiskSpaceChecksSelectedAncestor(t *testing.T) {
 		if err := RequireDiskSpace(directory, 0); err != nil {
 			t.Fatal(err)
 		}
+		if err := RequireDiskBytes(directory, 16<<20); err != nil {
+			t.Fatal(err)
+		}
+		if err := RequireDiskBytes(directory, check.Bytes+(1<<30)); err == nil || !strings.Contains(err.Error(), "MiB") {
+			t.Fatal("incremental space check ignored low capacity", err)
+		}
 		err := RequireDiskSpace(directory, (check.Bytes>>30)+1)
 		if err == nil || !strings.Contains(err.Error(), directory) || !strings.Contains(err.Error(), "磁盘空间不足") {
 			t.Fatal(err)

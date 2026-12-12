@@ -261,7 +261,7 @@ func (b *Backend) Run(ctx context.Context, request uiapi.Request, emit func(uiap
 				event.Stage = "更新检查完成"
 			}
 		}
-	case "provision":
+	case "provision", "provision.template":
 		event, err = b.prepare(ctx, request, emit)
 	default:
 		err = fmt.Errorf("%w：%s", ErrUnsupported, request.Action)

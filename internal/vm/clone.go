@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/Kuddev/sinapis/internal/host"
 )
 
 const CloneBase = "CloneBase.qcow2"
@@ -18,7 +20,7 @@ const CloneBase = "CloneBase.qcow2"
 // Only the sealed base and the saved overlay may be hard-linked. The
 // writable leaf, firmware state and reset snapshot belong to the clone.
 func CloneSnapshot(ctx context.Context, source, name, target string, opts SnapshotOptions) (SnapshotRecord, error) {
-	return cloneSnapshot(ctx, source, name, target, "", opts)
+	return cloneSnapshot(ctx, source, name, target, cloneOptions{SnapshotOptions: opts})
 }
 
 // PackSnapshot exports a standalone compressed template with a private
@@ -30,10 +32,52 @@ func PackSnapshot(ctx context.Context, source, name, target, codec string, opts 
 	if codec != "zstd" && codec != "zlib" {
 		return SnapshotRecord{}, errors.New("基盘压缩方式仅支持 zstd 或 zlib")
 	}
-	return cloneSnapshot(ctx, source, name, target, codec, opts)
+	return cloneSnapshot(ctx, source, name, target, cloneOptions{SnapshotOptions: opts, codec: codec})
 }
 
-func cloneSnapshot(ctx context.Context, source, name, target, codec string, opts SnapshotOptions) (SnapshotRecord, error) {
+// CloneTemplate binds a verified packed template's clean state to a new
+// preparation task. The task tag is published atomically with the bundle.
+func CloneTemplate(ctx context.Context, source, target, taskID string, virtualBytes int64, opts SnapshotOptions) (SnapshotRecord, error) {
+	if taskID == "" || virtualBytes <= 0 {
+		return SnapshotRecord{}, errors.New("模板需要任务标识和虚拟容量")
+	}
+	return cloneSnapshot(ctx, source, "clean", target, cloneOptions{SnapshotOptions: opts, taskID: taskID, virtualBytes: virtualBytes})
+}
+
+// CheckTemplateClone accepts only a published clone belonging to this task.
+// It does not reopen the template: both of its backing files are linked locally.
+func CheckTemplateClone(dir, taskID string, virtualBytes int64) error {
+	data, err := regularRead(filepath.Join(dir, snapshotsDirName, "clean", snapshotMetaFile), 1<<20)
+	if err != nil {
+		return err
+	}
+	var reset SnapshotRecord
+	if json.Unmarshal(data, &reset) != nil || taskID == "" || reset.CloneTaskID != taskID ||
+		reset.Name != "clean" || reset.Live || reset.BaseDiskBytes != virtualBytes {
+		return errors.New("已有 VM 不是此任务的模板克隆")
+	}
+	base, err := FindDiskBase(dir)
+	if err != nil {
+		return err
+	}
+	if base.Name != PackedBase || base.VirtualBytes != virtualBytes {
+		return errors.New("模板克隆的共享基盘与重置点不符")
+	}
+	for _, name := range []string{CloneBase, "Disk.qcow2"} {
+		if err := regularCloneFile(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type cloneOptions struct {
+	SnapshotOptions
+	codec, taskID string
+	virtualBytes  int64
+}
+
+func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneOptions) (SnapshotRecord, error) {
 	var empty SnapshotRecord
 	if err := ValidateSnapshotName(name); err != nil {
 		return empty, err
@@ -90,7 +134,7 @@ func cloneSnapshot(ctx context.Context, source, name, target, codec string, opts
 			return empty, err
 		}
 	}
-	data, err := os.ReadFile(meta)
+	data, err := regularRead(meta, 1<<20)
 	if err != nil {
 		return empty, err
 	}
@@ -100,6 +144,22 @@ func cloneSnapshot(ctx context.Context, source, name, target, codec string, opts
 	}
 	if base.VirtualBytes != rec.BaseDiskBytes || base.VirtualBytes == 0 {
 		return empty, errors.New("快照原始基线磁盘大小不符")
+	}
+	files := map[string]string{"OpenAVB.bin": src, "OpenSEP.bin": src, "ecid": src, "nvram.bin": snap, "gfx-res": snap}
+	if rec.HasSEPStorage {
+		files["SEPStorage"] = snap
+	}
+	if opts.taskID != "" {
+		if base.Name != PackedBase || base.VirtualBytes != opts.virtualBytes {
+			return empty, errors.New("压缩模板与任务容量不符")
+		}
+		private, err := privateCloneBytes(files, snap)
+		if err != nil {
+			return empty, err
+		}
+		if err := host.RequireDiskBytes(dest, private); err != nil {
+			return empty, err
+		}
 	}
 	n, hash, err := hashFile(ctx, overlay)
 	if err != nil {
@@ -132,18 +192,14 @@ func cloneSnapshot(ctx context.Context, source, name, target, codec string, opts
 		return empty, err
 	}
 	parentImage := CloneBase
-	if codec != "" {
-		if err := packBase(ctx, img, stage, base, codec); err != nil {
+	if opts.codec != "" {
+		if err := packBase(ctx, img, stage, base, opts.codec); err != nil {
 			return empty, err
 		}
 		parentImage = PackedBase
 	}
 	if err := createCloneLeaf(ctx, img, stage, parentImage); err != nil {
 		return empty, err
-	}
-	files := map[string]string{"OpenAVB.bin": src, "OpenSEP.bin": src, "ecid": src, "nvram.bin": snap, "gfx-res": snap}
-	if rec.HasSEPStorage {
-		files["SEPStorage"] = snap
 	}
 	for file, dir := range files {
 		from := filepath.Join(dir, file)
@@ -154,11 +210,12 @@ func cloneSnapshot(ctx context.Context, source, name, target, codec string, opts
 			return empty, err
 		}
 	}
-	reset, err := CreateSnapshot(ctx, stage, "clean", opts)
+	reset, err := CreateSnapshot(ctx, stage, "clean", opts.SnapshotOptions)
 	if err != nil {
 		return empty, err
 	}
 	reset.Directory = filepath.Join(dest, snapshotsDirName, reset.Name)
+	reset.CloneTaskID = opts.taskID
 	encoded, err := json.MarshalIndent(reset, "", "  ")
 	if err != nil {
 		return empty, err
@@ -173,6 +230,27 @@ func cloneSnapshot(ctx context.Context, source, name, target, codec string, opts
 		return empty, err
 	}
 	return reset, syncDirectory(parent)
+}
+
+// The two parents are hard links. Reserve space for the new leaf and reset
+// metadata (16 MiB), initial writes (512 MiB), and private files at full
+// logical size in case the target filesystem cannot preserve sparse ranges.
+func privateCloneBytes(files map[string]string, snap string) (uint64, error) {
+	total := uint64((16 + 512) << 20)
+	for name, dir := range files {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil {
+			return 0, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > 1<<40 {
+			return 0, fmt.Errorf("模板附件无效：%s", name)
+		}
+		total += uint64(info.Size())
+		if dir == snap {
+			total += uint64(info.Size())
+		}
+	}
+	return total, nil
 }
 
 func regularCloneFile(path string) error {
