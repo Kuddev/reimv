@@ -24,22 +24,24 @@ import (
 
 // SnapshotRecord describes a bundle baseline or a QEMU internal snapshot.
 type SnapshotRecord struct {
-	Profile       GuestProfileID    `json:"guest_profile,omitempty"`
-	WarmSlot      int               `json:"warm_slot,omitempty"`
-	BootSHA256    map[string]string `json:"boot_sha256,omitempty"`
-	CloneTaskID   string            `json:"clone_task_id,omitempty"`
-	Live          bool              `json:"live,omitempty"`
-	VMStateBytes  int64             `json:"vm_state_bytes,omitempty"`
-	Name          string            `json:"name"`
-	CreatedAt     time.Time         `json:"created_at"`
-	BaseDiskBytes int64             `json:"base_disk_bytes"`
-	OverlayBytes  int64             `json:"overlay_bytes"`
-	OverlaySHA256 string            `json:"overlay_sha256"`
-	EFIVarsSHA256 string            `json:"efi_vars_sha256,omitempty"`
-	HasNVRAM      bool              `json:"has_nvram"`
-	HasSEPStorage bool              `json:"has_sep_storage"`
-	HasGfxRes     bool              `json:"has_gfx_res"`
-	Directory     string            `json:"-"`
+	Profile       GuestProfileID `json:"guest_profile,omitempty"`
+	WarmSlot      int            `json:"warm_slot,omitempty"`
+	NVRAMSHA256   string         `json:"nvram_sha256,omitempty"`
+	SEPSHA256     string         `json:"sep_sha256,omitempty"`
+	GfxSHA256     string         `json:"gfx_sha256,omitempty"`
+	CloneTaskID   string         `json:"clone_task_id,omitempty"`
+	Live          bool           `json:"live,omitempty"`
+	VMStateBytes  int64          `json:"vm_state_bytes,omitempty"`
+	Name          string         `json:"name"`
+	CreatedAt     time.Time      `json:"created_at"`
+	BaseDiskBytes int64          `json:"base_disk_bytes"`
+	OverlayBytes  int64          `json:"overlay_bytes"`
+	OverlaySHA256 string         `json:"overlay_sha256"`
+	EFIVarsSHA256 string         `json:"efi_vars_sha256,omitempty"`
+	HasNVRAM      bool           `json:"has_nvram"`
+	HasSEPStorage bool           `json:"has_sep_storage"`
+	HasGfxRes     bool           `json:"has_gfx_res"`
+	Directory     string         `json:"-"`
 }
 
 type SnapshotOptions struct {
@@ -209,7 +211,10 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 	}
 
 	rec = SnapshotRecord{
-		Profile: profile, BootSHA256: boot,
+		Profile:       profile,
+		NVRAMSHA256:   boot["nvram.bin"],
+		SEPSHA256:     boot["SEPStorage"],
+		GfxSHA256:     boot["gfx-res"],
 		Name:          name,
 		CreatedAt:     time.Now().UTC(),
 		BaseDiskBytes: base.VirtualBytes,
@@ -419,25 +424,35 @@ func (r SnapshotRecord) validCold(name string) bool {
 		return false
 	}
 	// Earlier records did not carry a profile or per-file digests.
-	if r.Profile == "" && len(r.BootSHA256) == 0 {
+	if r.Profile == "" && r.NVRAMSHA256 == "" && r.SEPSHA256 == "" && r.GfxSHA256 == "" {
 		return true
 	}
 	if r.Profile != snapshotProfile(efi) {
 		return false
 	}
-	count := 0
 	for file, present := range map[string]bool{"nvram.bin": r.HasNVRAM, "gfx-res": r.HasGfxRes, "SEPStorage": r.HasSEPStorage} {
-		if present {
-			count++
-			if len(r.BootSHA256[file]) != sha256.Size*2 {
-				return false
-			}
-			if _, err := hex.DecodeString(r.BootSHA256[file]); err != nil {
-				return false
-			}
+		digest := r.bootDigest(file)
+		if present != (digest != "") || present && len(digest) != sha256.Size*2 {
+			return false
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			return false
 		}
 	}
-	return count == len(r.BootSHA256)
+	return true
+}
+
+// Keep snapshot records comparable across repeated QMP inventory reads.
+func (r SnapshotRecord) bootDigest(file string) string {
+	switch file {
+	case "nvram.bin":
+		return r.NVRAMSHA256
+	case "SEPStorage":
+		return r.SEPSHA256
+	case "gfx-res":
+		return r.GfxSHA256
+	}
+	return ""
 }
 
 var zeroChunk [256 << 10]byte

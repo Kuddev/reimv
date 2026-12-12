@@ -97,7 +97,7 @@ func stageColdFiles(ctx context.Context, dir string, rec SnapshotRecord, files [
 		if err != nil {
 			return fmt.Errorf("准备快照文件 %s 失败：%w", name, err)
 		}
-		if want := rec.BootSHA256[name]; want != "" && digest != want {
+		if want := rec.bootDigest(name); want != "" && digest != want {
 			return fmt.Errorf("快照启动文件 %s 校验失败", name)
 		}
 		if name == ARM64EFIVars && (n != ARM64EFIFlashBytes || !strings.EqualFold(digest, rec.EFIVarsSHA256)) {
@@ -144,7 +144,7 @@ func verifyInterruptedRestore(ctx context.Context, dir, pending string, rec Snap
 				return nil, err
 			}
 			want = rec.EFIVarsSHA256
-		} else if d := rec.BootSHA256[name]; d != "" {
+		} else if d := rec.bootDigest(name); d != "" {
 			want = d
 		} else if name != "Disk.qcow2" {
 			_, digest, err := hashFile(ctx, filepath.Join(rec.Directory, name))

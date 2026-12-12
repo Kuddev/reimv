@@ -242,7 +242,7 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 		if err != nil {
 			return empty, err
 		}
-		if want := rec.BootSHA256[file]; want != "" && digest != want {
+		if want := rec.bootDigest(file); want != "" && digest != want {
 			return empty, fmt.Errorf("快照启动文件 %s 校验失败", file)
 		}
 	}

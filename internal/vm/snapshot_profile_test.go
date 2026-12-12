@@ -17,7 +17,7 @@ func TestSnapshotProfileAndBootIntegrity(t *testing.T) {
 	}
 	write(dir, overlayName, "old")
 	rec, err := CreateSnapshot(t.Context(), dir, "base", SnapshotOptions{Profile: IOSARM64})
-	if err != nil || rec.Profile != IOSARM64 || len(rec.BootSHA256) != 3 {
+	if err != nil || rec.Profile != IOSARM64 || rec.NVRAMSHA256 == "" || rec.SEPSHA256 == "" || rec.GfxSHA256 == "" {
 		t.Fatal(rec, err)
 	}
 	meta, err := os.ReadFile(filepath.Join(rec.Directory, snapshotMetaFile))
