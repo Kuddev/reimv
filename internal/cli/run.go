@@ -63,7 +63,9 @@ const Help = `Sinapis / 芥子 v0.1 开发预览
   sinapis ios terminate [--endpoint ...] BUNDLE_ID
   sinapis ios logs [--endpoint ...] [--process NAME] [--seconds 10] [--max-lines 500]
   sinapis ios crashes [--endpoint ...] [--bundle-id ID] [--limit 100] [--cursor ...]
-  sinapis ios crash [--endpoint ...] GUEST_REPORT_PATH
+  sinapis ios crash [--endpoint ...] [--summary] GUEST_REPORT_PATH
+  sinapis ios crash --vm ID [--data-dir DIR] GUEST_REPORT_PATH
+  sinapis ios crash --file LOCAL_REPORT.ips
   sinapis ios screenshot [--endpoint ...] --output FILE.jpg [--max-dimension 1920]
   sinapis ios ui snapshot|query|click|fill|wait|assert [--endpoint ...] [--selector SEL]
   sinapis ios bridge [--endpoint vsock://3:1339] [--listen 127.0.0.1:1339]
