@@ -172,6 +172,13 @@ func TestGuestTreeUsesSelectedRunningDevice(t *testing.T) {
 	if _, err := backend.Run(t.Context(), request, nil); err == nil {
 		t.Fatal("missing device accepted")
 	}
+	// A stale vphoned endpoint must not opt another guest into the iOS protocol.
+	backend.Controller = &fakeController{records: []vm.Record{{State: "running", Spec: vm.Spec{
+		ID: "other", Engine: uiapi.NativeIOSEngine, System: "macos", Endpoint: server.URL,
+	}}}}
+	if _, err := backend.Run(t.Context(), request, nil); !errors.Is(err, ErrUnsupported) {
+		t.Fatal("non-iOS guest accepted a vphoned tree request", err)
+	}
 }
 
 func TestWizardCatalogIsOfflineAndMetadataRefreshUsesConfiguredProxy(t *testing.T) {
