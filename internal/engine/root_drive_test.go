@@ -15,9 +15,9 @@ func TestNativeRootDriveCachePolicy(t *testing.T) {
 			if format == "qcow2" {
 				switch host {
 				case "windows":
-					want += ",l2-cache-size=64M,cache-clean-interval=0"
+					want += ",discard=unmap,detect-zeroes=unmap,l2-cache-size=64M,cache-clean-interval=0"
 				case "linux":
-					want += ",l2-cache-size=64M,cache-clean-interval=300"
+					want += ",discard=unmap,detect-zeroes=unmap,l2-cache-size=64M,cache-clean-interval=300"
 				}
 			}
 			if got := nativeRootDrive("disk", format, host); got != want {

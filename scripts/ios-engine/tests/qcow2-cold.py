@@ -30,8 +30,8 @@ CASES = {
     '8M': ('qcow2', ',l2-cache-size=8M', 'writeback'),
     '32M': ('qcow2', ',l2-cache-size=32M', 'writeback'),
     '64M': ('qcow2', ',l2-cache-size=64M', 'writeback'),
-    'linux': ('qcow2', ',l2-cache-size=64M,cache-clean-interval=300', 'writeback'),
-    'windows': ('qcow2', ',l2-cache-size=64M,cache-clean-interval=0', 'writeback'),
+    'linux': ('qcow2', ',discard=unmap,detect-zeroes=unmap,l2-cache-size=64M,cache-clean-interval=300', 'writeback'),
+    'windows': ('qcow2', ',discard=unmap,detect-zeroes=unmap,l2-cache-size=64M,cache-clean-interval=0', 'writeback'),
     '64M-4K': ('qcow2', ',l2-cache-size=64M,l2-cache-entry-size=4096', 'writeback'),
 }
 

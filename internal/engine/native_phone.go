@@ -203,19 +203,7 @@ func localChardev(id, address string, server bool) (string, error) {
 
 func nativeRootDrive(path, format, goos string) string {
 	drive := "file=" + path + ",if=none,id=root-pci,format=" + format + ",file.locking=off,cache=writeback,aio=threads"
-	if format == "qcow2" && (goos == "linux" || goos == "windows") {
-		// A 64 KiB cluster needs 8 bytes of L2 metadata. Cover up to 512 GiB
-		// without forcing smaller disks to allocate more than their L2 tables.
-		drive += ",l2-cache-size=64M"
-		// Reclaim cold metadata after the boot burst. QEMU rejects nonzero
-		// cleanup intervals on hosts without Linux madvise support.
-		if goos == "linux" {
-			drive += ",cache-clean-interval=300"
-		} else {
-			drive += ",cache-clean-interval=0"
-		}
-	}
-	return drive
+	return drive + rootImageOptions(format, goos)
 }
 
 // NativeCommand uses argv directly and never launches a shell or WSL. Graphic

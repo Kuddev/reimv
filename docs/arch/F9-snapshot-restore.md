@@ -47,6 +47,12 @@ The clone has private boot state, an independent qcow2 leaf and a `clean`
 reset point. Reset restores this small leaf and sidecars. It does not
 transfer live RAM or QEMU snapshot tags into the new leaf.
 
+On Windows and Linux the active qcow2 layer requests discard and zero
+detection with unmap. This can reclaim clusters after guest TRIM or zero
+writes. A guest file deletion alone need not issue either operation.
+Blocks retained by a snapshot remain allocated until it no longer needs
+them. Raw recovery disks and firmware storage keep their previous policies.
+
 ## Migration invariants
 
 A full snapshot must capture guest-visible GPU registers, MMIO state,
