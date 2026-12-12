@@ -193,6 +193,41 @@ static void verify_pixels(Mapping *m, const uint8_t *src, unsigned stride,
     }
 }
 
+static void verify_box_edges(void)
+{
+    unsigned seed = 7;
+    for (unsigned scale = 2; scale <= 4; scale *= 2) {
+        for (unsigned width = 7; width <= 33; width++) {
+            unsigned height = 8 + width % scale, stride = width * 4 + 3;
+            size_t len = (height - 1) * stride + width * 4;
+            /* Odd address, padded rows, no accessible padding on the last row. */
+            uint8_t *pixels = g_new(uint8_t, len + 1) + 1;
+            int id = sinapis_display_register(NULL, request);
+            sinapis_display_mode(id, width, height);
+            Mapping m = create_mapping(DIV_ROUND_UP(width, scale), DIV_ROUND_UP(height, scale));
+            Error *err = NULL;
+            qmp_x_sinapis_display_bind(id, m.path, 120, scale, &err);
+            g_assert_null(err);
+            for (unsigned y = 0; y < height; y++) {
+                for (unsigned x = 0; x < width; x++) {
+                    uint8_t *p = pixels + y * stride + x * 4;
+                    seed = seed * 1664525u + 1013904223u;
+                    p[0] = seed >> 24;
+                    p[1] = 255;
+                    p[2] = x % 2;
+                    p[3] = seed >> 16;
+                }
+            }
+            now_ns += 10000000;
+            publish(id, pixels, stride, width, height);
+            verify_pixels(&m, pixels, stride, width, height, scale);
+            sinapis_display_unregister(id);
+            drop_mapping(&m);
+            g_free(pixels - 1);
+        }
+    }
+}
+
 static void verify_direct_readback(void)
 {
     enum { WIDTH = 17, HEIGHT = 7, STRIDE = WIDTH * 4 + 3 };
@@ -457,9 +492,8 @@ static void benchmark(void)
             double ms = (g_get_monotonic_time() - start) / 60000.;
             printf("1179x2556 scale=%u %s %.3f ms/frame %.1f equivalent FPS; %u/60 publications\n",
                    scale, moving ? "changing" : "static", ms, 1000. / ms, frame_events - before);
-            if (moving) {
-                g_assert_cmpuint(frame_events - before, ==, 60);
-            }
+            g_assert_cmpuint(frame_events - before, ==, moving ? 60 : 0);
+            verify_pixels(&m, src[1], stride, width, height, scale);
         }
         qmp_x_sinapis_display_unbind(id, &err);
         g_assert_null(err);
@@ -593,6 +627,7 @@ int main(int argc, char **argv)
     }
     drop_mapping(&m);
     verify_direct_readback();
+    verify_box_edges();
     verify_sparse_updates();
     verify_cadence();
     puts("Native frame publisher: mapping, scale, alpha, leases, 30/60/120 Hz phase, idle and mode tests passed");

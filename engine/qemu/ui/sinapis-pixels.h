@@ -66,17 +66,61 @@ static inline void store_average(uint8_t *dst, uint64_t avg)
     memcpy(dst, &v, 4);
 }
 
+#if !defined(SINAPIS_SCALAR) && defined(__aarch64__) && defined(__ARM_NEON)
+/* Each 64-bit lane holds one widened BGRA pixel. Round only after both
+ * dimensions have been summed, including for alternating odd samples. */
+static inline uint16x8_t sum_two_boxes(const uint8_t *row, size_t stride)
+{
+    uint8x16_t a = vld1q_u8(row);
+    uint8x16_t b = vld1q_u8(row + stride);
+    uint64x2_t lo = vreinterpretq_u64_u16(vaddl_u8(vget_low_u8(a), vget_low_u8(b)));
+    uint64x2_t hi = vreinterpretq_u64_u16(vaddl_high_u8(a, b));
+    return vaddq_u16(vreinterpretq_u16_u64(vuzp1q_u64(lo, hi)),
+                     vreinterpretq_u16_u64(vuzp2q_u64(lo, hi)));
+}
+
+static inline uint16x4_t sum_box4(const uint8_t *row, size_t stride)
+{
+    uint8x16_t a = vld1q_u8(row);
+    uint8x16_t b = vld1q_u8(row + stride);
+    uint8x16_t c = vld1q_u8(row + 2 * stride);
+    uint8x16_t d = vld1q_u8(row + 3 * stride);
+    uint16x8_t ab = vaddl_u8(vget_low_u8(a), vget_low_u8(b));
+    uint16x8_t cd = vaddl_u8(vget_low_u8(c), vget_low_u8(d));
+    ab = vaddw_high_u8(vaddw_high_u8(ab, a), b);
+    cd = vaddw_high_u8(vaddw_high_u8(cd, c), d);
+    uint16x8_t pairs = vaddq_u16(ab, cd);
+    return vadd_u16(vget_low_u16(pairs), vget_high_u16(pairs));
+}
+#endif
+
 static inline void box_row(uint8_t *dst, const uint8_t *row, size_t stride,
                            unsigned width, unsigned ny, unsigned scale)
 {
     unsigned x = 0;
     if (scale == 2 && ny == 2) {
+#if !defined(SINAPIS_SCALAR) && defined(__aarch64__) && defined(__ARM_NEON)
+        const uint8x16_t alpha = vreinterpretq_u8_u32(vdupq_n_u32(0xff000000u));
+        for (; x + 8 <= width; x += 8, dst += 16, row += 32) {
+            uint16x8_t lo = sum_two_boxes(row, stride);
+            uint16x8_t hi = sum_two_boxes(row + 16, stride);
+            uint8x16_t avg = vrshrn_high_n_u16(vrshrn_n_u16(lo, 2), hi, 2);
+            vst1q_u8(dst, vorrq_u8(avg, alpha));
+        }
+#endif
         for (; x + 2 <= width; x += 2, dst += 4, row += 8) {
             uint64_t sum = channels(row) + channels(row + 4) +
                            channels(row + stride) + channels(row + stride + 4);
             store_average(dst, (sum + UINT64_C(0x200020002)) >> 2);
         }
     } else if (scale == 4 && ny == 4) {
+#if !defined(SINAPIS_SCALAR) && defined(__aarch64__) && defined(__ARM_NEON)
+        const uint8x8_t alpha = vreinterpret_u8_u32(vdup_n_u32(0xff000000u));
+        for (; x + 8 <= width; x += 8, dst += 8, row += 32) {
+            uint16x8_t sum = vcombine_u16(sum_box4(row, stride), sum_box4(row + 16, stride));
+            vst1_u8(dst, vorr_u8(vrshrn_n_u16(sum, 4), alpha));
+        }
+#endif
         for (; x + 4 <= width; x += 4, dst += 4, row += 16) {
             uint64_t sum = four_pixels(row) + four_pixels(row + stride) +
                            four_pixels(row + stride * 2) + four_pixels(row + stride * 3);
