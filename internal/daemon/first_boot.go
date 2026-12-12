@@ -1,0 +1,96 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/Kuddev/sinapis/internal/engine"
+	"github.com/Kuddev/sinapis/internal/vm"
+)
+
+// BootWatch binds the provisioning driver to one child, even if the same
+// device is stopped and started elsewhere between two status requests.
+type BootWatch struct {
+	Record   vm.Record
+	LogStart os.FileInfo
+	Done     <-chan struct{}
+	Ready    func(context.Context) (vm.Record, error)
+	Stop     func(context.Context) error
+}
+
+func (m *Manager) FirstBoot(ctx context.Context, id string, start bool) (BootWatch, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if start {
+		r, err := m.startLocked(ctx, id, false, "", true)
+		if err != nil {
+			return BootWatch{}, err
+		}
+		id = r.ID
+	}
+	p := m.active[id]
+	if p == nil || p.record.NativeGuestID() != vm.IOSARM64 || p.channels == nil ||
+		(p.record.State != "starting" && p.record.State != "running") {
+		return BootWatch{}, errors.New("首次启动的 iOS 进程不可用")
+	}
+	w := BootWatch{Record: p.record, Done: p.done, LogStart: p.bootLog,
+		Ready: func(ctx context.Context) (vm.Record, error) { return m.waitProcessReady(ctx, p) }}
+	// A manual launch may be probed, but never stopped by provisioning.
+	if p.bootLog != nil {
+		w.Stop = func(ctx context.Context) error { return m.stopMigration(ctx, id, p) }
+	}
+	return w, nil
+}
+
+func (m *Manager) stopMigration(ctx context.Context, id string, p *process) error {
+	m.mu.Lock()
+	if m.active[id] != p || p.bootLog == nil || !p.control.TryLock() {
+		m.mu.Unlock()
+		return errors.New("迁移进程已更换或正在处理其他操作")
+	}
+	defer p.control.Unlock()
+	select {
+	case <-p.done:
+		err := m.interruptReclaim(ctx, p)
+		m.mu.Unlock()
+		return err
+	default:
+	}
+	if p.record.State != "starting" && p.record.State != "running" {
+		m.mu.Unlock()
+		return errors.New("迁移进程已离开运行状态")
+	}
+	p.recovering = true
+	m.mu.Unlock()
+	defer func() { m.mu.Lock(); p.recovering = false; m.mu.Unlock() }()
+	// Give the agent or ACPI a chance to shut down. A panicked kernel may
+	// never service either. QMP quit still drains the block devices.
+	grace, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := p.channels.probe.Shutdown(grace); err != nil && grace.Err() == nil {
+		_ = engine.PowerDown(grace, p.qmp)
+	}
+	select {
+	case <-p.done:
+		return nil
+	case <-grace.Done():
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-p.done:
+		return nil
+	default:
+	}
+	err := engine.Quit(ctx, p.qmp)
+	select {
+	case <-p.done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("无法确认迁移进程已退出: %w", errors.Join(ctx.Err(), err))
+	}
+}

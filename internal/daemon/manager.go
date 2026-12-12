@@ -28,6 +28,8 @@ type process struct {
 	restoring  bool
 	cancelTrim func()
 	reclaim    *diskReclaim
+	bootLog    os.FileInfo
+	recovering bool
 }
 type Manager struct {
 	Admission          *scheduler.Admission
@@ -109,6 +111,10 @@ func (m *Manager) StartWarm(ctx context.Context, id, slot string) (vm.Record, er
 func (m *Manager) start(ctx context.Context, id string, force bool, warmTag string) (vm.Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.startLocked(ctx, id, force, warmTag, false)
+}
+
+func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTag string, first bool) (vm.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return vm.Record{}, err
 	}
@@ -117,7 +123,13 @@ func (m *Manager) start(ctx context.Context, id string, force bool, warmTag stri
 		return vm.Record{}, err
 	}
 	id = spec.ID
+	if first && spec.NativeGuestID() != vm.IOSARM64 {
+		return vm.Record{}, errors.New("首次迁移需要原生 iOS 客体")
+	}
 	if p := m.active[id]; p != nil {
+		if p.recovering {
+			return p.record, errors.New("首次迁移正在关闭客体")
+		}
 		if p.record.State != "stopped" && p.record.State != "failed" {
 			return p.record, errors.New("这台设备的引擎已经启动")
 		}
@@ -190,7 +202,7 @@ func (m *Manager) start(ctx context.Context, id string, force bool, warmTag stri
 	var cmd *exec.Cmd
 	var channels *nativeChannels
 	if spec.Engine == "sinapis-ios" {
-		cmd, channels, err = prepareNative(&spec, qmp, m.translationThreads)
+		cmd, channels, err = prepareNativeBoot(&spec, qmp, m.translationThreads, first)
 	} else {
 		cmd, err = engine.CommandWithOptions(spec, qmp, m.translationThreads)
 	}
@@ -210,6 +222,16 @@ func (m *Manager) start(ctx context.Context, id string, force bool, warmTag stri
 		return vm.Record{}, err
 	}
 	fmt.Fprintf(log, "\n[%s] start %s\n", time.Now().UTC().Format(time.RFC3339), spec.Name)
+	var bootLog os.FileInfo
+	if first {
+		bootLog, err = log.Stat()
+		if err != nil || !bootLog.Mode().IsRegular() {
+			channels.Close()
+			log.Close()
+			lock.Close()
+			return vm.Record{}, errors.New("无法定位首次启动的引擎日志")
+		}
+	}
 	cmd.Stdout, cmd.Stderr = log, log
 	inheritOwnership(cmd, lock)
 	inheritOwnership(cmd, packageLock)
@@ -241,6 +263,8 @@ func (m *Manager) start(ctx context.Context, id string, force bool, warmTag stri
 	if spec.Engine == "sinapis-ios" && len(cmd.Args) >= 3 && cmd.Args[1] == "-accel" && cmd.Args[2] == "whpx" {
 		p.record.Accelerator = "whpx"
 	}
+	p.bootLog = bootLog
+	p.record.CaptureMemoryBudget(cmd)
 	m.active[id] = p
 	if channels != nil {
 		go m.awaitNativeReady(p)
@@ -270,7 +294,9 @@ func (m *Manager) start(ctx context.Context, id string, force bool, warmTag stri
 		if m.OnState != nil {
 			m.OnState(p.record)
 		}
-		m.scheduleReclaim(p, vm.CompactAfterStop)
+		if !p.recovering {
+			m.scheduleReclaim(p, vm.CompactAfterStop)
+		}
 		close(p.done)
 	}()
 	return p.record, nil

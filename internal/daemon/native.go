@@ -32,6 +32,10 @@ type nativeChannels struct {
 }
 
 func prepareNative(spec *vm.Spec, qmp string, translationThreads int) (*exec.Cmd, *nativeChannels, error) {
+	return prepareNativeBoot(spec, qmp, translationThreads, false)
+}
+
+func prepareNativeBoot(spec *vm.Spec, qmp string, translationThreads int, first bool) (*exec.Cmd, *nativeChannels, error) {
 	bind := guestProbes[spec.NativeGuestID()]
 	if bind == nil {
 		return nil, nil, errors.New("未注册该客体的生命周期探针")
@@ -47,6 +51,7 @@ func prepareNative(spec *vm.Spec, qmp string, translationThreads int) (*exec.Cmd
 	}
 	s := &nativeChannels{listener: l, ram: ram, ready: make(chan struct{}), closed: make(chan struct{})}
 	cmd, err := engine.NativeCommandWithAccelerator(*spec, engine.NativeOptions{
+		HostCPUs: engine.EffectiveHostCPUs(), FirstBoot: first,
 		QMP: qmp, GuestTransport: l.Addr().String(), SharedMemory: ramPath, TranslationThreads: translationThreads,
 	}, os.Getenv("SINAPIS_ACCELERATOR"))
 	if err != nil {
