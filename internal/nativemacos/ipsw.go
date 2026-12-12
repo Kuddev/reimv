@@ -42,15 +42,29 @@ func inspectIPSW(ctx context.Context, filename, expectedProduct, expectedBoard s
 		return info, err
 	}
 	defer f.Close()
-	src := &ipswReader{ctx: ctx, ReaderAt: f, remaining: 4 << 20}
-	z, err := zip.NewReader(src, stat.Size())
+	z, err := readDirectory(ctx, f, stat.Size())
 	if err != nil {
 		return info, err
 	}
+	info, _, err = inspectDirectory(ctx, z, stat.Size(), expectedProduct, expectedBoard)
+	return info, err
+}
+
+func readDirectory(ctx context.Context, r io.ReaderAt, size int64) (*zip.Reader, error) {
+	src := &ipswReader{ctx: ctx, ReaderAt: r, remaining: 4 << 20}
+	z, err := zip.NewReader(src, size)
+	if err != nil {
+		return nil, err
+	}
 	src.remaining = -1
 	if len(z.File) > maxEntries {
-		return info, errors.New("IPSW 文件数量超限")
+		return nil, errors.New("IPSW 文件数量超限")
 	}
+	return z, nil
+}
+
+func inspectDirectory(ctx context.Context, z *zip.Reader, size int64, expectedProduct, expectedBoard string) (FirmwareInfo, []identity, error) {
+	var info FirmwareInfo
 	var entry *zip.File
 	seen := make(map[string]bool, len(z.File))
 	var expanded int64
@@ -58,11 +72,11 @@ func inspectIPSW(ctx context.Context, filename, expectedProduct, expectedBoard s
 		name := strings.TrimSuffix(file.Name, "/")
 		key := strings.ToLower(name)
 		if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:\x00") || seen[key] {
-			return info, fmt.Errorf("IPSW 条目无效或重复 %q", file.Name)
+			return info, nil, fmt.Errorf("IPSW 条目无效或重复 %q", file.Name)
 		}
 		seen[key] = true
 		if file.UncompressedSize64 > uint64(128<<30-expanded) {
-			return info, errors.New("IPSW 展开后超过 128 GiB")
+			return info, nil, errors.New("IPSW 展开后超过 128 GiB")
 		}
 		expanded += int64(file.UncompressedSize64)
 		// BootabilityBrain.framework 自带符号链接。仅读取普通根清单，其他条目均不打开。
@@ -70,26 +84,26 @@ func inspectIPSW(ctx context.Context, filename, expectedProduct, expectedBoard s
 			entry = file
 		}
 	}
-	if entry == nil || entry.UncompressedSize64 == 0 || entry.UncompressedSize64 > maxManifestBytes || entry.CompressedSize64 > maxManifestBytes {
-		return info, errors.New("IPSW 缺少有效的根 BuildManifest.plist 或清单超过 64 MiB")
+	if entry == nil || entry.Flags&1 != 0 || entry.UncompressedSize64 == 0 || entry.UncompressedSize64 > maxManifestBytes || entry.CompressedSize64 > maxManifestBytes {
+		return info, nil, errors.New("IPSW 缺少有效的根 BuildManifest.plist 或清单超过 64 MiB")
 	}
 	r, err := entry.Open()
 	if err != nil {
-		return info, err
+		return info, nil, err
 	}
 	defer r.Close()
 	m, err := readManifest(io.LimitReader(r, maxManifestBytes+1), int(entry.UncompressedSize64))
 	if err != nil {
-		return info, fmt.Errorf("读取 BuildManifest.plist 失败 %w", err)
+		return info, nil, fmt.Errorf("读取 BuildManifest.plist 失败 %w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return info, err
+		return info, nil, err
 	}
 	if err := m.validate(&info, expectedProduct, expectedBoard); err != nil {
-		return FirmwareInfo{}, err
+		return FirmwareInfo{}, nil, err
 	}
-	info.ArchiveBytes, info.ExpandedBytes = stat.Size(), expanded
-	return info, nil
+	info.ArchiveBytes, info.ExpandedBytes = size, expanded
+	return info, m.identities, nil
 }
 
 // ZIP64 目录会在 NewReader 返回前触发预分配，同时限制声明的记录数和实际读取量。

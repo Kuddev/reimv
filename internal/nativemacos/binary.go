@@ -45,12 +45,39 @@ func binaryManifest(data []byte) (manifest, error) {
 		if entry.board == "" || id["Ap,ProductType"] != nil && entry.product == "" || id["Ap,SDKPlatform"] != nil && entry.platform == "" {
 			return manifest{}, errManifest
 		}
+		entry.behavior = info["RestoreBehavior"].text()
+		if id["Manifest"] != nil {
+			components := p.dict(id["Manifest"])
+			if components == nil || !p.imagePath(components["OS"], &entry.systemImage) || !p.imagePath(components["RestoreRamDisk"], &entry.ramDisk) {
+				return manifest{}, errManifest
+			}
+		}
 		m.identities = append(m.identities, entry)
 	}
 	if m.version == "" || m.build == "" || len(m.products) == 0 || len(m.identities) == 0 {
 		return manifest{}, errManifest
 	}
 	return m, nil
+}
+
+// A customer identity can omit a component, but a present path must be text.
+func (p *binaryPlist) imagePath(component plistObject, dst *string) bool {
+	if component == nil {
+		return true
+	}
+	fields := p.dict(component)
+	if fields == nil {
+		return false
+	}
+	if fields["Info"] == nil {
+		return true
+	}
+	info := p.dict(fields["Info"])
+	if info == nil {
+		return false
+	}
+	*dst = info["Path"].text()
+	return info["Path"] == nil || *dst != ""
 }
 
 type plistObject []byte
@@ -134,6 +161,12 @@ func (p *binaryPlist) refs(o plistObject, tag byte) []plistObject {
 // 字典先连续存放所有键的引用，再按相同顺序存放值的引用。
 func (p *binaryPlist) dict(o plistObject) map[string]plistObject {
 	items := p.refs(o, plistDict)
+	if items == nil {
+		// Distinguish a valid empty dictionary from a malformed object or exhausted budget.
+		if raw := o.payload(plistDict, p.ref*2, 1024); raw == nil || len(raw) != 0 {
+			return nil
+		}
+	}
 	n := len(items) / 2
 	out := make(map[string]plistObject, n)
 	for j, obj := range items[:n] {

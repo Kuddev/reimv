@@ -10,7 +10,7 @@ import (
 
 var errManifest = errors.New("BuildManifest.plist 结构无效或字段超限")
 
-// 按路径读取身份字段，跳过各身份下的大型 Manifest 组件树。
+// 按路径读取身份字段，只保留恢复所需的两条组件路径。
 // Ap,ProductType 等键含逗号，无法直接用 plist 结构体标签表示。
 func readManifest(src io.Reader, size int) (manifest, error) {
 	r := bufio.NewReader(src)
@@ -165,8 +165,16 @@ func (m *manifest) readFields(d *xml.Decoder, scope string) error {
 			dst = &m.build
 		case "root.BuildIdentities", "root.SupportedProductTypes":
 			err = m.readArray(d, key)
-		case "identity.Info":
+		case "identity.Info", "identity.Manifest", "Manifest.OS", "Manifest.RestoreRamDisk":
 			err = m.readDict(d, key)
+		case "OS.Info", "RestoreRamDisk.Info":
+			err = m.readDict(d, scope+"Info")
+		case "OSInfo.Path":
+			dst = &m.identities[len(m.identities)-1].systemImage
+		case "RestoreRamDiskInfo.Path":
+			dst = &m.identities[len(m.identities)-1].ramDisk
+		case "Info.RestoreBehavior":
+			dst = &m.identities[len(m.identities)-1].behavior
 		case "identity.Ap,ProductType":
 			dst = &m.identities[len(m.identities)-1].product
 		case "identity.Ap,SDKPlatform":
