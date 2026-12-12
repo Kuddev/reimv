@@ -286,7 +286,7 @@ func (a *archive) scan(ctx context.Context, opts Options) (Info, error) {
 		if err == nil {
 			err = m.checkPlatform(watch)
 		}
-		if err == nil && target != a.root && !meta.codeSigned {
+		if err == nil && target != a.root && !meta.codeSigned && opts.Signer == "" {
 			err = ErrUnsigned
 		}
 		if err == nil {

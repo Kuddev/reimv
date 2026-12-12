@@ -15,7 +15,8 @@ func runIPAPrepare(ctx context.Context, args []string, out, errOut io.Writer) er
 	f := flag.NewFlagSet("ipa prepare", flag.ContinueOnError)
 	f.SetOutput(errOut)
 	var opts ipa.Options
-	output := f.String("output", "", "新的 IPA 路径，安装前需重新签名")
+	output := f.String("output", "", "新的 IPA 路径")
+	f.StringVar(&opts.Signer, "signer", "", "本地 rcodesign 0.29.0 绝对路径，按组件依赖顺序进行 ad-hoc 签名")
 	f.BoolVar(&opts.StripIncompatible, "strip-incompatible", false, "移除与目标设备不兼容的应用扩展")
 	f.BoolVar(&opts.StripWatch, "strip-watch", false, "移除配套的 Watch 应用")
 	f.StringVar(&opts.Device.Version, "ios-version", "", "目标 iOS 版本")
@@ -44,6 +45,8 @@ func runIPAPrepare(ctx context.Context, args []string, out, errOut io.Writer) er
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(errOut, "新归档需要重新签名后安装，源文件已保留。")
+	if result.RequiresResigning {
+		fmt.Fprintln(errOut, "新归档需要重新签名后安装，源文件已保留。")
+	}
 	return encode(out, result)
 }

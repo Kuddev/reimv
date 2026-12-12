@@ -34,10 +34,11 @@ const (
 )
 
 type Slice struct {
-	Arch       string `json:"arch"`
-	Platform   uint32 `json:"platform,omitempty"`
-	MinimumOS  string `json:"minimum_os,omitempty"`
-	CodeSigned bool   `json:"code_signed"`
+	Arch                        string `json:"arch"`
+	Platform                    uint32 `json:"platform,omitempty"`
+	MinimumOS                   string `json:"minimum_os,omitempty"`
+	CodeSigned                  bool   `json:"code_signed"`
+	start, sigOffset, sigLength uint64
 }
 
 type executableMeta struct {
@@ -159,6 +160,7 @@ func parseMachO(r io.Reader, size uint64, kind uint32, watch bool) (executableMe
 		if thin.cpu != s.cpu || thin.subtype != s.subtype {
 			return executableMeta{}, errors.New("Fat Mach-O 架构表与切片 CPU 类型不一致")
 		}
+		thin.start = s.offset
 		slices = append(slices, thin.Slice)
 		position = s.offset + s.size - uint64(section.N)
 		previousEnd = s.offset + s.size
@@ -346,6 +348,7 @@ func inspectThin(r io.Reader, size uint64, kind uint32) (thinMeta, error) {
 			return thinMeta{}, errors.New("Mach-O 代码签名 SuperBlob 无效")
 		}
 		meta.CodeSigned = true
+		meta.sigOffset, meta.sigLength = sigOff, sbLen
 	}
 	return meta, nil
 }

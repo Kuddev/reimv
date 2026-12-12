@@ -15,12 +15,14 @@ type Options struct {
 	Device            Device
 	StripIncompatible bool
 	StripWatch        bool
+	Signer            string // Absolute path to a local rcodesign executable.
 }
 
 type Prepared struct {
 	Output            string            `json:"output"`
 	Removed           map[string]string `json:"removed"`
 	RequiresResigning bool              `json:"requires_resigning"`
+	AdHocSigned       bool              `json:"ad_hoc_signed,omitempty"`
 }
 
 func removableIssue(issue error) bool {
@@ -51,12 +53,12 @@ func (a *archive) omit(target string, opts Options, issue error) bool {
 	return false
 }
 
-// Prepare publishes a new archive for re-signing. The source and surviving
-// executables remain untouched. Never carry the stale outer resource seal.
+// Prepare never edits the source. With a signer, stage and sign only the
+// surviving app tree before publishing a new archive.
 func Prepare(ctx context.Context, input, output string, opts Options) (Prepared, error) {
 	var result Prepared
-	if !opts.StripWatch && !opts.StripIncompatible {
-		return result, errors.New("需要显式选择要移除的扩展类型")
+	if !opts.StripWatch && !opts.StripIncompatible && opts.Signer == "" {
+		return result, errors.New("需要指定签名器或显式选择要移除的扩展类型")
 	}
 	if output == "" {
 		return result, errors.New("需要新的 IPA 输出路径")
@@ -80,10 +82,27 @@ func Prepare(ctx context.Context, input, output string, opts Options) (Prepared,
 	if err != nil {
 		return result, err
 	}
-	if _, err := a.scan(ctx, opts); err != nil {
+	before, err := a.scan(ctx, opts)
+	if err != nil {
 		return result, err
 	}
-	if len(a.remove) == 0 {
+	var signed *signedTree
+	if opts.Signer != "" {
+		dir, err := os.MkdirTemp(filepath.Dir(output), ".ipa-sign-*")
+		if err != nil {
+			return result, err
+		}
+		defer os.RemoveAll(dir)
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return result, err
+		}
+		defer root.Close()
+		signed, err = a.sign(ctx, root, opts.Signer, before)
+		if err != nil {
+			return result, err
+		}
+	} else if len(a.remove) == 0 {
 		return result, errors.New("没有符合条件的可移除扩展，源文件未改变")
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(output), ".ipa-*.partial")
@@ -100,8 +119,16 @@ func Prepare(ctx context.Context, input, output string, opts Options) (Prepared,
 		if a.removed(f.Name) || strings.HasPrefix(f.Name, a.root+"_CodeSignature/") {
 			continue
 		}
+		if signed != nil && signed.replaces(f.Name) {
+			continue
+		}
 		if err := copyMember(ctx, zw, f); err != nil {
 			return result, fmt.Errorf("%s: %w", f.Name, err)
+		}
+	}
+	if signed != nil {
+		if err := signed.write(ctx, zw); err != nil {
+			return result, err
 		}
 	}
 	if err := errors.Join(zw.Close(), tmp.Sync()); err != nil {
@@ -111,12 +138,21 @@ func Prepare(ctx context.Context, input, output string, opts Options) (Prepared,
 	if err != nil {
 		return result, err
 	}
-	info, err := ReadContext(ctx, tmp, size)
+	outputArchive, err := openArchive(ctx, tmp, size)
+	if err != nil {
+		return result, err
+	}
+	info, err := outputArchive.scan(ctx, Options{})
 	if err != nil {
 		return result, err
 	}
 	if _, err := info.CheckDevice(opts.Device); err != nil {
 		return result, err
+	}
+	if signed != nil {
+		if err := signed.verify(ctx, info, outputArchive); err != nil {
+			return result, err
+		}
 	}
 	if err := tmp.Close(); err != nil {
 		return result, err
@@ -127,7 +163,7 @@ func Prepare(ctx context.Context, input, output string, opts Options) (Prepared,
 	if err := os.Link(tmp.Name(), output); err != nil {
 		return result, err
 	}
-	return Prepared{Output: output, Removed: a.remove, RequiresResigning: true}, nil
+	return Prepared{Output: output, Removed: a.remove, RequiresResigning: signed == nil, AdHocSigned: signed != nil}, nil
 }
 
 func (a *archive) removed(name string) bool {
