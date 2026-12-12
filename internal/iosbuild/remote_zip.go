@@ -44,7 +44,7 @@ type RemoteZIP struct {
 
 // CloudOSMergeMatcher selects only the CloudOS IPSW entries actually consumed
 // by MergeRestoreTree and inspectTree, skipping multi-gigabyte unused rootfs
-// payloads (*.dmg.aea) during HTTP Range extraction on both Windows and Linux.
+// payloads (*.dmg.aea) for both local archives and HTTP Range extraction.
 func CloudOSMergeMatcher(name string) bool {
 	cleaned := strings.TrimSuffix(name, "/")
 	if cleaned == "BuildManifest.plist" || cleaned == "Restore.plist" {

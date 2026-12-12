@@ -51,6 +51,9 @@ sinapis vm provision --data-dir /data/sinapis \
 - `directory`：专门用于本任务的预解包目录。驱动校验后将整个目录移入任务工作区，
   因此必须与工作区位于同一文件系统，原路径随后消失。此形式不接受归档的 `sha256`。
 
+本地及缓存的 IPSW 仍检查整包摘要和归档结构。准备恢复树时只解包合并所需的
+cloudOS 组件，不展开无关的 cloudOS 根盘。iPhone 恢复树完整保留，包括全部 Cryptex。
+
 首次运行将清单保存为 `preparation/<task-id>/inputs.json`；更改原清单不影响重试。
 VM 的 `sinapis-bundle.json` 记录所属任务，其他任务不能接管已有 VM。
 固件步骤在 `firmware.partial` 中执行，成功后原子发布为 `firmware`。

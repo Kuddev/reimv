@@ -621,7 +621,13 @@ func (d Driver) buildFirmware(ctx context.Context, r provision.Record, work stri
 				if err := os.RemoveAll(destination); err != nil {
 					return err
 				}
-				extracted, err := iosbuild.ExtractIPSW(ctx, item.image.Path, destination, item.product, item.board, "", func(n, total int64) { progress("解包 "+item.name, n, total) })
+				update := func(n, total int64) { progress("解包 "+item.name, n, total) }
+				var extracted iosbuild.ExtractResult
+				if item.name == "CloudOS" {
+					extracted, err = iosbuild.ExtractCloudOSForMerge(ctx, item.image.Path, destination, "", update)
+				} else {
+					extracted, err = iosbuild.ExtractIPSW(ctx, item.image.Path, destination, item.product, item.board, "", update)
+				}
 				if err != nil {
 					return err
 				}

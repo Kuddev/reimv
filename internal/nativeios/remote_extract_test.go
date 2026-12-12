@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kuddev/sinapis/internal/iosbuild"
 	"github.com/Kuddev/sinapis/internal/store"
 )
 
@@ -254,6 +255,27 @@ func TestObtainUsesRemoteRangeSelectiveExtractionForCloudOS(t *testing.T) {
 	}
 	t.Logf("MEASURED CloudOS Range selective transfer: %d bytes out of %d bytes (%.2f%%, skipped %.2f MiB unused rootfs)",
 		sent, len(archiveBytes), float64(sent)*100/float64(len(archiveBytes)), float64(unusedSize)/(1<<20))
+
+	sum := fmt.Sprintf("%x", sha256.Sum256(archiveBytes))
+	local := filepath.Join(tmp, "local")
+	var written, total int64
+	result, err := iosbuild.ExtractCloudOSForMerge(t.Context(), bigZip, local, sum, func(n, size int64) {
+		if n < written || n > size || total != 0 && size != total {
+			t.Fatalf("unexpected progress: %d/%d after %d/%d", n, size, written, total)
+		}
+		written, total = n, size
+	})
+	if err != nil || !result.ChecksumVerified || result.ObservedSHA256 != sum || result.ExpandedBytes != receipt.Bytes || total != written || written != receipt.Bytes {
+		t.Fatalf("local = %+v, remote = %+v, progress = %d/%d, err = %v", result, receipt, written, total, err)
+	}
+	if n, hash, err := treeDigest(t.Context(), local); err != nil || hash != receipt.ObservedSHA256 || n != receipt.Bytes {
+		t.Fatalf("local tree differs from Range extraction: %d, %s, %v", n, hash, err)
+	}
+	full, err := iosbuild.ExtractIPSW(t.Context(), bigZip, filepath.Join(tmp, "full"), "", "vphone600ap", sum, nil)
+	if err != nil || full.ExpandedBytes-written < unusedSize {
+		t.Fatalf("full = %+v, local = %+v, err = %v", full, result, err)
+	}
+	t.Logf("CloudOS local extraction: full %d bytes, selected %d bytes", full.ExpandedBytes, written)
 }
 
 func TestObtainFallsBackToFullDownloadWhenRangeUnsupported(t *testing.T) {

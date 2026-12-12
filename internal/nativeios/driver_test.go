@@ -40,7 +40,7 @@ func write(t *testing.T, path string, data []byte) {
 func fixtureIPSW(t *testing.T, destination string, cloud bool) {
 	t.Helper()
 	type dict = map[string]any
-	files := map[string][]byte{}
+	files := map[string][]byte{"fixture-root.dmg.aea": []byte("root filesystem")}
 	identity := func(board, variant string) dict {
 		components := dict{}
 		for _, name := range []string{"LLB", "iBSS", "iBEC", "iBoot", "Ap,RestoreSecurePageTableMonitor", "Ap,RestoreTrustedExecutionMonitor", "Ap,SecurePageTableMonitor", "Ap,TrustedExecutionMonitor", "DeviceTree", "RestoreDeviceTree", "SEP", "RestoreSEP", "KernelCache", "RestoreKernelCache", "RestoreRamDisk", "RestoreTrustCache", "RecoveryMode", "Ap,SystemVolumeCanonicalMetadata", "OS", "StaticTrustCache", "SystemVolume"} {
@@ -151,6 +151,13 @@ func TestNativePreparationExecutesFirmwareAndWaitsForRestore(t *testing.T) {
 	}
 	if receipt.ChecksumVerified || len(receipt.ObservedSHA256) != 64 {
 		t.Fatal("observed checksum claimed trusted metadata", receipt)
+	}
+	firmware := filepath.Join(d.Root, "preparation", r.Task.ID, "firmware")
+	if _, err := os.Stat(filepath.Join(firmware, "CloudOS", "fixture-root.dmg.aea")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("expanded unused donor root filesystem", err)
+	}
+	if body, err := os.ReadFile(filepath.Join(firmware, "iPhone_Restore", "fixture-root.dmg.aea")); err != nil || string(body) != "root filesystem" {
+		t.Fatal("missing iPhone root filesystem", err)
 	}
 }
 

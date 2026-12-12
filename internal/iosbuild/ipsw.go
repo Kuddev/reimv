@@ -160,6 +160,16 @@ type ExtractResult struct {
 // from trusted metadata if supplied. An empty hash keeps ChecksumVerified false;
 // the native restore engine must validate Apple's manifest and restore ticket.
 func ExtractIPSW(ctx context.Context, filename, destination, expectedProduct, expectedBoard, expectedSHA256 string, progress func(int64, int64)) (ExtractResult, error) {
+	return extractIPSW(ctx, filename, destination, expectedProduct, expectedBoard, expectedSHA256, nil, progress)
+}
+
+// ExtractCloudOSForMerge hashes and checks the same whole archive as ExtractIPSW
+// but writes only the donor components used by MergeRestoreTree.
+func ExtractCloudOSForMerge(ctx context.Context, filename, destination, expectedSHA256 string, progress func(int64, int64)) (ExtractResult, error) {
+	return extractIPSW(ctx, filename, destination, "", "vphone600ap", expectedSHA256, CloudOSMergeMatcher, progress)
+}
+
+func extractIPSW(ctx context.Context, filename, destination, expectedProduct, expectedBoard, expectedSHA256 string, match func(string) bool, progress func(int64, int64)) (ExtractResult, error) {
 	var result ExtractResult
 	if !filepath.IsAbs(destination) {
 		return result, errors.New("固件输出目录必须是绝对路径")
@@ -195,6 +205,14 @@ func ExtractIPSW(ctx context.Context, filename, destination, expectedProduct, ex
 	if err != nil {
 		return result, err
 	}
+	if match != nil {
+		info.ExpandedBytes = 0
+		for _, entry := range reader.File {
+			if match(entry.Name) && !entry.FileInfo().IsDir() {
+				info.ExpandedBytes += int64(entry.UncompressedSize64)
+			}
+		}
+	}
 	if err = os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
 		return result, err
 	}
@@ -217,6 +235,9 @@ func ExtractIPSW(ctx context.Context, filename, destination, expectedProduct, ex
 	for _, entry := range reader.File {
 		if err := ctx.Err(); err != nil {
 			return result, err
+		}
+		if match != nil && !match(entry.Name) {
+			continue
 		}
 		if entry.FileInfo().IsDir() {
 			if err := root.MkdirAll(entry.Name, 0700); err != nil {
