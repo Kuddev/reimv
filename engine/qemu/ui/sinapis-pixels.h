@@ -172,6 +172,19 @@ static inline bool same_rgb(const uint8_t *src, const uint8_t *last, unsigned wi
         }
     }
 #elif !defined(SINAPIS_SCALAR) && defined(__aarch64__) && defined(__ARM_NEON)
+    /* Reduce once per cache line. OR preserves channel positions, so alpha
+     * differences still cannot make a static frame dirty. */
+    for (; x + 16 <= width; x += 16) {
+        const uint8_t *a = src + x * 4, *b = last + x * 4;
+        uint8x16_t d0 = veorq_u8(vld1q_u8(a), vld1q_u8(b));
+        uint8x16_t d1 = veorq_u8(vld1q_u8(a + 16), vld1q_u8(b + 16));
+        uint8x16_t d2 = veorq_u8(vld1q_u8(a + 32), vld1q_u8(b + 32));
+        uint8x16_t d3 = veorq_u8(vld1q_u8(a + 48), vld1q_u8(b + 48));
+        uint8x16_t diff = vorrq_u8(vorrq_u8(d0, d1), vorrq_u8(d2, d3));
+        if (vmaxvq_u32(vandq_u32(vreinterpretq_u32_u8(diff), vdupq_n_u32(0xffffffu)))) {
+            return false;
+        }
+    }
     for (; x + 4 <= width; x += 4) {
         uint8x16_t different = veorq_u8(vld1q_u8(src + 4 * x), vld1q_u8(last + 4 * x));
         if (vmaxvq_u32(vandq_u32(vreinterpretq_u32_u8(different), vdupq_n_u32(0xffffffu)))) {

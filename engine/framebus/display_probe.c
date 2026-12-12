@@ -230,7 +230,7 @@ static void verify_box_edges(void)
 
 static void verify_direct_readback(void)
 {
-    enum { WIDTH = 17, HEIGHT = 7, STRIDE = WIDTH * 4 + 3 };
+    enum { WIDTH = 35, HEIGHT = 7, STRIDE = WIDTH * 4 + 3 };
     uint8_t pixels[HEIGHT * STRIDE] = {0};
     int id = sinapis_display_register(NULL, request);
     sinapis_display_mode(id, WIDTH, HEIGHT);
@@ -238,23 +238,23 @@ static void verify_direct_readback(void)
     Error *err = NULL;
     qmp_x_sinapis_display_bind(id, m.path, 120, 1, &err);
     g_assert_null(err);
+    now_ns += 10000000;
+    readback(id, pixels, STRIDE, WIDTH, HEIGHT, NULL);
     unsigned before = frame_events;
-    for (unsigned i = 0; i < 6; i++) {
-        pixels[STRIDE + 4 * (WIDTH - 1)]++;
-        pixels[3] ^= 255;
+    for (unsigned i = 0; i < WIDTH * 3; i++) {
+        pixels[STRIDE + 4 * (i / 3) + i % 3]++;
+        pixels[4 * (i / 3) + 3] ^= 255;
         now_ns += 10000000;
         readback(id, pixels, STRIDE, WIDTH, HEIGHT, NULL);
         verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
         unsigned slot = atomic_load(&m.frames->published);
-        if (i) {
-            g_assert_cmpuint(m.frames->slots[slot].dirty[0].y, ==, 1);
-            g_assert_cmpuint(m.frames->slots[slot].dirty[0].height, ==, 1);
-        }
+        g_assert_cmpuint(m.frames->slots[slot].dirty[0].y, ==, 1);
+        g_assert_cmpuint(m.frames->slots[slot].dirty[0].height, ==, 1);
     }
     pixels[3] ^= 255;
     now_ns += 10000000;
     readback(id, pixels, STRIDE, WIDTH, HEIGHT, NULL);
-    g_assert_cmpuint(frame_events - before, ==, 6);
+    g_assert_cmpuint(frame_events - before, ==, WIDTH * 3);
 
     /* Interrupt an overwrite of a previously unchanged row. A later staged
      * conversion must not trust the cached row version in this slot. */
@@ -265,7 +265,7 @@ static void verify_direct_readback(void)
     m.frames->slot_bytes = UINT64_MAX;
     uint8_t *dst = sinapis_display_readback(write, &stride);
     g_assert_nonnull(dst);
-    g_assert_cmpuint(stride, ==, 128);
+    g_assert_cmpuint(stride, ==, QEMU_ALIGN_UP(WIDTH * 4, 64));
     dst[0] = 99;
     sinapis_display_finish(id, write, false);
     m.frames->stride = stride;
@@ -285,7 +285,7 @@ static void verify_direct_readback(void)
     memset(dst, 42, stride * HEIGHT);
     sinapis_display_convert(write, dst, stride);
     sinapis_display_finish(id, write, true);
-    g_assert_cmpuint(frame_events - before, ==, 7);
+    g_assert_cmpuint(frame_events - before, ==, WIDTH * 3 + 1);
     verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
     sinapis_display_unregister(id);
     drop_mapping(&m);
