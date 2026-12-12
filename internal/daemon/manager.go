@@ -18,13 +18,14 @@ import (
 )
 
 type process struct {
-	control   sync.Mutex
-	record    vm.Record
-	command   *exec.Cmd
-	done      chan struct{}
-	qmp       string
-	channels  *nativeChannels
-	readiness *readyCheck
+	control    sync.Mutex
+	record     vm.Record
+	command    *exec.Cmd
+	done       chan struct{}
+	qmp        string
+	channels   *nativeChannels
+	readiness  *readyCheck
+	cancelTrim func()
 }
 type Manager struct {
 	Admission          *scheduler.Admission
@@ -237,6 +238,7 @@ func (m *Manager) start(ctx context.Context, id string, force bool, warmTag stri
 		packageLock.Close()
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		p.stopIdleTrim()
 		p.record.State = "stopped"
 		p.record.GuestReady = false
 		p.record.Accelerator = ""
@@ -274,6 +276,9 @@ func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) (vm.Rec
 		return vm.Record{}, errors.New("设备正在处理另一项控制操作")
 	}
 	defer p.control.Unlock()
+	if !paused {
+		p.stopIdleTrim()
+	}
 	qmp := p.qmp
 	m.mu.Unlock()
 	var state engine.MonitorState
@@ -292,6 +297,9 @@ func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) (vm.Rec
 		return p.record, errors.New("设备进程在操作期间退出")
 	}
 	p.record.State = state.Status
+	if state.Status == "paused" && !state.Running {
+		m.scheduleIdleTrim(p, engine.QueryState, trimWorkingSet)
+	}
 	if state.Running && p.record.Engine == "sinapis-ios" && !p.record.GuestReady {
 		p.record.State = "starting"
 	}
@@ -319,6 +327,7 @@ func (m *Manager) Stop(ctx context.Context, id string) (vm.Record, error) {
 		return vm.Record{}, errors.New("设备正在处理另一项控制操作")
 	}
 	defer p.control.Unlock()
+	p.stopIdleTrim()
 	spec, done, qmp := p.record.Spec, p.done, p.qmp
 	m.mu.Unlock()
 	grace, cancel := context.WithTimeout(ctx, 10*time.Second)
