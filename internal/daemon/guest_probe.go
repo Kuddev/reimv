@@ -15,6 +15,7 @@ import (
 // A probe belongs to one process generation. Only the compatibility
 // transport publishes a vphoned HTTP endpoint.
 type guestProbe interface {
+	Open(context.Context) (guest.Control, func(), error)
 	Health(context.Context) error
 	Shutdown(context.Context) error
 }
@@ -87,4 +88,16 @@ func (p agentProbe) Shutdown(ctx context.Context) error {
 	}
 	defer client.Close()
 	return client.Shutdown(ctx)
+}
+
+func (p iosProbe) Open(context.Context) (guest.Control, func(), error) {
+	return guest.VphonedControl{Client: p.client}, func() {}, nil
+}
+
+func (p agentProbe) Open(ctx context.Context) (guest.Control, func(), error) {
+	c, err := p.connect(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, func() { c.Close() }, nil
 }
