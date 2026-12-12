@@ -125,6 +125,42 @@ func runPayloadDelta(ctx context.Context, command string, args []string, out, er
 	return encode(out, result)
 }
 
+func runVerifyArtifacts(ctx context.Context, args []string, out, errOut io.Writer) error {
+	f := flag.NewFlagSet("ios verify-artifacts", flag.ContinueOnError)
+	f.SetOutput(errOut)
+	var a nativeios.InstallArtifacts
+	f.StringVar(&a.TaskDirectory, "task-dir", "", "包含 firmware 的任务准备目录")
+	f.StringVar(&a.PayloadManifest, "payload", "", "待核对的安装清单")
+	f.StringVar(&a.RestoreDirectory, "restore-directory", "", "待核对的独立恢复目录")
+	f.StringVar(&a.APFSHelper, "apfs-helper", "", "只读校验流式镜像的可信 APFS 助手")
+	timeout := f.Duration("timeout", 5*time.Minute, "校验总超时")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 || *timeout <= 0 || a.TaskDirectory == "" || a.PayloadManifest == "" || a.RestoreDirectory == "" {
+		return errors.New("verify-artifacts 需要 --task-dir、--payload、--restore-directory 和正数超时，不接受位置参数")
+	}
+	for _, value := range []*string{&a.TaskDirectory, &a.PayloadManifest, &a.RestoreDirectory, &a.APFSHelper} {
+		if *value != "" {
+			name, err := filepath.Abs(*value)
+			if err != nil {
+				return err
+			}
+			*value = name
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	report, err := nativeios.VerifyInstallArtifacts(ctx, a)
+	if err != nil {
+		return err
+	}
+	return encode(out, report)
+}
+
 func runStageAgent(ctx context.Context, args []string, out, errOut io.Writer) error {
 	f := flag.NewFlagSet("ios stage-agent", flag.ContinueOnError)
 	f.SetOutput(errOut)

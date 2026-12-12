@@ -1,10 +1,7 @@
 package nativeios
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -33,21 +30,9 @@ type PayloadDeltaResult struct {
 	Bytes     int64  `json:"added_bytes"`
 }
 
-func readDeltaJSON(name string, value any) (string, error) {
-	if info, err := os.Lstat(name); err != nil || !info.Mode().IsRegular() {
-		return "", fmt.Errorf("增量和基础清单必须是普通文件：%s", name)
-	}
-	data, err := readSmall(name, 32<<20)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), decodeJSON(bytes.NewReader(data), value)
-}
-
 func deltaBase(name string) (InstallPayload, string, error) {
 	var p InstallPayload
-	hash, err := readDeltaJSON(name, &p)
+	hash, err := readPayloadJSON(name, &p)
 	if err != nil {
 		return p, "", err
 	}
@@ -219,7 +204,7 @@ func ApplyPayloadDelta(ctx context.Context, baseName, dir, expected, output stri
 		return empty, err
 	}
 	var d payloadDelta
-	sum, err := readDeltaJSON(filepath.Join(dir, "delta.json"), &d)
+	sum, err := readPayloadJSON(filepath.Join(dir, "delta.json"), &d)
 	if err != nil {
 		return empty, err
 	}

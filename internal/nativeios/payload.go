@@ -1,7 +1,10 @@
 package nativeios
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +14,27 @@ import (
 
 	"github.com/Kuddev/sinapis/internal/iosbuild"
 )
+
+// Bind the digest to the bytes decoded, even if the manifest is later replaced.
+func readPayloadJSON(name string, value any) (string, error) {
+	data, digest, err := readPayloadDocument(name)
+	if err != nil {
+		return "", err
+	}
+	return digest, decodeJSON(bytes.NewReader(data), value)
+}
+
+func readPayloadDocument(name string) ([]byte, string, error) {
+	if info, err := os.Lstat(name); err != nil || !info.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("清单必须是普通文件：%s", name)
+	}
+	data, err := readSmall(name, 32<<20)
+	if err != nil {
+		return nil, "", err
+	}
+	sum := sha256.Sum256(data)
+	return data, hex.EncodeToString(sum[:]), nil
+}
 
 func readBulkManifest(dir, name string) (InstallPayload, error) {
 	pins := cryptex23G90()

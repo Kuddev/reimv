@@ -43,6 +43,7 @@ const Help = `Sinapis / 芥子 v0.1 开发预览
   sinapis ios extract-cryptex --kind app|system --image APFS --apfs-helper EXE --output BULK.json [--stream|--zstd] [--sha256 HEX] [--payload BASE.json] [--replace-link TARGET]
   sinapis ios export-delta --base BASE.json --payload BULK.json --directory PARENT
   sinapis ios apply-delta --base BASE.json --directory DELTA_DIR --sha256 HEX --output NEW.json
+  sinapis ios verify-artifacts --task-dir DIR --payload FILE --restore-directory DIR [--apfs-helper EXE]
   sinapis ios prepare-guest --payload BULK.json --originals DIR --firmware-helper EXE --donor IM4P --output PAYLOAD.json [--apfs-helper EXE]
   sinapis ios health [--endpoint vsock://3:1339] [--timeout 15s]
   sinapis ios install [--endpoint ...] [--launch] [--timeout 10m] FILE.ipa
@@ -114,6 +115,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return errors.New("未知命令；运行 sinapis help 查看用法")
 	}
 	command := args[1]
+	if command == "verify-artifacts" {
+		return runVerifyArtifacts(ctx, args[2:], out, errOut)
+	}
 	if command == "export-delta" || command == "apply-delta" {
 		return runPayloadDelta(ctx, command, args[2:], out, errOut)
 	}

@@ -341,6 +341,13 @@ launchd、vphoned、LaunchDaemon/launchd 缓存、GPU bundle，以及所需的 C
 共用的完整性校验后才发布。处理失败或取消时清理本次生成目录，已有清单继续保留。
 将返回的清单路径作为下方安装输入中的 `payload_manifest`。
 
+### 只读核对安装材料
+
+`sinapisctl ios verify-artifacts --task-dir DIR --payload FILE --restore-directory DIR`
+从任务目录的 `firmware` 子目录读取版本信息，校验清单、来源文件和独立恢复目录，
+返回文件数、未压缩字节数与两份 SHA-256。流式镜像另需显式提供 `--apfs-helper`。
+此命令不读取连接配置、不绑定任务、不启动 VM。正式安装仍会重新校验。
+
 ### 绑定输入并续跑既有任务
 
 系统恢复已完成、任务停在 `install` 时，把上文 `guest_install` 的四个字段保存为

@@ -84,6 +84,29 @@ func TestPayloadDeltaCLI(t *testing.T) {
 	}
 }
 
+func TestVerifyArtifactsCLI(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var out, logs bytes.Buffer
+	run := func(args ...string) error {
+		return Run(t.Context(), append([]string{"ios", "verify-artifacts"}, args...), &out, &logs)
+	}
+	if err := run("--help"); err != nil || !strings.Contains(logs.String(), "-task-dir") {
+		t.Fatal(logs.String(), err)
+	}
+	flags := []string{"--task-dir", ".", "--payload", "missing.json", "--restore-directory", "restore"}
+	for _, args := range [][]string{nil, flags[:4], append(flags, "--timeout", "0"), append(flags, "extra")} {
+		if err := run(args...); err == nil || !strings.Contains(err.Error(), "verify-artifacts") {
+			t.Fatal(args, err)
+		}
+	}
+	if err := run(flags...); err == nil || !strings.Contains(err.Error(), "missing.json") {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir("."); err != nil || len(entries) != 0 || out.Len() != 0 {
+		t.Fatal(entries, err, out.String())
+	}
+}
+
 func TestStageAgentCLI(t *testing.T) {
 	var out, logs bytes.Buffer
 	run := func(args ...string) error {

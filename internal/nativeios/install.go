@@ -106,24 +106,15 @@ func inspectInstall(ctx context.Context, work string, inputs Inputs) (InstallPay
 	if err := p.validate(); err != nil {
 		return payload, pin, nil, "", err
 	}
-	if err := readJSONLimit(p.PayloadManifest, &payload, 32<<20); err != nil {
-		return payload, pin, nil, "", err
+	artifacts := InstallArtifacts{
+		TaskDirectory: work, PayloadManifest: p.PayloadManifest,
+		RestoreDirectory: p.RestoreDirectory, APFSHelper: inputs.APFSHelper,
 	}
-	if err := checkInstallFirmware(ctx, work, p.RestoreDirectory, payload); err != nil {
-		return payload, pin, nil, "", err
-	}
-	if err := CheckInstallPayload(ctx, filepath.Dir(p.PayloadManifest), payload, inputs.Model, inputs.Version, inputs.APFSHelper); err != nil {
-		return payload, pin, nil, "", err
-	}
-	var err error
-	_, pin.RestoreSHA256, err = treeDigest(ctx, p.RestoreDirectory)
+	payload, report, err := artifacts.verify(ctx, &inputs)
 	if err != nil {
 		return payload, pin, nil, "", err
 	}
-	_, pin.ManifestSHA256, err = digestFile(ctx, p.PayloadManifest)
-	if err != nil {
-		return payload, pin, nil, "", err
-	}
+	pin.ManifestSHA256, pin.RestoreSHA256 = report.ManifestSHA256, report.RestoreSHA256
 	keyData, err := readSmall(p.HostKeyFile, 16<<10)
 	if err != nil {
 		return payload, pin, nil, "", err
