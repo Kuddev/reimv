@@ -123,6 +123,21 @@ func TestQEMUCompactByIDAndDirectory(t *testing.T) {
 	run(qio, "-f", "qcow2", "-c", "write -P 0x42 4M 8M", "Disk.qcow2")
 	before := vm.MeasureDiskUsage(dir)
 	root, id := startDiskDaemon(t, dir, filepath.Dir(img))
+	client := apiv1.NewClient(root)
+	client.NoStart = true
+	defer client.Close()
+	checkUsage := func(want vm.DiskUsage) {
+		t.Helper()
+		snap, err := client.Load(t.Context())
+		if err != nil || len(snap.Devices) != 1 || !snap.Devices[0].Capabilities["vm.compact"].Available {
+			t.Fatal(snap.Devices, err)
+		}
+		shared, private := snap.Devices[0].DiskUsage()
+		if shared == nil || private == nil || *shared != *want.SharedBaseBytes || *private != *want.PrivateLayerBytes {
+			t.Fatal(shared, private)
+		}
+	}
+	checkUsage(before)
 	compact := func(args ...string) vm.CompactResult {
 		t.Helper()
 		var out bytes.Buffer
@@ -152,6 +167,7 @@ func TestQEMUCompactByIDAndDirectory(t *testing.T) {
 	}
 	first := compact("--data-dir", root, "--no-start", "--compression", "zstd", "--min-savings-bytes", "7340032", id)
 	after := vm.MeasureDiskUsage(dir)
+	checkUsage(after)
 	if !first.Replaced || first.AfterBytes >= first.BeforeBytes || first.BeforeBytes != *before.PrivateLayerBytes ||
 		first.AfterBytes != *after.PrivateLayerBytes || *before.SharedBaseBytes != *after.SharedBaseBytes {
 		t.Fatal(first)
@@ -179,12 +195,12 @@ func TestCompactRejectsInvalidPolicyAndResults(t *testing.T) {
 		t.Fatal(files, err)
 	}
 	r := vm.CompactResult{BeforeBytes: 100, AfterBytes: 100, SkipReason: "estimate_only"}
-	if validCompactResult(vm.CompactPolicy{EstimateOnly: true}, r) {
+	if r.ValidFor(vm.CompactPolicy{EstimateOnly: true}) {
 		t.Fatal("accepted missing estimate")
 	}
 	n := int64(90)
 	r.EstimatedSavingsBytes, r.Replaced, r.AfterBytes, r.SkipReason = &n, true, 80, ""
-	if validCompactResult(vm.CompactPolicy{EstimateOnly: true}, r) || validCompactResult(vm.CompactPolicy{MinSavingsBytes: 21}, r) {
+	if r.ValidFor(vm.CompactPolicy{EstimateOnly: true}) || r.ValidFor(vm.CompactPolicy{MinSavingsBytes: 21}) {
 		t.Fatal("accepted unexpected replacement")
 	}
 }

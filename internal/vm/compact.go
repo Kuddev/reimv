@@ -9,68 +9,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
+
+	"github.com/Kuddev/sinapis/internal/compact"
 )
 
-type CompactPolicy struct {
-	Codec           string
-	EstimateOnly    bool
-	MinSavingsBytes int64
-}
-
-func (p CompactPolicy) Validate() error {
-	if p.Codec != "" && p.Codec != "zstd" && p.Codec != "zlib" && p.Codec != "sparse" {
-		return errors.New("压缩方式仅支持 zstd、zlib 或 sparse")
-	}
-	if p.MinSavingsBytes < 0 {
-		return errors.New("最小节省字节数不能为负数")
-	}
-	return nil
-}
-
-// OperationName extends the codec in vm.compact's existing name field.
-// Older daemons reject the extended codec before touching the disk, so
-// an estimate cannot accidentally trigger conversion.
-func (p CompactPolicy) OperationName() string {
-	mode := "compact"
-	if p.EstimateOnly {
-		mode = "estimate"
-	} else if p.MinSavingsBytes == 0 {
-		return p.Codec
-	}
-	if p.Codec == "" {
-		p.Codec = "zstd"
-	}
-	return p.Codec + "/" + mode + "/" + strconv.FormatInt(p.MinSavingsBytes, 10)
-}
+type CompactPolicy = compact.Policy
+type CompactResult = compact.Result
 
 func ParseCompactPolicy(name string) (CompactPolicy, error) {
-	codec, opts, extended := strings.Cut(name, "/")
-	p := CompactPolicy{Codec: codec}
-	if extended {
-		mode, raw, ok := strings.Cut(opts, "/")
-		if !ok || len(raw) > 19 || (mode != "estimate" && mode != "compact") {
-			return CompactPolicy{}, errors.New("无效的磁盘瘦身参数")
-		}
-		n, err := strconv.ParseUint(raw, 10, 63)
-		if err != nil {
-			return CompactPolicy{}, errors.New("无效的磁盘瘦身门槛")
-		}
-		p.EstimateOnly, p.MinSavingsBytes = mode == "estimate", int64(n)
-		if p.OperationName() != name {
-			return CompactPolicy{}, errors.New("无效的磁盘瘦身参数")
-		}
-	}
-	return p, p.Validate()
-}
-
-type CompactResult struct {
-	EstimatedSavingsBytes *int64 `json:"estimated_savings_bytes,omitempty"`
-	SkipReason            string `json:"skip_reason,omitempty"`
-	BeforeBytes           int64  `json:"before_bytes"`
-	AfterBytes            int64  `json:"after_bytes"`
-	Replaced              bool   `json:"replaced"`
+	return compact.ParsePolicy(name)
 }
 
 type compactImage struct {

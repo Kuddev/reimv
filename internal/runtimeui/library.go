@@ -98,6 +98,7 @@ func (b *Backend) Load(ctx context.Context) (uiapi.Snapshot, error) {
 	for _, record := range records {
 		item := device(record, confirmed)
 		if confirmed && snapshots != nil && (record.Engine == uiapi.NativeIOSEngine || record.Engine == "vphone-linux") {
+			item.Capabilities["vm.compact"] = compactCapability(record)
 			loadSnapshotInfo(inventoryCtx, snapshots, &item)
 		}
 		snapshot.Devices = append(snapshot.Devices, item)

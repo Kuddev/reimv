@@ -83,7 +83,7 @@ func runVMCompact(ctx context.Context, args []string, out, errOut io.Writer) err
 			return err
 		}
 		var result vm.CompactResult
-		if err := json.Unmarshal(event.ResultJSON, &result); err != nil || !validCompactResult(policy, result) {
+		if err := json.Unmarshal(event.ResultJSON, &result); err != nil || !result.ValidFor(policy) {
 			return errors.New("daemon 磁盘瘦身缺少有效的结果")
 		}
 		return encode(out, result)
@@ -97,30 +97,6 @@ func runVMCompact(ctx context.Context, args []string, out, errOut io.Writer) err
 		return err
 	}
 	return encode(out, result)
-}
-
-func validCompactResult(policy vm.CompactPolicy, r vm.CompactResult) bool {
-	if r.AfterBytes <= 0 || r.AfterBytes > r.BeforeBytes || r.Replaced != (r.AfterBytes < r.BeforeBytes) {
-		return false
-	}
-	if policy.EstimateOnly || policy.MinSavingsBytes > 0 {
-		n := r.EstimatedSavingsBytes
-		if n == nil || *n < 0 || *n > r.BeforeBytes {
-			return false
-		}
-		if policy.EstimateOnly {
-			return !r.Replaced && r.SkipReason == "estimate_only"
-		}
-		if *n < policy.MinSavingsBytes {
-			return !r.Replaced && r.SkipReason == "estimated_below_minimum"
-		}
-	}
-	if r.Replaced {
-		return r.SkipReason == "" && r.BeforeBytes-r.AfterBytes >= policy.MinSavingsBytes
-	}
-	// Older daemons omit skip_reason for a conversion without savings.
-	return r.SkipReason == "no_savings" || (policy.MinSavingsBytes == 0 && r.SkipReason == "") ||
-		(policy.MinSavingsBytes > 0 && r.SkipReason == "actual_below_minimum")
 }
 
 func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) error {
