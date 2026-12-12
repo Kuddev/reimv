@@ -95,6 +95,15 @@ func TestLocalAPIDirectoriesAreIsolated(t *testing.T) {
 	}
 }
 
+func TestMacProvisionPlanScope(t *testing.T) {
+	for _, action := range []string{"provision.plan", "provision"} {
+		p, ok := route(action)
+		if !ok || p.service != "Vms" || p.scope != "install" || p.write != (action == "provision") {
+			t.Fatal(action, p)
+		}
+	}
+}
+
 func TestCompactRequiresOperateAndRestrictsToolOverride(t *testing.T) {
 	c, s, backend := startAPI(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

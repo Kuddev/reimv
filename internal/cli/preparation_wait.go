@@ -23,10 +23,11 @@ type preparationTiming struct {
 }
 
 type preparationResult struct {
-	ID    string              `json:"id"`
-	State string              `json:"state"`
-	Error string              `json:"error,omitempty"`
-	Steps []preparationTiming `json:"steps"`
+	DeviceID string              `json:"device_id,omitempty"`
+	ID       string              `json:"id"`
+	State    string              `json:"state"`
+	Error    string              `json:"error,omitempty"`
+	Steps    []preparationTiming `json:"steps"`
 }
 
 func waitPreparation(ctx context.Context, client preparationClient, request uiapi.Request, timeout time.Duration, out, errOut io.Writer) error {
@@ -98,6 +99,9 @@ func waitPreparation(ctx context.Context, client preparationClient, request uiap
 		return fmt.Errorf("等待任务 %s 中断，后台任务未取消：%w", id, err)
 	}
 	result := preparationResult{ID: id, State: final.State, Error: final.Error}
+	if final.State == "completed" && final.DeviceID != id {
+		result.DeviceID = final.DeviceID
+	}
 	for _, step := range final.Steps {
 		row := preparationTiming{ID: step.ID, State: step.State, Bytes: step.Bytes}
 		if elapsed, ok := durations[step.ID]; ok {

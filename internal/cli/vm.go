@@ -20,7 +20,7 @@ import (
 
 func runVM(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("用法：sinapis vm create|start|stop|list|status|log|display-scale|display-stats|snapshot|compact")
+		return errors.New("用法：sinapis vm create|provision|start|stop|list|status|log|display-scale|display-stats|snapshot|compact")
 	}
 	command := args[0]
 	if command == "compact" {

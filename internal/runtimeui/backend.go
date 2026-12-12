@@ -14,6 +14,7 @@ import (
 
 	"github.com/Kuddev/sinapis/internal/catalog"
 	"github.com/Kuddev/sinapis/internal/control"
+	"github.com/Kuddev/sinapis/internal/nativemacos"
 	"github.com/Kuddev/sinapis/internal/provision"
 	"github.com/Kuddev/sinapis/internal/store"
 	"github.com/Kuddev/sinapis/internal/uiapi"
@@ -263,6 +264,17 @@ func (b *Backend) Run(ctx context.Context, request uiapi.Request, emit func(uiap
 			if err == nil {
 				event.Stage = "更新检查完成"
 			}
+		}
+	case "provision.plan":
+		if options.WSLDistro != "" {
+			err = ErrUnsupported
+			break
+		}
+		var plan nativemacos.Plan
+		plan, err = nativemacos.Preview(ctx, request)
+		if err == nil {
+			event.ResultJSON, err = json.Marshal(plan)
+			event.Stage = "macOS 置备预检通过，未创建设备"
 		}
 	case "provision", "provision.template":
 		event, err = b.prepare(ctx, request, emit)
