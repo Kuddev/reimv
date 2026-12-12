@@ -157,7 +157,7 @@ func (s Store) Read(id string) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	f, err := os.Open(path)
+	f, err := openCheckpoint(path)
 	if err != nil {
 		return Record{}, err
 	}
@@ -292,7 +292,7 @@ func (s Store) save(ctx context.Context, r Record) error {
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	return replace(f.Name(), path)
+	return replace(ctx, f.Name(), path)
 }
 
 func (s Store) Cancel(ctx context.Context, id string) (Record, error) {
