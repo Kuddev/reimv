@@ -250,7 +250,10 @@ func (p GuestProfile) command(spec vm.Spec, options NativeOptions) (*exec.Cmd, e
 	}
 	cmd := exec.Command(NativeExecutable(spec.Runtime), args...)
 	cmd.Dir = spec.Directory
-	cmd.Env = append(os.Environ(), "REIMS_VGPU_WINDOW=0", "REIMS_VGPU_WINDOW_TITLE=芥子 · "+spec.Name, "REIMS_VGPU_WINDOW_REFRESH="+strconv.Itoa(hz))
+	cmd.Env = boot.engineEnv
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
 	if !options.Headless {
 		if err := ensureShaderCacheDirs(spec.Directory); err == nil {
 			cmd.Env = append(cmd.Env, shaderCacheEnv(spec.Directory, runtime.GOOS, os.Getenv)...)

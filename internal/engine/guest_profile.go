@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -9,7 +8,7 @@ import (
 )
 
 // GuestProfile binds a board and its boot protocol to a reusable ARM64 CPU
-// profile. Only implemented boards are selectable from a VM package.
+// profile. Command construction does not establish guest boot support.
 type GuestProfile struct {
 	Board            string
 	CPU              ARM64AccelProfile
@@ -27,6 +26,7 @@ type guestBoot struct {
 	beforeRoot     []string
 	afterRoot      []string
 	usbGlobal      string
+	engineEnv      []string
 	displayEnv     []string
 }
 
@@ -35,7 +35,7 @@ func NativeGuestProfile(spec vm.Spec) (GuestProfile, error) {
 	case vm.IOSARM64:
 		return iosGuestProfile(), nil
 	case vm.MacOSARM64:
-		return GuestProfile{}, errors.New("尚未实现 macos-arm64 客体引导")
+		return macOSGuestProfile(spec)
 	}
 	return GuestProfile{}, fmt.Errorf("引擎 %q 不支持原生客体系统 %q", spec.Engine, spec.System)
 }

@@ -37,6 +37,8 @@ func iosBoot(spec vm.Spec, cpus, hz int, headless bool) (guestBoot, error) {
 		machineOptions: fmt.Sprintf(",ecid=0x%x,sep-rom=%s", ecid, rom),
 		flashBase:      true,
 		usbGlobal:      "vresearch-vusb.chardev=vusb",
+		engineEnv: append(os.Environ(), "REIMS_VGPU_WINDOW=0", "REIMS_VGPU_WINDOW_TITLE=芥子 · "+spec.Name,
+			"REIMS_VGPU_WINDOW_REFRESH="+strconv.Itoa(hz)),
 	}
 	if !headless {
 		manifest, err := ReadManifest(spec.Runtime)
