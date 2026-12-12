@@ -93,27 +93,21 @@ type bootArtifact struct {
 	File   string `json:"file"`
 	SHA256 string `json:"sha256"`
 }
-type agentBootstrap struct {
-	Protocol  string `json:"protocol"`
-	Transport string `json:"transport"`
-	Port      uint32 `json:"port"`
-	CID       uint32 `json:"cid"`
-}
 type bootManifest struct {
-	Profile      string         `json:"profile"`
-	Product      string         `json:"product"`
-	Version      string         `json:"version"`
-	Build        string         `json:"build"`
-	Agent        agentBootstrap `json:"agent"`
-	Code         string         `json:"code"`
-	CodeSHA256   string         `json:"code_sha256"`
-	Vars         string         `json:"vars"`
-	Disk         string         `json:"disk"`
-	Base         vm.DiskBase    `json:"base"`
-	BaseSize     int64          `json:"base_bytes"`
-	BaseModified int64          `json:"base_modified_ns"`
-	RootFS       Image          `json:"rootfs"`
-	Files        []bootArtifact `json:"files"`
+	Profile      string               `json:"profile"`
+	Product      string               `json:"product"`
+	Version      string               `json:"version"`
+	Build        string               `json:"build"`
+	Agent        agentproto.Bootstrap `json:"agent"`
+	Code         string               `json:"code"`
+	CodeSHA256   string               `json:"code_sha256"`
+	Vars         string               `json:"vars"`
+	Disk         string               `json:"disk"`
+	Base         vm.DiskBase          `json:"base"`
+	BaseSize     int64                `json:"base_bytes"`
+	BaseModified int64                `json:"base_modified_ns"`
+	RootFS       Image                `json:"rootfs"`
+	Files        []bootArtifact       `json:"files"`
 }
 type macReceipt struct {
 	Boot    bootManifest `json:"boot"`
@@ -194,7 +188,7 @@ func (d Driver) PrepareMac(ctx context.Context, r provision.Record, emit func(ui
 			return err
 		}
 		out.Boot = bootManifest{Profile: provision.MacOSARM64, Product: p.Spec.Model, Version: p.Spec.Version, Build: p.Spec.Build,
-			Agent: agentBootstrap{"sinapis.agent.v1", "vsock", agentproto.Port, p.Spec.CID},
+			Agent: agentproto.VSockBootstrap(p.Spec.CID),
 			Code:  vm.ARM64EFIFirmware, CodeSHA256: p.CodeSHA256, Vars: vm.ARM64EFIVars, Disk: "Disk.qcow2", Base: base, BaseSize: st.Size(), BaseModified: st.ModTime().UnixNano(), RootFS: p.Offline.RootFS}
 		var total, done int64
 		for _, item := range p.Offline.Payloads {

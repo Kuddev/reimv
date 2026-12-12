@@ -10,8 +10,22 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+const Protocol = "sinapis.agent.v1"
 const Port uint32 = 6201
 const MaxFrame = 1 << 20
+
+// Bootstrap describes the guest listener. Credentials and host sockets
+// must never be exposed through firmware configuration.
+type Bootstrap struct {
+	Protocol  string `json:"protocol"`
+	Transport string `json:"transport"`
+	Port      uint32 `json:"port"`
+	CID       uint32 `json:"cid"`
+}
+
+func VSockBootstrap(cid uint32) Bootstrap {
+	return Bootstrap{Protocol: Protocol, Transport: "vsock", Port: Port, CID: cid}
+}
 
 func Read(r io.Reader) (*pb.Envelope, error) {
 	var size [4]byte

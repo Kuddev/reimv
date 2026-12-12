@@ -41,6 +41,9 @@ func TestQEMUMacOSPrelaunch(t *testing.T) {
 		args := []string{"-M", profile.Board + boot.machineOptions, "-display", "none", "-nic", "none"}
 		args = append(args, boot.firmwareArgs...)
 		args = append(args, boot.beforeRoot...)
+		// Stock QEMU can realize the firmware descriptor independently of
+		// the Sinapis-specific vsock PCI transport.
+		args = append(args, boot.vsockArgs...)
 		cmd := exec.CommandContext(ctx, qemu, args...)
 		cmd.Env = boot.engineEnv
 		checkMacOSPrelaunch(t, cmd, spec.Directory)

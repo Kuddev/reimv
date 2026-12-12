@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Kuddev/sinapis/internal/agentproto"
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
@@ -39,7 +41,13 @@ func macOSGuestProfile(spec vm.Spec) (GuestProfile, error) {
 			if err := vm.PrepareARM64UEFI(spec.Directory); err != nil {
 				return guestBoot{}, err
 			}
+			agent, err := json.Marshal(agentproto.VSockBootstrap(spec.CID))
+			if err != nil {
+				return guestBoot{}, err
+			}
 			boot := guestBoot{
+				// QEMU's keyval parser unescapes doubled commas.
+				vsockArgs:      []string{"-fw_cfg", "name=opt/org.sinapis/agent,string=" + strings.ReplaceAll(string(agent), ",", ",,")},
 				smp:            strconv.Itoa(cpus),
 				firmwareArgs:   []string{"-cpu", "max"},
 				machineOptions: ",gic-version=3",

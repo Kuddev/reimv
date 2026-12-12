@@ -38,7 +38,7 @@ type Server struct {
 	Token string
 }
 
-const protocol = "sinapis.agent.v1"
+const protocol = agentproto.Protocol
 
 func (s Server) hello() *pb.Handshake {
 	caps := []string{"health"}

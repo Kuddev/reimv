@@ -64,7 +64,7 @@ func upgradeAgent(ctx context.Context, address, token string) (net.Conn, error) 
 	if token == "" || len(token) > 4096 || strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
 		return nil, errors.New("回环 HTTP 代理需要有效的访问令牌")
 	}
-	const protocol = "sinapis.agent.v1"
+	const protocol = agentproto.Protocol
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/v1/agent", nil)
 	if err != nil {
 		return nil, err

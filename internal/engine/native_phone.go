@@ -244,6 +244,7 @@ func (p GuestProfile) command(spec vm.Spec, options NativeOptions) (*exec.Cmd, e
 			return nil, err
 		}
 		args = append(args, "-chardev", chardev, "-device", fmt.Sprintf("sinapis-vsock-pci,guest-cid=%d,chardev=vsock", spec.CID))
+		args = append(args, boot.vsockArgs...)
 	}
 	if options.USBTransport != "" {
 		if boot.usbGlobal == "" {

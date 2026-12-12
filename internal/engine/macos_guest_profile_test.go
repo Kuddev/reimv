@@ -72,6 +72,7 @@ func TestGuestProfileMacOSARM64(t *testing.T) {
 			"-M\nvirt,gic-version=3", "-drive\nfile=" + filepath.Join(spec.Directory, root),
 			"-device\nvirtio-blk-pci,drive=root-pci,bootindex=1", "socket,id=vsock,host=127.0.0.1,port=9000,server=off",
 			"sinapis-vsock-pci,guest-cid=42,chardev=vsock",
+			`name=opt/org.sinapis/agent,string={"protocol":"sinapis.agent.v1",,"transport":"vsock",,"port":6201,,"cid":42}`,
 		} {
 			if !strings.Contains(args, want) {
 				t.Fatalf("missing %q: %s", want, args)

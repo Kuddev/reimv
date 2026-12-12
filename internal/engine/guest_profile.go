@@ -26,6 +26,7 @@ type guestBoot struct {
 	flashBase      bool
 	beforeRoot     []string
 	afterRoot      []string
+	vsockArgs      []string
 	usbGlobal      string
 	engineEnv      []string
 	displayEnv     []string
