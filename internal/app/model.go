@@ -47,6 +47,7 @@ type wizard struct {
 // Model is written only by the window thread. Workers exchange immutable values
 // through the bounded inbox; progress is coalesced independently of final results.
 type Model struct {
+	backgroundID               uint64
 	disk                       diskFeedback
 	privateBytes               int64
 	privateKnown               bool
@@ -341,9 +342,10 @@ func (m *Model) run(request uiapi.Request) {
 // pause/cancel, or app installation).
 func (m *Model) runBackground(request uiapi.Request) {
 	m.sampleEventTime()
-	m.operation++
-	op := m.operation
-	m.lastRequest = request
+	// Background messages are routed through bgOps. Keep the foreground
+	// request and its completion token intact while a task is controlled.
+	m.backgroundID++
+	op := m.backgroundID
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.bgOps[op] = &bgOperation{action: request.Action, taskID: request.ID, cancel: cancel}
 	go func() {

@@ -223,3 +223,32 @@ func TestStoppedDeviceDropShowsWarningToast(t *testing.T) {
 		t.Fatal("stopped device drop should repaint to display warning toast")
 	}
 }
+
+func TestTaskControlPreservesForegroundResult(t *testing.T) {
+	for _, action := range []string{"install", "vm.compact"} {
+		t.Run(action, func(t *testing.T) {
+			m := configured(1)
+			defer m.Close()
+			m.backend = immediateBackend{}
+			m.selected = "device-0"
+			m.operation = 7
+			m.busy = true
+			m.lastRequest = uiapi.Request{Action: action, ID: m.selected, Name: "zstd/estimate/1"}
+			m.installation = installFeedback{deviceID: m.selected, operation: 7, active: true}
+			m.run(uiapi.Request{Action: "task.pause", ID: "other"})
+			m.accept(message{operation: 7, event: uiapi.Event{Finished: true, Installed: true, ResultJSON: []byte(`{"estimated_savings_bytes":4,"before_bytes":8,"after_bytes":8,"skip_reason":"estimate_only"}`)}})
+			if m.busy || m.lastRequest.Action != action || (action == "install" && !m.installation.installed) || (action == "vm.compact" && m.disk.deviceID != m.selected) {
+				t.Fatal(m.busy, m.lastRequest, m.installation, m.disk)
+			}
+			select {
+			case msg := <-m.inbox:
+				m.accept(msg)
+			case <-time.After(2 * time.Second):
+				t.Fatal("missing task completion")
+			}
+			if len(m.bgOps) != 0 {
+				t.Fatal("background task still active")
+			}
+		})
+	}
+}
