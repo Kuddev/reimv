@@ -228,6 +228,21 @@ SystemOS 文件。请勿原地改写镜像或硬链接。跨分区时可省略�
 流式清单在 `ios prepare-guest` 时还须提供 `--apfs-helper`，安装任务的 `apfs_helper`
 也须指向含大卷解压修复的助手。客体盘仍需容纳全部文件。
 
+### 准备本地图形驱动
+
+对配套 cloudOS 26.4 / 23E5207q，将官方固件的 `094-39278-029.dmg.aea` 解包为原始
+APFS 卷。指定本地 VPhone 2.17.1 发布归档和已有工作目录，无需另行恢复 cloudOS：
+
+```sh
+sinapis ios stage-graphics --image /data/work/094-39278-029.dmg \
+  --resources /data/work/VPhone-2.17.1.zip --apfs-helper /opt/sinapis/sinapis-apfs \
+  --directory /data/work
+```
+
+命令检查两份来源的长度、SHA-256 和四个指定文件的内容，在新建的 `graphics-*`
+目录中输出驱动包和 `graphics.json`。插件已放入包根目录，加入插件后仍需本地签名。
+请在副本上签名，保留原始输出供复核。来源摘要见[图形驱动](../../docs/arch/native-guest-preparation.md#staging-the-graphics-driver)。
+
 ### 补齐已提取的 iOS 26.6.2 文件集
 
 `ios prepare-guest` 为 iPhone17,3 / 26.6.2 / 23G90 的基础 CFW 清单补入 Preboot、

@@ -33,6 +33,27 @@ func TestFetchCryptexCLIValidatesBeforeNetwork(t *testing.T) {
 	}
 }
 
+func TestStageGraphicsCLI(t *testing.T) {
+	var out, logs bytes.Buffer
+	run := func(args ...string) error {
+		return Run(t.Context(), append([]string{"ios", "stage-graphics"}, args...), &out, &logs)
+	}
+	if err := run("--help"); err != nil || !strings.Contains(logs.String(), "-resources") {
+		t.Fatal(logs.String(), err)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("resources.zip", []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--image", "image", "--apfs-helper", "helper", "--directory", "."}
+	if err := run(args...); err == nil || !strings.Contains(err.Error(), "--resources") {
+		t.Fatal(err)
+	}
+	if err := run(append(args, "--resources", "resources.zip")...); err == nil || !strings.Contains(err.Error(), "VPhone-2.17.1.zip") || out.Len() != 0 {
+		t.Fatal(out.String(), err)
+	}
+}
+
 func TestCaptureOriginalsCLI(t *testing.T) {
 	var out, logs bytes.Buffer
 	run := func(args ...string) error {

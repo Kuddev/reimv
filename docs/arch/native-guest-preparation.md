@@ -126,6 +126,28 @@ Set the test temporary directory on the same filesystem as the raw image
 to run `TestCryptexSystemOSStream`, which decodes and checks all 2,100 files
 twice, including the large compressed dyld cache shards.
 
+## Staging the graphics driver
+
+`ios stage-graphics` uses only local files. For cloudOS 26.4 the pinned
+[Apple archive](https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64)
+is 1,199,454,323 bytes; its SHA-256 is the final URL component. Both
+`vphone600ap` identities in BuildManifest.plist select the OS member
+`094-39278-029.dmg.aea` (754,974,720 bytes, SHA-256
+`963083e36f1064fa5a9fc132d7c57d7306a2f912d3b9d25621c60c78e246af69`).
+Unpacking that member with [ipsw v3.1.758](https://github.com/blacktop/ipsw/releases/tag/v3.1.758)
+produced the pinned 1,373,634,560-byte APFS volume.
+
+The worker reads the stock driver, Info.plist and CodeResources from that
+volume. Only the compiler plugin is taken from the verified
+[VPhone 2.17.1 archive](https://github.com/Lakr233/vphone-cli/releases/tag/2.17.1).
+The four input hashes in `graphics.json` describe the local staging copy
+before signing. Adding the plugin changes the bundle, so the original
+CodeResources cannot attest to it. Keep the source and signing output separate.
+Do not redistribute the firmware or extracted files with the launcher.
+
+Set `SINAPIS_TEST_CLOUDOS_APFS`, `SINAPIS_TEST_VPHONE_ZIP` and
+`SINAPIS_TEST_APFS_HELPER` to exercise `TestStageGraphicsRealVolume`.
+
 ## Binding to a restored task
 
 `task.attach-install` uses the existing `sinapis.v1.Tasks.Run` operation with its

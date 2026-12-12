@@ -79,6 +79,43 @@ func runCaptureOriginals(ctx context.Context, args []string, out, errOut io.Writ
 	return encode(out, result)
 }
 
+func runStageGraphics(ctx context.Context, args []string, out, errOut io.Writer) error {
+	f := flag.NewFlagSet("ios stage-graphics", flag.ContinueOnError)
+	f.SetOutput(errOut)
+	var o nativeios.GraphicsOptions
+	f.StringVar(&o.Image, "image", "", "cloudOS 23E5207q 原始 APFS 卷")
+	f.StringVar(&o.Resources, "resources", "", "VPhone-2.17.1.zip")
+	f.StringVar(&o.Helper, "apfs-helper", "", "原生 sinapis-apfs 助手")
+	f.StringVar(&o.Directory, "directory", "", "存放待签名驱动包的已有父目录")
+	timeout := f.Duration("timeout", 5*time.Minute, "校验和提取总超时")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 || *timeout <= 0 {
+		return errors.New("stage-graphics 不接受位置参数，timeout 必须大于 0")
+	}
+	for _, value := range []*string{&o.Image, &o.Resources, &o.Helper, &o.Directory} {
+		if *value == "" {
+			return errors.New("stage-graphics 需要 --image、--resources、--apfs-helper 和 --directory")
+		}
+		name, err := filepath.Abs(*value)
+		if err != nil {
+			return err
+		}
+		*value = name
+	}
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	result, err := nativeios.StageGraphics(ctx, o)
+	if err != nil {
+		return err
+	}
+	return encode(out, result)
+}
+
 func runExtractCryptex(ctx context.Context, args []string, out, errOut io.Writer) error {
 	f := flag.NewFlagSet("ios extract-cryptex", flag.ContinueOnError)
 	f.SetOutput(errOut)
