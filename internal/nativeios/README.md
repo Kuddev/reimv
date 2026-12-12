@@ -274,7 +274,8 @@ launchd、vphoned、LaunchDaemon/launchd 缓存、GPU bundle，以及所需的 C
 包括 SystemVersion.plist。程序从 `mnt6/*/usr/standalone/firmware/devicetree.img4`
 选择唯一原件；多份候选需先整理成该客体的独立原件目录。
 `--donor` 指向原始 iPhone17,3 DeviceTree IM4P，固件助手须支持 `patch-preboot`
-和 `patch-guest-executable`。
+和 `patch-guest-executable`。Linux 双助手包中此步骤使用
+`sinapis-firmware-components`，恢复阶段仍使用 `sinapis-firmware`。
 
 ```powershell
 .\sinapisctl.exe ios prepare-guest `
