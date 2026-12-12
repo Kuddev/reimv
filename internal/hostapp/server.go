@@ -108,6 +108,10 @@ func (c controller) StartWarm(ctx context.Context, id, slot string) (vm.Record, 
 	return c.manager.StartWarm(ctx, id, slot)
 }
 
+func (c controller) GuestControl(ctx context.Context, request uiapi.Request) (uiapi.Event, error) {
+	return c.manager.GuestControl(ctx, request)
+}
+
 func (c controller) ConfigureVM(ctx context.Context, request uiapi.Request) (vm.Record, error) {
 	return c.manager.ConfigureVM(ctx, request)
 }
