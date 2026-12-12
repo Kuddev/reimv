@@ -47,6 +47,45 @@ func runFetchCryptex(ctx context.Context, args []string, out, errOut io.Writer) 
 	return encode(out, result)
 }
 
+func runExtractCryptex(ctx context.Context, args []string, out, errOut io.Writer) error {
+	f := flag.NewFlagSet("ios extract-cryptex", flag.ContinueOnError)
+	f.SetOutput(errOut)
+	var o nativeios.CryptexExtractionOptions
+	f.StringVar(&o.Kind, "kind", "", "23G90 镜像类型：app 或 system")
+	f.StringVar(&o.Image, "image", "", "只读 APFS 镜像，不接受 AEA 容器")
+	f.StringVar(&o.Helper, "apfs-helper", "", "支持目录读取的 sinapis-apfs")
+	f.StringVar(&o.Output, "output", "", "新基础清单文件")
+	f.StringVar(&o.SHA256, "sha256", "", "已解包 SystemOS 的可信 SHA-256（app 内置）")
+	f.StringVar(&o.BaseManifest, "payload", "", "要合并的同目录已有基础清单")
+	f.StringVar(&o.ReplaceLink, "replace-link", "", "恢复盘上已核实的 Cryptex 根链接原目标")
+	timeout := f.Duration("timeout", 30*time.Minute, "提取及校验超时")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 || o.Kind == "" || o.Image == "" || o.Helper == "" || o.Output == "" || *timeout <= 0 {
+		return errors.New("extract-cryptex 需要 --kind、--image、--apfs-helper、--output 和正数超时，不接受位置参数")
+	}
+	for _, name := range []*string{&o.Image, &o.Helper, &o.Output, &o.BaseManifest} {
+		if *name != "" {
+			absolute, err := filepath.Abs(*name)
+			if err != nil {
+				return err
+			}
+			*name = absolute
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	result, err := nativeios.ExtractCryptex(ctx, o)
+	if err != nil {
+		return err
+	}
+	return encode(out, result)
+}
+
 func runPrepareGuest(ctx context.Context, args []string, out, errOut io.Writer) error {
 	f := flag.NewFlagSet("ios prepare-guest", flag.ContinueOnError)
 	f.SetOutput(errOut)

@@ -66,6 +66,30 @@ new member pins. The manifest's SystemOS Digest does not match the SHA-384
 of the full AEA file. A selective download verifies member pins, not the
 whole archive or any restore ticket.
 
+## Extracting raw Cryptex volumes
+
+`ios extract-cryptex` reads one unmounted 23G90 APFS image with the native
+worker. AppOS uses the original member hash. The unpacked SystemOS hash comes
+from the caller, not the AEA container. The expected file counts and logical
+byte totals come from the [23G90 handoff](../handoff-20261206-native-ios.md).
+These totals catch partial listings; they do not authenticate the source.
+
+Each invocation adds a new Cryptex subtree to a bulk manifest. Numbered host
+files avoid Windows reserved names and case collisions. The original guest
+paths, file modes and aliases remain in the manifest, with directory modes
+in a separate source record. No host symlinks are created. The optional
+`--replace-link` must match the actual restored link at installation time.
+Before publication the worker must close cleanly, the source image must still
+match its hash and all files including existing sources must pass readback.
+Publication uses a new hard link beside the input manifest. A failed or
+concurrent invocation removes only its own staging directory.
+
+Set `SINAPIS_TEST_APFS_HELPER`, `SINAPIS_TEST_APPOS` and
+`SINAPIS_TEST_APFS_IMAGE` (a blank APFS fixture) to run the optional
+`TestCryptexAppOS` tests in `internal/nativeios`. All writes go to temporary
+copies. The tests cover concurrent publication, merging, offline installation
+and verification after reopening the scratch volume read-only.
+
 ## Binding to a restored task
 
 `task.attach-install` uses the existing `sinapis.v1.Tasks.Run` operation with its

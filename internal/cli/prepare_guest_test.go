@@ -33,6 +33,30 @@ func TestFetchCryptexCLIValidatesBeforeNetwork(t *testing.T) {
 	}
 }
 
+func TestExtractCryptexCLIValidatesBeforeHelper(t *testing.T) {
+	var out, logs bytes.Buffer
+	run := func(args ...string) error {
+		return Run(t.Context(), append([]string{"ios", "extract-cryptex"}, args...), &out, &logs)
+	}
+	if err := run("--help"); err != nil || !strings.Contains(logs.String(), "-apfs-helper") {
+		t.Fatal(logs.String(), err)
+	}
+	t.Chdir(t.TempDir())
+	flags := []string{"--image", "raw", "--apfs-helper", "absent", "--output", "new.json"}
+	for _, extra := range [][]string{{}, {"--kind", "invalid"}, {"--kind", "system"},
+		{"--kind", "app", "--timeout", "0"}, {"--kind", "app", "extra"}} {
+		if err := run(append(flags, extra...)...); err == nil {
+			t.Fatal("invalid flags accepted", extra)
+		}
+	}
+	if err := run(append(flags, "--kind", "app")...); err == nil || !strings.Contains(err.Error(), "raw") {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir("."); err != nil || len(entries) != 0 || out.Len() != 0 {
+		t.Fatal(entries, err, out.String())
+	}
+}
+
 func TestPrepareGuestCLIValidatesFlagsAndResolvesLocalPaths(t *testing.T) {
 	var out, logs bytes.Buffer
 	if err := Run(context.Background(), []string{"ios", "prepare-guest", "--help"}, &out, &logs); err != nil {

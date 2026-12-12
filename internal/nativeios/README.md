@@ -187,6 +187,25 @@ sinapis ios fetch-cryptex --version 26.6.2 --directory /data/work/23G90-cryptex
 构建基础清单使用。不要将其作为 `prepared_restore` 或 `guest_install` 输入。
 版本和摘要来源见[客体准备](../../docs/arch/native-guest-preparation.md#recovering-cryptex-inputs)。
 
+### 提取 23G90 的 Cryptex 文件
+
+使用支持目录读取的 `sinapis-apfs`。输出所在目录须已存在并支持硬链接。
+AppOS 可直接使用上一步取得的文件。SystemOS 需要先取得已解包的原始 APFS
+和可独立核对的 SHA-256，不要传入 AEA 容器或它的摘要。
+
+```sh
+sinapis ios extract-cryptex --kind app --image /data/work/23G90-cryptex/094-96441-094.dmg \
+  --apfs-helper /opt/sinapis/sinapis-apfs --output /data/work/cfw/app.json
+sinapis ios extract-cryptex --kind system --image /data/work/system.apfs --sha256 "$SYSTEM_APFS_SHA256" \
+  --apfs-helper /opt/sinapis/sinapis-apfs --payload /data/work/cfw/app.json --output /data/work/cfw/both.json
+```
+
+`--payload` 可指定同目录已有的基础清单，合并时复用已有文件。若恢复盘上
+`/System/Cryptexes/App` 或 `/System/Cryptexes/OS` 是符号链接，对应命令还须传
+`--replace-link` 和从该设备读出的原目标，否则安装器拒绝替换该链接。
+提取时保留文件权限、空文件和客体别名，原目录权限见输出的 `record` 文件。
+保留清单旁的 `cryptex-*` 目录。只有两份 Cryptex 的清单还缺下文要求的签名组件。
+
 ### 补齐已提取的 iOS 26.6.2 文件集
 
 `ios prepare-guest` 为 iPhone17,3 / 26.6.2 / 23G90 的基础 CFW 清单补入 Preboot、

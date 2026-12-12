@@ -1,0 +1,260 @@
+package nativeios
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Kuddev/sinapis/internal/host"
+	"github.com/Kuddev/sinapis/internal/iosbuild"
+)
+
+type CryptexExtractionOptions struct {
+	Kind, Image, SHA256, Helper, Output, BaseManifest, ReplaceLink string
+}
+
+type CryptexExtractionResult struct {
+	Manifest    string `json:"manifest"`
+	Record      string `json:"record"`
+	Files       int    `json:"files"`
+	Bytes       int64  `json:"bytes"`
+	Directories int    `json:"directories"`
+	Aliases     int    `json:"aliases"`
+}
+
+type cryptexVolume struct {
+	target, digest         string
+	rawBytes, contentBytes int64
+	files                  int
+}
+
+func (o CryptexExtractionOptions) volume() (cryptexVolume, error) {
+	digest := strings.ToLower(o.SHA256)
+	switch o.Kind {
+	case "app":
+		app := cryptex23G90().AppOS
+		if digest != "" && digest != app.SHA256 {
+			return cryptexVolume{}, errors.New("AppOS SHA-256 与 23G90 原件不符")
+		}
+		return cryptexVolume{"/mnt1/System/Cryptexes/App", app.SHA256, app.Bytes, 12175619, 1097}, nil
+	case "system":
+		// The pinned AEA is not the unpacked APFS image. Require a separate
+		// trusted digest; never reuse the container hash for the volume.
+		if b, err := hex.DecodeString(digest); err != nil || len(b) != sha256.Size || digest == cryptex23G90().SystemOS.SHA256 {
+			return cryptexVolume{}, errors.New("SystemOS 需要已解包 APFS 镜像的 SHA-256")
+		}
+		return cryptexVolume{"/mnt1/System/Cryptexes/OS", digest, 5253365760, 6372213920, 2100}, nil
+	default:
+		return cryptexVolume{}, errors.New("Cryptex 类型必须为 app 或 system")
+	}
+}
+
+func (v cryptexVolume) verify(ctx context.Context, image string) error {
+	info, err := os.Lstat(image)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != v.rawBytes {
+		return fmt.Errorf("需要 %d 字节的原始 APFS 镜像", v.rawBytes)
+	}
+	n, digest, err := digestFile(ctx, image)
+	if err != nil {
+		return err
+	}
+	if n != v.rawBytes || digest != v.digest {
+		return errors.New("Cryptex 镜像 SHA-256 不符")
+	}
+	return nil
+}
+
+// ExtractCryptex adds a read-only 23G90 volume to a new bulk manifest.
+// Existing payload sources stay in place, including multi-gigabyte caches.
+func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExtractionResult, error) {
+	var empty CryptexExtractionResult
+	v, err := o.volume()
+	if err != nil {
+		return empty, err
+	}
+	if !absolute(o.Helper) || !absolute(o.Image) || !absolute(o.Output) ||
+		!utf8.ValidString(o.ReplaceLink) || len(o.ReplaceLink) > 4096 || strings.ContainsAny(o.ReplaceLink, "\x00\r\n") {
+		return empty, errors.New("Cryptex 需要绝对路径和有效的原链接目标")
+	}
+	if _, err := os.Lstat(o.Output); !errors.Is(err, os.ErrNotExist) {
+		return empty, errors.New("Cryptex 输出必须为新文件")
+	}
+	dir := filepath.Dir(o.Output)
+	pins := cryptex23G90()
+	p := InstallPayload{Schema: 1, Model: pins.Model, Version: pins.Version, Build: pins.Build}
+	if o.BaseManifest != "" {
+		if !absolute(o.BaseManifest) || filepath.Dir(o.BaseManifest) != dir {
+			return empty, errors.New("Cryptex 输出必须与基础清单位于同一目录")
+		}
+		var base InstallPayload
+		if err := readJSONLimit(o.BaseManifest, &base, 32<<20); err != nil {
+			return empty, err
+		}
+		if base.Schema != p.Schema || base.Model != p.Model || base.Version != p.Version || base.Build != p.Build {
+			return empty, errors.New("基础清单与 iPhone17,3 23G90 不匹配")
+		}
+		if err := checkPayloadLayout(base); err != nil {
+			return empty, err
+		}
+		p = base
+	}
+	if err := v.verify(ctx, o.Image); err != nil {
+		return empty, err
+	}
+	if err := host.RequireDiskBytes(dir, uint64(v.contentBytes)+(16<<20)); err != nil {
+		return empty, err
+	}
+	stage, err := os.MkdirTemp(dir, "cryptex-"+o.Kind+"-")
+	if err != nil {
+		return empty, err
+	}
+	published := false
+	defer func() {
+		if !published {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+	img, err := iosbuild.OpenAPFSImage(ctx, o.Helper, o.Image, false)
+	if err != nil {
+		return empty, err
+	}
+	previous := len(p.Files)
+	dirs, aliases := len(p.Directories), len(p.Aliases)
+	modes, copyErr := v.extract(ctx, img, stage, &p, o.ReplaceLink)
+	if err := errors.Join(copyErr, img.Close()); err != nil {
+		return empty, err
+	}
+	if err := v.verify(ctx, o.Image); err != nil {
+		return empty, err
+	}
+	if err := iosbuild.CheckGuestFiles(ctx, dir, p.Files); err != nil {
+		return empty, err
+	}
+	record := filepath.Join(stage, "source.json")
+	if err := writeJSON(record, struct {
+		ImageSHA256    string            `json:"image_sha256"`
+		DirectoryModes map[string]uint32 `json:"directory_modes"`
+	}{v.digest, modes}); err != nil {
+		return empty, err
+	}
+	manifest := filepath.Join(stage, ".bulk.json")
+	if err := writeJSON(manifest, p); err != nil {
+		return empty, err
+	}
+	defer os.Remove(manifest)
+	if info, err := os.Stat(manifest); err != nil || info.Size() > 32<<20 {
+		return empty, errors.New("生成的 Cryptex 清单不可读或超过 32 MiB")
+	}
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+	if err := os.Link(manifest, o.Output); err != nil {
+		return empty, err
+	}
+	published = true
+	return CryptexExtractionResult{Manifest: o.Output, Record: record, Files: len(p.Files) - previous,
+		Bytes: v.contentBytes, Directories: len(p.Directories) - dirs, Aliases: len(p.Aliases) - aliases}, nil
+}
+
+type cryptexReader interface {
+	ReadDir(context.Context, string) ([]iosbuild.RemoteFile, error)
+	Readlink(context.Context, string) (string, error)
+	ReadFile(context.Context, string, io.Writer, int64) (int64, error)
+}
+
+func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage string, p *InstallPayload, replace string) (map[string]uint32, error) {
+	p.Directories = append(p.Directories, GuestDirectory{Path: v.target, ReplaceSymlinkTarget: replace})
+	modes := make(map[string]uint32)
+	first := len(p.Files)
+	var total int64
+	var walk func(string, int) error
+	walk = func(name string, depth int) error {
+		if depth > 64 || len(modes) > 16384 {
+			return errors.New("Cryptex 目录或链接过多")
+		}
+		children, err := img.ReadDir(ctx, name)
+		if err != nil {
+			return err
+		}
+		for _, entry := range children {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			child := path.Join(name, entry.Name)
+			target := path.Join(v.target, child)
+			if len(target) > 4096 || !strings.HasPrefix(target, v.target+"/") {
+				return errors.New("无效的 Cryptex 路径")
+			}
+			switch entry.Mode & 0170000 {
+			case 0040000:
+				modes[target] = entry.Mode & 07777
+				p.Directories = append(p.Directories, GuestDirectory{Path: target})
+				if err := walk(child, depth+1); err != nil {
+					return err
+				}
+			case 0120000:
+				link, err := img.Readlink(ctx, child)
+				if err != nil {
+					return err
+				}
+				if !utf8.ValidString(link) || len(link) >= 4096 || len(p.Aliases) >= 65536 {
+					return errors.New("无效的 Cryptex 链接")
+				}
+				p.Aliases = append(p.Aliases, GuestAlias{Path: target, Target: link})
+			case 0100000:
+				if len(p.Files)-first >= v.files || entry.Size > uint64(v.contentBytes-total) {
+					return errors.New("Cryptex 文件数或大小超出 23G90 范围")
+				}
+				total += int64(entry.Size)
+				source := path.Join(filepath.Base(stage), fmt.Sprintf("%05d", len(p.Files)-first))
+				p.Files = append(p.Files, iosbuild.GuestFile{Source: source, Target: target,
+					Bytes: int64(entry.Size), Mode: entry.Mode & 07777})
+			default:
+				return fmt.Errorf("不支持的 Cryptex 文件类型：%s", child)
+			}
+		}
+		return nil
+	}
+	if err := walk("/", 0); err != nil {
+		return nil, err
+	}
+	if len(p.Files)-first != v.files || total != v.contentBytes {
+		return nil, fmt.Errorf("Cryptex 文件集不完整：%d 个文件，%d 字节", len(p.Files)-first, total)
+	}
+	if err := checkPayloadLayout(*p); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(stage)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	for i := first; i < len(p.Files); i++ {
+		f := &p.Files[i]
+		out, err := root.OpenFile(path.Base(f.Source), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.New()
+		n, readErr := img.ReadFile(ctx, strings.TrimPrefix(f.Target, v.target), io.MultiWriter(out, h), f.Bytes)
+		if err := errors.Join(readErr, out.Sync(), out.Close()); err != nil {
+			return nil, fmt.Errorf("读取 %s: %w", f.Target, err)
+		}
+		if n != f.Bytes {
+			return nil, fmt.Errorf("Cryptex 文件长度已变化：%s", f.Target)
+		}
+		f.SHA256 = hex.EncodeToString(h.Sum(nil))
+	}
+	return modes, nil
+}
