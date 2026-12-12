@@ -5,21 +5,22 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/Kuddev/sinapis/internal/apiv1"
-	"github.com/Kuddev/sinapis/internal/guest"
-	"github.com/Kuddev/sinapis/internal/iosbuild"
-	"github.com/Kuddev/sinapis/internal/uiapi"
-	"github.com/Kuddev/sinapis/internal/vm"
 	"io"
 	"path/filepath"
 	"runtime"
 
+	"github.com/Kuddev/sinapis/internal/apiv1"
+	"github.com/Kuddev/sinapis/internal/guest"
 	"github.com/Kuddev/sinapis/internal/hostapp"
+	"github.com/Kuddev/sinapis/internal/iosbuild"
+	"github.com/Kuddev/sinapis/internal/uiapi"
+	"github.com/Kuddev/sinapis/internal/vm"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func runVM(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("用法：sinapis vm create|start|stop|list|log|display-scale|display-stats|snapshot|compact")
+		return errors.New("用法：sinapis vm create|start|stop|list|status|log|display-scale|display-stats|snapshot|compact")
 	}
 	command := args[0]
 	if command == "compact" {
@@ -62,7 +63,9 @@ func runVM(ctx context.Context, args []string, out, errOut io.Writer) error {
 		}
 		return err
 	}
-	if command != "create" && command != "list" && command != "start" && command != "stop" && command != "log" && command != "pause" && command != "resume" {
+	switch command {
+	case "create", "list", "status", "start", "stop", "log", "pause", "resume":
+	default:
 		return errors.New("未知 VM 操作")
 	}
 	if (command == "create" || command == "list") && flags.NArg() != 0 {
@@ -98,7 +101,7 @@ func runVM(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return err
 		}
 	}
-	if command == "list" {
+	if command == "list" || command == "status" {
 		request.Action = "refresh"
 	}
 	if command == "log" {
@@ -107,6 +110,24 @@ func runVM(ctx context.Context, args []string, out, errOut io.Writer) error {
 	client := apiv1.NewClient(*root)
 	client.NoStart = *noStart
 	defer client.Close()
+	if command == "status" && wantsJSON(ctx) {
+		result, err := client.Execute(ctx, apiv1.Operation(request), nil)
+		if err != nil {
+			return err
+		}
+		for _, device := range result.GetSnapshot().GetVms() {
+			if device.GetId() != request.ID {
+				continue
+			}
+			data, err := protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true}.Marshal(device)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(out, string(data))
+			return err
+		}
+		return errors.New("daemon returned no matching VM")
+	}
 	if wantsJSON(ctx) {
 		return apiClientRun(ctx, client, request, out, errOut)
 	}
@@ -251,5 +272,10 @@ func runVMDisplayScale(ctx context.Context, args []string, out, errOut io.Writer
 }
 
 func vmRecord(d uiapi.Device) vm.Record {
-	return vm.Record{Spec: vm.Spec{ID: d.ID, Name: d.Name, Engine: d.Engine, System: d.System, Version: d.Version, Model: d.Model, Directory: d.Directory, Runtime: d.RuntimePath, CID: d.GuestCID, Endpoint: d.Endpoint, CPUs: d.Resources.CPUs, MemoryGiB: d.Resources.MemoryGiB, DiskGiB: d.Resources.DiskGiB}, State: d.State, Detail: d.Detail, Log: d.LogPath}
+	shared, private := d.DiskUsage()
+	return vm.Record{
+		Spec:      vm.Spec{ID: d.ID, Name: d.Name, Engine: d.Engine, System: d.System, Version: d.Version, Model: d.Model, Directory: d.Directory, Runtime: d.RuntimePath, CID: d.GuestCID, Endpoint: d.Endpoint, CPUs: d.Resources.CPUs, MemoryGiB: d.Resources.MemoryGiB, DiskGiB: d.Resources.DiskGiB},
+		DiskUsage: vm.DiskUsage{SharedBaseBytes: shared, PrivateLayerBytes: private},
+		State:     d.State, Detail: d.Detail, Log: d.LogPath,
+	}
 }

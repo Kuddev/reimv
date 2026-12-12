@@ -54,6 +54,15 @@ func (m *Manager) Create(spec vm.Spec) (vm.Spec, error) {
 }
 
 func (m *Manager) List() ([]vm.Record, error) {
+	records, err := m.listStates()
+	// Filesystem allocation queries must not hold the process control mutex.
+	for i := range records {
+		records[i].DiskUsage = vm.MeasureDiskUsage(records[i].Directory)
+	}
+	return records, err
+}
+
+func (m *Manager) listStates() ([]vm.Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	specs, err := m.library.List()

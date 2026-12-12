@@ -35,6 +35,7 @@ type Spec struct {
 
 type Record struct {
 	Spec
+	DiskUsage
 	State       string `json:"state"`
 	Detail      string `json:"detail,omitempty"`
 	Log         string `json:"log"`

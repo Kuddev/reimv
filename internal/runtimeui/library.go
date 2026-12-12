@@ -63,7 +63,7 @@ func (b *Backend) Load(ctx context.Context) (uiapi.Snapshot, error) {
 			return uiapi.Snapshot{}, fmt.Errorf("读取本地资料库：%w", err)
 		}
 		for _, spec := range specs {
-			records = append(records, vm.Record{Spec: spec, State: "unknown", Detail: "尚未向后台确认状态；刷新资料库后可操作。", Log: filepath.Join(root, "vms", spec.ID, "logs", "engine.log")})
+			records = append(records, vm.Record{Spec: spec, DiskUsage: vm.MeasureDiskUsage(spec.Directory), State: "unknown", Detail: "尚未向后台确认状态；刷新资料库后可操作。", Log: filepath.Join(root, "vms", spec.ID, "logs", "engine.log")})
 		}
 	}
 	cache, err := store.New(cacheDir, proxy)
@@ -202,6 +202,7 @@ func device(record vm.Record, confirmed bool) uiapi.Device {
 	}
 	d.Version, d.Model = record.Version, record.Model
 	d.Resources = uiapi.Resources{CPUs: record.CPUs, MemoryGiB: record.MemoryGiB, DiskGiB: record.DiskGiB}
+	d.SetDiskUsage(record.SharedBaseBytes, record.PrivateLayerBytes)
 	if record.Engine == "sinapis-ios" {
 		d.Accelerator = "ARM64 → x86-64 转译"
 		if runtime.GOARCH == "arm64" {

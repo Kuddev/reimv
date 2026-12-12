@@ -10,10 +10,12 @@ import (
 	"testing"
 	"time"
 
+	pb "github.com/Kuddev/sinapis/api/sinapis/v1"
 	"github.com/Kuddev/sinapis/internal/apiv1"
 	"github.com/Kuddev/sinapis/internal/hostapp"
 	"github.com/Kuddev/sinapis/internal/uiapi"
 	"github.com/Kuddev/sinapis/internal/vm"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func startDiskDaemon(t *testing.T, dir, runtimeDir string) (string, string) {
@@ -54,6 +56,54 @@ func startDiskDaemon(t *testing.T, dir, runtimeDir string) (string, string) {
 	return root, spec.ID
 }
 
+func TestDiskUsageListAndStatus(t *testing.T) {
+	dir := t.TempDir()
+	root, id := startDiskDaemon(t, dir, t.TempDir())
+	run := func(args ...string) []byte {
+		t.Helper()
+		var out bytes.Buffer
+		if err := Run(t.Context(), args, &out, new(bytes.Buffer)); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	list := func() vm.Record {
+		t.Helper()
+		var records []vm.Record
+		if err := json.Unmarshal(run("vm", "list", "--data-dir", root, "--no-start"), &records); err != nil || len(records) != 1 {
+			t.Fatal(records, err)
+		}
+		return records[0]
+	}
+	if r := list(); r.SharedBaseBytes != nil || r.PrivateLayerBytes != nil {
+		t.Fatal("missing images reported as known")
+	}
+	for _, name := range []string{"Disk.img", "Disk.qcow2"} {
+		if err := os.WriteFile(filepath.Join(dir, name), make([]byte, 1<<16), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := list()
+	var status vm.Record
+	if err := json.Unmarshal(run("vm", "status", "--data-dir", root, "--no-start", id), &status); err != nil {
+		t.Fatal(err)
+	}
+	want := vm.MeasureDiskUsage(dir)
+	for _, device := range []vm.Record{r, status} {
+		if device.ID != id || device.SharedBaseBytes == nil || *device.SharedBaseBytes != *want.SharedBaseBytes ||
+			device.PrivateLayerBytes == nil || *device.PrivateLayerBytes != *want.PrivateLayerBytes {
+			t.Fatal(device)
+		}
+	}
+	var msg pb.VM
+	if err := protojson.Unmarshal(run("--json", "vm", "status", "--data-dir", root, "--no-start", id), &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.Id != id || msg.DiskUsedBytes != *want.SharedBaseBytes+*want.PrivateLayerBytes {
+		t.Fatal(&msg)
+	}
+}
+
 func TestQEMUCompactByIDAndDirectory(t *testing.T) {
 	img, qio := os.Getenv("SINAPIS_TEST_QEMU_IMG"), os.Getenv("SINAPIS_TEST_QEMU_IO")
 	if img == "" || qio == "" {
@@ -71,6 +121,7 @@ func TestQEMUCompactByIDAndDirectory(t *testing.T) {
 	run(img, "create", "-f", "raw", "Disk.img", "64M")
 	run(img, "create", "-f", "qcow2", "-F", "raw", "-b", "Disk.img", "Disk.qcow2")
 	run(qio, "-f", "qcow2", "-c", "write -P 0x42 4M 8M", "Disk.qcow2")
+	before := vm.MeasureDiskUsage(dir)
 	root, id := startDiskDaemon(t, dir, filepath.Dir(img))
 	compact := func(args ...string) vm.CompactResult {
 		t.Helper()
@@ -85,7 +136,9 @@ func TestQEMUCompactByIDAndDirectory(t *testing.T) {
 		return result
 	}
 	first := compact("--data-dir", root, "--no-start", "--compression", "zstd", id)
-	if !first.Replaced || first.AfterBytes >= first.BeforeBytes {
+	after := vm.MeasureDiskUsage(dir)
+	if !first.Replaced || first.AfterBytes >= first.BeforeBytes || first.BeforeBytes != *before.PrivateLayerBytes ||
+		first.AfterBytes != *after.PrivateLayerBytes || *before.SharedBaseBytes != *after.SharedBaseBytes {
 		t.Fatal(first)
 	}
 	t.Logf("daemon allocation: %d -> %d", first.BeforeBytes, first.AfterBytes)
