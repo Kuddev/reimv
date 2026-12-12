@@ -277,9 +277,10 @@ func runVMDisplayScale(ctx context.Context, args []string, out, errOut io.Writer
 func vmRecord(d uiapi.Device) vm.Record {
 	shared, private := d.DiskUsage()
 	return vm.Record{
-		Spec:       vm.Spec{ID: d.ID, Name: d.Name, Engine: d.Engine, System: d.System, Version: d.Version, Model: d.Model, Directory: d.Directory, Runtime: d.RuntimePath, CID: d.GuestCID, Endpoint: d.Endpoint, CPUs: d.Resources.CPUs, MemoryGiB: d.Resources.MemoryGiB, DiskGiB: d.Resources.DiskGiB, DisplayHz: d.DisplayHz},
-		GuestReady: d.Capabilities[uiapi.GuestReady].Available,
-		DiskUsage:  vm.DiskUsage{SharedBaseBytes: shared, PrivateLayerBytes: private},
-		State:      d.State, Detail: d.Detail, Log: d.LogPath,
+		Spec:        vm.Spec{ID: d.ID, Name: d.Name, Engine: d.Engine, System: d.System, Version: d.Version, Model: d.Model, Directory: d.Directory, Runtime: d.RuntimePath, CID: d.GuestCID, Endpoint: d.Endpoint, CPUs: d.Resources.CPUs, MemoryGiB: d.Resources.MemoryGiB, DiskGiB: d.Resources.DiskGiB, DisplayHz: d.DisplayHz},
+		GuestReady:  d.Capabilities[uiapi.GuestReady].Available,
+		Accelerator: d.Accelerator,
+		DiskUsage:   vm.DiskUsage{SharedBaseBytes: shared, PrivateLayerBytes: private},
+		State:       d.State, Detail: d.Detail, Log: d.LogPath,
 	}
 }

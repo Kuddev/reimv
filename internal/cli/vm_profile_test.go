@@ -31,9 +31,9 @@ func TestVMStatusRetainsDisplayAndGuestState(t *testing.T) {
 			t.Fatal(r, err)
 		}
 	}
-	d := uiapi.Device{System: "macos", State: "running", Capabilities: map[string]uiapi.Capability{"guest.ready": {Available: true}}}
-	if !vmRecord(d).GuestReady {
-		t.Fatal("confirmed agent state lost")
+	d := uiapi.Device{System: "macos", State: "running", Accelerator: "ARM64 · TCG", Capabilities: map[string]uiapi.Capability{"guest.ready": {Available: true}}}
+	if got := vmRecord(d); !got.GuestReady || got.Accelerator != d.Accelerator {
+		t.Fatal("confirmed agent or accelerator state lost", got)
 	}
 }
 
