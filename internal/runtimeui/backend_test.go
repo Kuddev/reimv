@@ -506,3 +506,21 @@ func TestLibraryColdLoadReportsPhysicalMemory(t *testing.T) {
 		t.Fatalf("cold environment memory = %d, err=%v", snapshot.Environment.MemoryGiB, err)
 	}
 }
+
+type crashController struct{ fakeController }
+
+func (*crashController) GuestControl(ctx context.Context, req uiapi.Request) (uiapi.Event, error) {
+	if req.ID != "device" || req.Name != "/failure.ips" || req.Action != "vm.guest.crash" {
+		return uiapi.Event{}, errors.New("invalid diagnostic route")
+	}
+	return uiapi.Event{ResultJSON: []byte(`{"cause":"watchdog"}`)}, ctx.Err()
+}
+
+func TestGuestCrashRoute(t *testing.T) {
+	b := testBackend(t)
+	b.Controller = &crashController{}
+	event, err := b.Run(t.Context(), uiapi.Request{ID: "device", Action: "vm.guest.crash", Name: "/failure.ips"}, nil)
+	if err != nil || string(event.ResultJSON) != `{"cause":"watchdog"}` {
+		t.Fatal(err, event)
+	}
+}

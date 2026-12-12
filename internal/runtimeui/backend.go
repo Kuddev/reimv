@@ -143,7 +143,7 @@ func (b *Backend) Run(ctx context.Context, request uiapi.Request, emit func(uiap
 			b.upsert(record)
 			event, err = b.snapshotEvent(ctx, "设备配置已保存")
 		}
-	case "vm.guest.health", "vm.guest.shutdown", "vm.guest.version", "vm.guest.resolution",
+	case "vm.guest.crash", "vm.guest.health", "vm.guest.shutdown", "vm.guest.version", "vm.guest.resolution",
 		"vm.guest.launch", "vm.guest.screenshot", "vm.guest.upload", "vm.guest.download":
 		guest, ok := controller.(interface {
 			GuestControl(context.Context, uiapi.Request) (uiapi.Event, error)
