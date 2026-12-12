@@ -82,3 +82,21 @@ func TestNestedRequirementsBeforeUpload(t *testing.T) {
 		t.Fatal(result, err)
 	}
 }
+
+func TestInstallPlanDeviceFamily(t *testing.T) {
+	m := testfixture.Metadata()
+	m["UIDeviceFamily"] = []int{2}
+	src := testfixture.File(t, testfixture.Archive(t,
+		testfixture.Entry{Name: "Payload/Example.app/Info.plist", Data: testfixture.Plist(t, m, plist.BinaryFormat)},
+		testfixture.Entry{Name: "Payload/Example.app/Example", Data: testfixture.MachO(false)}))
+	g := &scriptedGuest{deviceInfo: json.RawMessage(`{"ios_version":"26.6.2","product_type":"iPhone17,1"}`)}
+	r, err := Install(t.Context(), g, src, false, nil)
+	if !errors.Is(err, ipa.ErrDeviceFamily) || !reflect.DeepEqual(g.calls, []string{"device.info"}) || r.Plan == nil || len(r.Plan.Blockers) != 1 || r.Plan.Blockers[0].Action != "device_family" {
+		t.Fatal(r.Plan, g.calls, err)
+	}
+	g = &scriptedGuest{deviceInfo: json.RawMessage(`{"ios_version":"26.6.2","device_family":2}`), install: installAcknowledgement("dev.sinapis.example")}
+	r, err = Install(t.Context(), g, src, false, nil)
+	if err != nil || !r.Installed || r.Plan == nil || len(r.Plan.Blockers) != 0 {
+		t.Fatal(r, err)
+	}
+}

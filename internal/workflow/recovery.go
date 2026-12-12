@@ -42,11 +42,11 @@ func InstallWithFallback(ctx context.Context, client Guest, path string, launch 
 	if err != nil {
 		return result, errors.Join(first, err)
 	}
-	version, caps, err := guest.DecodeAppDevice(data)
+	device, err := appDevice(data)
 	if err != nil {
 		return result, errors.Join(first, err)
 	}
-	opts.Device = ipa.Device{Version: version, Capabilities: caps}
+	opts.Device = device
 	dir, err := os.MkdirTemp("", "sinapis-install-")
 	if err != nil {
 		return result, errors.Join(first, err)
@@ -54,16 +54,21 @@ func InstallWithFallback(ctx context.Context, client Guest, path string, launch 
 	defer os.RemoveAll(dir)
 	prepared, err := ipa.PrepareFile(ctx, f, filepath.Join(dir, "prepared.ipa"), opts)
 	if err != nil {
+		if _, plan, e := ipa.PlanFile(ctx, f, opts); e == nil {
+			result.Plan = &plan
+		}
 		return result, errors.Join(first, fmt.Errorf("重新制备 IPA 失败：%w", err))
 	}
 	rebuilt, err := os.Open(prepared.Output)
 	prepared.Output = ""
 	result.Prepared = &prepared
+	result.Plan = &prepared.Plan
 	if err != nil {
 		return result, errors.Join(first, err)
 	}
 	defer rebuilt.Close()
 	retry, err := installFile(ctx, client, rebuilt, result.App.BundleID, launch, update)
+	retry.Plan = result.Plan
 	retry.FallbackReason, retry.Prepared = result.FallbackReason, result.Prepared
 	if retry.App.BundleID == "" {
 		retry.App.BundleID = result.App.BundleID
@@ -93,7 +98,7 @@ func fallbackReason(err error, opts ipa.Options) string {
 		return "unsigned"
 	}
 	if opts.StripWatch || opts.StripIncompatible {
-		for _, eligible := range []error{ipa.ErrPlatform, ipa.ErrUnsupportedArch, ipa.ErrSimulatorBinary, ipa.ErrMinimumOS, ipa.ErrCapability, ipa.ErrMissingDependency} {
+		for _, eligible := range []error{ipa.ErrPlatform, ipa.ErrUnsupportedArch, ipa.ErrSimulatorBinary, ipa.ErrMinimumOS, ipa.ErrDeviceFamily, ipa.ErrCapability, ipa.ErrMissingDependency} {
 			if errors.Is(err, eligible) {
 				return "incompatible_component"
 			}

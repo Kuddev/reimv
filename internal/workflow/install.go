@@ -24,6 +24,7 @@ type Guest interface {
 }
 
 type Result struct {
+	Plan *ipa.CompatibilityPlan `json:"compatibility_plan,omitempty"`
 	// FallbackReason is set only when the private signing workflow starts.
 	FallbackReason    string              `json:"fallback_reason,omitempty"`
 	Prepared          *ipa.Prepared       `json:"prepared,omitempty"`
@@ -85,23 +86,38 @@ func installFile(ctx context.Context, client Guest, f *os.File, expectedID strin
 	if !s.Mode().IsRegular() {
 		return result, fmt.Errorf("IPA 必须是普通文件")
 	}
+	var device ipa.Device
+	preflightFailure := func(cause error) (Result, error) {
+		if ctx.Err() == nil {
+			_, plan, scanErr := ipa.PlanFile(ctx, f, ipa.Options{Device: device, StripIncompatible: true})
+			if scanErr == nil {
+				result.Plan = &plan
+			}
+		}
+		return result, cause
+	}
 	result.App, err = ipa.ReadContext(ctx, f, s.Size())
 	result.App.File = s.Name()
 	// Offline inspection prefers arm64. For a universal binary, check the
 	// guest-selected graph before rejecting a load unique to that slice.
 	if err != nil && !(errors.Is(err, ipa.ErrMissingDependency) && result.App.HasAlternateSlices()) {
-		return result, err
+		return preflightFailure(err)
 	}
 	if expectedID != "" && expectedID != result.App.BundleID {
 		return result, errors.New("重签前后 IPA 应用标识发生变化")
 	}
 	if !result.App.CodeSigned {
-		return result, ipa.ErrUnsigned
+		return preflightFailure(ipa.ErrUnsigned)
 	}
-	result.Warning, err = checkCompatibility(ctx, client, &result.App)
+	result.Warning, err = checkCompatibility(ctx, client, &result.App, &device)
 	if err != nil {
+		if device.Version != "" {
+			return preflightFailure(err)
+		}
 		return result, err
 	}
+	plan := result.App.Compatibility(device)
+	result.Plan = &plan
 	if weak := result.App.MissingWeakLibraries; len(weak) != 0 {
 		result.warn("缺少可选动态库：" + strings.Join(weak, "\n"))
 	}
