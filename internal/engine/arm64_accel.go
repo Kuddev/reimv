@@ -40,6 +40,7 @@ func (profile ARM64AccelProfile) TCG(opts ARM64TCGOptions) (ARM64TCGConfig, erro
 			"VPHONE_TARGET_PAGE_BITS=14",
 			"VPHONE_TLB_RANGE_PAGES=1",
 			"VPHONE_XPAGE_LINKS=1",
+			"VPHONE_FAST_CNT=1",
 			"VPHONE_RET_PREFETCH=2",
 			"QEMU_TLB_UNSYNCED=2",
 		} {
@@ -64,22 +65,39 @@ func (profile ARM64AccelProfile) TCG(opts ARM64TCGOptions) (ARM64TCGConfig, erro
 	return cfg, nil
 }
 
-// RecommendedTranslationThreads reserves one logical CPU for host I/O and rendering.
+// RecommendedTranslationThreads reserves two logical CPUs on larger hosts,
+// one on hosts with at most four. The SEP gets a separate QEMU slot.
 func RecommendedTranslationThreads(hostCPUs int) int {
-	if hostCPUs <= 1 {
-		return 1
+	if hostCPUs <= 4 {
+		return max(1, hostCPUs-1)
 	}
-	return min(4, hostCPUs-1)
+	return min(8, hostCPUs-2)
 }
 
+// RecommendedTBSizeMB sizes the shared TCG code cache, not guest RAM.
 func RecommendedTBSizeMB(hostMemoryGiB int) int {
+	return recommendedTBSizeMB(hostMemoryGiB, runtime.GOOS, runtime.GOARCH)
+}
+
+func recommendedTBSizeMB(hostMemoryGiB int, goos, arch string) int {
 	switch {
+	case goos == "windows" && hostMemoryGiB >= 32:
+		return 1536
+	case goos == "windows" && hostMemoryGiB >= 24:
+		return 1280
+	case goos == "windows" && (hostMemoryGiB <= 0 || hostMemoryGiB >= 16):
+		return 1024
 	case hostMemoryGiB <= 0:
 		return DefaultTCG_TBSize
 	case hostMemoryGiB < 12:
 		return 512
 	case hostMemoryGiB < 16:
 		return 1024
+	// The x86-64 TCG backend patches direct jumps with a signed rel32.
+	case goos == "linux" && arch == "arm64" && hostMemoryGiB >= 32:
+		return 3072
+	case goos == "linux" && arch == "arm64" && hostMemoryGiB >= 24:
+		return 2560
 	default:
 		return DefaultTCG_TBSize
 	}
@@ -93,25 +111,26 @@ func resolveTBSizeMB(opts ARM64TCGOptions, available func() (uint64, error)) int
 		}
 	}
 	if option > 0 {
-		return max(256, min(option, 4096))
+		limit := 4096
+		if runtime.GOARCH == "amd64" || runtime.GOOS == "windows" {
+			limit = 2048
+		}
+		return min(limit, max(256, option))
 	}
 
-	// Low-memory guests spend at most one eighth of RAM on translated code.
-	limit := DefaultTCG_TBSize
+	// Leave space for guest RAM and the scheduler before rounding down
+	// to 128 MiB increments. Keep the platform fallback if probing fails.
+	limit := RecommendedTBSizeMB(0)
+	if free, err := available(); err == nil {
+		reserved := uint64(max(0, opts.MemoryGiB))<<30 + scheduler.HeadroomBytes
+		if free <= reserved {
+			return 256
+		}
+		spareMB := (free - reserved) >> 20
+		limit = min(RecommendedTBSizeMB(int(free>>30)), max(256, int(spareMB/128)*128))
+	}
 	if opts.MemoryGiB > 0 && opts.MemoryGiB <= 4 {
-		limit = max(256, opts.MemoryGiB*128)
+		limit = min(limit, max(256, opts.MemoryGiB*128))
 	}
-	free, err := available()
-	if err != nil {
-		return limit
-	}
-	// Budget from current availability so subsequent VMs see host pressure.
-	// Leave room for guest RAM and the scheduler's host reserve before
-	// rounding down to 128 MiB increments, with a 256 MiB working minimum.
-	reserved := uint64(opts.MemoryGiB)<<30 + scheduler.HeadroomBytes
-	if free <= reserved {
-		return 256
-	}
-	spareMB := (free - reserved) >> 20
-	return min(limit, RecommendedTBSizeMB(int(free>>30)), max(256, int(spareMB/128)*128))
+	return limit
 }

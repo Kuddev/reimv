@@ -45,6 +45,27 @@ func TestGuestProfileIOSBoot(t *testing.T) {
 	}
 }
 
+func TestGuestProfileSEPSlotIsBoardSpecific(t *testing.T) {
+	spec := nativeFixture(t)
+	spec.CPUs = 32
+	opts := NativeOptions{Headless: true}
+	if _, err := NativeCommand(spec, opts); err == nil || !strings.Contains(err.Error(), "SEP") {
+		t.Fatalf("no slot reserved for SEP: %v", err)
+	}
+	opts.TranslationThreads = 31
+	cmd, err := NativeCommand(spec, opts)
+	if err != nil || !slices.Contains(cmd.Args, "31,maxcpus=32") {
+		t.Fatalf("invalid SEP boundary: %v %v", cmd, err)
+	}
+	t.Setenv("VPHONE_FAST_CNT", "1")
+	opts.TranslationThreads = 32
+	cmd, err = NativeCommand(macOSFixture(t), opts)
+	if err != nil || !strings.Contains(strings.Join(cmd.Args, " "), "-smp 32 -m") ||
+		slices.Contains(cmd.Environ(), "VPHONE_FAST_CNT=1") {
+		t.Fatalf("generic virt inherited Apple GXF settings: %v %v", cmd, err)
+	}
+}
+
 func TestGuestProfileGenericBoardNeedsNoIOSFirmware(t *testing.T) {
 	spec := nativeFixture(t)
 	spec.Directory, spec.MemoryGiB = t.TempDir(), 0

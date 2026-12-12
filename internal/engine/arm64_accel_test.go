@@ -13,7 +13,7 @@ func TestARM64MemoryBudgets(t *testing.T) {
 		guest, freeMB, want int
 	}{
 		{2, 32 << 10, 256}, {3, 32 << 10, 384}, {4, 32 << 10, 512},
-		{6, 32 << 10, 2048}, {6, 12 << 10, 1024}, {6, 9 << 10, 512},
+		{6, 32 << 10, RecommendedTBSizeMB(32)}, {6, 12 << 10, 1024}, {6, 9 << 10, 512},
 		{4, 6<<10 + 400, 384}, {4, 6 << 10, 256}, {4, 0, 256},
 	} {
 		free := func() (uint64, error) { return uint64(tt.freeMB) << 20, nil }
@@ -27,7 +27,11 @@ func TestARM64MemoryBudgets(t *testing.T) {
 		t.Errorf("no host reading: tb-size=%d", n)
 	}
 	t.Setenv("SINAPIS_TCG_TB_SIZE", "8192")
-	if n := resolveTBSizeMB(opts, noProbe); n != 4096 {
+	want := 4096
+	if runtime.GOARCH == "amd64" || runtime.GOOS == "windows" {
+		want = 2048
+	}
+	if n := resolveTBSizeMB(opts, noProbe); n != want {
 		t.Errorf("environment upper bound: tb-size=%d", n)
 	}
 	opts.TBSizeMB = 1

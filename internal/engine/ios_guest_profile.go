@@ -22,6 +22,9 @@ func iosGuestProfile() GuestProfile {
 }
 
 func iosBoot(spec vm.Spec, cpus, hz int, headless bool) (guestBoot, error) {
+	if cpus > 31 {
+		return guestBoot{}, errors.New("vresearch101 为 SEP 预留一个 CPU 插槽，最多支持 31 个应用处理器")
+	}
 	identity, err := os.ReadFile(filepath.Join(spec.Directory, "ecid"))
 	if err != nil {
 		return guestBoot{}, err
