@@ -48,6 +48,19 @@ The clone has private boot state, an independent qcow2 leaf and a `clean`
 reset point. Reset restores this small leaf and sidecars. It does not
 transfer live RAM or QEMU snapshot tags into the new leaf.
 
+Cold restore needs space for a staged copy of the saved layer and sidecars.
+It checks the base capacity and computes the layer SHA-256 while copying.
+Until staging succeeds, the active files stay unchanged. Once replacement
+starts, a pending directory blocks native boot and snapshot deletion.
+If interrupted, repeat the same restore command with the original snapshot.
+Sinapis verifies both replaced and pending files before finishing the switch.
+Keep the snapshot and `.sinapis-restore-pending` directory intact until then.
+
+For ARM64 UEFI bundles, a cold snapshot also saves the private 64 MiB
+`QEMU_VARS.fd` bank. Its SHA-256 is verified before publication and again
+when resuming an interrupted restore. The read-only `QEMU_EFI.fd` stays
+in the bundle. Snapshots without a VARS digest cannot restore a UEFI VM.
+
 On Windows and Linux the active qcow2 layer requests discard and zero
 detection with unmap. This can reclaim clusters after guest TRIM or zero
 writes. A guest file deletion alone need not issue either operation.

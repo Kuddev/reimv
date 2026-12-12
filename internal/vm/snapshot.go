@@ -32,6 +32,7 @@ type SnapshotRecord struct {
 	BaseDiskBytes int64     `json:"base_disk_bytes"`
 	OverlayBytes  int64     `json:"overlay_bytes"`
 	OverlaySHA256 string    `json:"overlay_sha256"`
+	EFIVarsSHA256 string    `json:"efi_vars_sha256,omitempty"`
 	HasNVRAM      bool      `json:"has_nvram"`
 	HasSEPStorage bool      `json:"has_sep_storage"`
 	HasGfxRes     bool      `json:"has_gfx_res"`
@@ -92,7 +93,7 @@ func FindQEMUImg(runtimeDir, explicit, goos string) (string, error) {
 }
 
 // CreateSnapshot captures a named clean-baseline snapshot of a stopped VM's
-// Disk.qcow2 overlay together with nvram.bin, SEPStorage, and gfx-res.
+// Disk.qcow2 overlay together with its private firmware state.
 // If Disk.qcow2 does not yet exist, it initializes a thin qcow2 overlay backed
 // by Disk.img via qemu-img so Disk.img stays read-only and shared.
 func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOptions) (SnapshotRecord, error) {
@@ -115,6 +116,10 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 		return rec, err
 	}
 
+	efi, err := snapshotUEFI(absDir, true)
+	if err != nil {
+		return rec, err
+	}
 	snapRoot := filepath.Join(absDir, snapshotsDirName)
 	targetDir := filepath.Join(snapRoot, name)
 	if _, err := os.Stat(targetDir); err == nil {
@@ -164,17 +169,30 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 	if err != nil {
 		return rec, fmt.Errorf("复制 Disk.qcow2 快照失败：%w", err)
 	}
-	hasNVRAM, err := copyOptionalFile(ctx, filepath.Join(absDir, "nvram.bin"), filepath.Join(tmpDir, "nvram.bin"))
-	if err != nil {
-		return rec, fmt.Errorf("复制 nvram.bin 失败：%w", err)
-	}
-	hasSEP, err := copyOptionalFile(ctx, filepath.Join(absDir, "SEPStorage"), filepath.Join(tmpDir, "SEPStorage"))
-	if err != nil {
-		return rec, fmt.Errorf("复制 SEPStorage 失败：%w", err)
-	}
-	hasGfx, err := copyOptionalFile(ctx, filepath.Join(absDir, "gfx-res"), filepath.Join(tmpDir, "gfx-res"))
-	if err != nil {
-		return rec, fmt.Errorf("复制 gfx-res 失败：%w", err)
+	var hasNVRAM, hasSEP, hasGfx bool
+	var varsHash string
+	if efi {
+		n, digest, err := copyFileHashed(ctx, filepath.Join(absDir, ARM64EFIVars), filepath.Join(tmpDir, ARM64EFIVars))
+		if err != nil {
+			return rec, err
+		}
+		if n != ARM64EFIFlashBytes {
+			return rec, errors.New("UEFI VARS 大小在快照期间发生变化")
+		}
+		varsHash = digest
+	} else {
+		hasNVRAM, err = copyOptionalFile(ctx, filepath.Join(absDir, "nvram.bin"), filepath.Join(tmpDir, "nvram.bin"))
+		if err != nil {
+			return rec, fmt.Errorf("复制 nvram.bin 失败：%w", err)
+		}
+		hasSEP, err = copyOptionalFile(ctx, filepath.Join(absDir, "SEPStorage"), filepath.Join(tmpDir, "SEPStorage"))
+		if err != nil {
+			return rec, fmt.Errorf("复制 SEPStorage 失败：%w", err)
+		}
+		hasGfx, err = copyOptionalFile(ctx, filepath.Join(absDir, "gfx-res"), filepath.Join(tmpDir, "gfx-res"))
+		if err != nil {
+			return rec, fmt.Errorf("复制 gfx-res 失败：%w", err)
+		}
 	}
 
 	rec = SnapshotRecord{
@@ -183,6 +201,7 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 		BaseDiskBytes: base.VirtualBytes,
 		OverlayBytes:  overlayBytes,
 		OverlaySHA256: overlayHash,
+		EFIVarsSHA256: varsHash,
 		HasNVRAM:      hasNVRAM,
 		HasSEPStorage: hasSEP,
 		HasGfxRes:     hasGfx,
@@ -239,9 +258,8 @@ func ListSnapshots(vmDir string) ([]SnapshotRecord, error) {
 	return out, nil
 }
 
-// RestoreSnapshot verifies the named snapshot's integrity and atomically
-// restores Disk.qcow2 (plus accompanying nvram.bin, SEPStorage, gfx-res) into
-// the stopped VM bundle.
+// RestoreSnapshot stages the entire cold snapshot under the VM owner lock.
+// An interrupted switch must finish before the VM can boot again.
 func RestoreSnapshot(ctx context.Context, vmDir, name string) (SnapshotRecord, error) {
 	var rec SnapshotRecord
 	if err := ValidateSnapshotName(name); err != nil {
@@ -257,8 +275,14 @@ func RestoreSnapshot(ctx context.Context, vmDir, name string) (SnapshotRecord, e
 	}
 	defer lock()
 
-	snapDir := filepath.Join(absDir, snapshotsDirName, name)
-	metaBytes, err := os.ReadFile(filepath.Join(snapDir, snapshotMetaFile))
+	root := filepath.Join(absDir, snapshotsDirName)
+	snapDir := filepath.Join(root, name)
+	for _, dir := range []string{root, snapDir} {
+		if err := plainDirectory(dir, false); err != nil {
+			return rec, err
+		}
+	}
+	metaBytes, err := regularRead(filepath.Join(snapDir, snapshotMetaFile), 1<<20)
 	if errors.Is(err, os.ErrNotExist) {
 		return rec, fmt.Errorf("找不到名为 %q 的快照", name)
 	}
@@ -269,38 +293,17 @@ func RestoreSnapshot(ctx context.Context, vmDir, name string) (SnapshotRecord, e
 		return rec, fmt.Errorf("快照元数据损坏：%w", err)
 	}
 	rec.Directory = snapDir
-
-	snapOverlay := filepath.Join(snapDir, "Disk.qcow2")
-	gotBytes, gotHash, err := hashFile(ctx, snapOverlay)
+	if rec.Name != name || rec.Live || rec.OverlayBytes <= 0 || len(rec.OverlaySHA256) != sha256.Size*2 {
+		return rec, errors.New("冷快照名称或磁盘校验信息无效")
+	}
+	base, err := findDiskBase(absDir)
 	if err != nil {
-		return rec, fmt.Errorf("读取快照磁盘失败：%w", err)
+		return rec, err
 	}
-	if rec.OverlaySHA256 != "" && !strings.EqualFold(gotHash, rec.OverlaySHA256) {
-		return rec, fmt.Errorf("快照 %q 校验失败（期望 %s，实际 %s），已中止恢复以保护当前磁盘", name, rec.OverlaySHA256, gotHash)
+	if base.VirtualBytes <= 0 || base.VirtualBytes != rec.BaseDiskBytes {
+		return rec, errors.New("快照原始基线磁盘大小不符")
 	}
-	if rec.OverlayBytes > 0 && gotBytes != rec.OverlayBytes {
-		return rec, fmt.Errorf("快照 %q 大小异常（期望 %d，实际 %d）", name, rec.OverlayBytes, gotBytes)
-	}
-
-	if err := atomicCopyReplace(ctx, snapOverlay, filepath.Join(absDir, "Disk.qcow2")); err != nil {
-		return rec, fmt.Errorf("恢复 Disk.qcow2 失败：%w", err)
-	}
-	if rec.HasNVRAM {
-		if err := atomicCopyReplace(ctx, filepath.Join(snapDir, "nvram.bin"), filepath.Join(absDir, "nvram.bin")); err != nil {
-			return rec, fmt.Errorf("恢复 nvram.bin 失败：%w", err)
-		}
-	}
-	if rec.HasSEPStorage {
-		if err := atomicCopyReplace(ctx, filepath.Join(snapDir, "SEPStorage"), filepath.Join(absDir, "SEPStorage")); err != nil {
-			return rec, fmt.Errorf("恢复 SEPStorage 失败：%w", err)
-		}
-	}
-	if rec.HasGfxRes {
-		if err := atomicCopyReplace(ctx, filepath.Join(snapDir, "gfx-res"), filepath.Join(absDir, "gfx-res")); err != nil {
-			return rec, fmt.Errorf("恢复 gfx-res 失败：%w", err)
-		}
-	}
-	return rec, nil
+	return rec, restoreColdFiles(ctx, absDir, rec, metaBytes)
 }
 
 // DeleteSnapshot removes a named snapshot from a stopped VM bundle.
@@ -318,6 +321,9 @@ func DeleteSnapshot(vmDir, name string) error {
 	}
 	defer lock()
 
+	if err := checkPendingRestore(absDir); err != nil {
+		return err
+	}
 	snapDir := filepath.Join(absDir, snapshotsDirName, name)
 	if _, err := os.Stat(snapDir); errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("找不到名为 %q 的快照", name)
@@ -345,6 +351,25 @@ func acquireSnapshotLock(dir string) (func(), error) {
 	return func() { snapshot.Close(); owner.Close() }, nil
 }
 
+// Direct CLI operations have no registered VM ID. Detect the firmware
+// layout under the same owner lock as the daemon and reject orphan VARS.
+func snapshotUEFI(dir string, requireVars bool) (bool, error) {
+	_, codeErr := os.Lstat(filepath.Join(dir, ARM64EFIFirmware))
+	_, varsErr := os.Lstat(filepath.Join(dir, ARM64EFIVars))
+	if errors.Is(codeErr, os.ErrNotExist) && errors.Is(varsErr, os.ErrNotExist) {
+		return false, nil
+	}
+	if requireVars && varsErr != nil {
+		return false, varsErr
+	}
+	for _, name := range []string{"nvram.bin", "SEPStorage", "gfx-res"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("UEFI 设备引导文件冲突 %s", name)
+		}
+	}
+	return true, ValidateARM64UEFI(dir)
+}
+
 func copyOptionalFile(ctx context.Context, src, dst string) (bool, error) {
 	info, err := os.Stat(src)
 	if errors.Is(err, os.ErrNotExist) {
@@ -358,15 +383,6 @@ func copyOptionalFile(ctx context.Context, src, dst string) (bool, error) {
 	}
 	_, _, err = copyFileHashed(ctx, src, dst)
 	return err == nil, err
-}
-
-func atomicCopyReplace(ctx context.Context, src, dst string) error {
-	tmp := dst + ".sinapis-snap-" + rand.Text()
-	defer os.Remove(tmp)
-	if _, _, err := copyFileHashed(ctx, src, tmp); err != nil {
-		return err
-	}
-	return replaceFile(tmp, dst)
 }
 
 var zeroChunk [256 << 10]byte

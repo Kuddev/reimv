@@ -108,7 +108,7 @@ func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) er
 	flags.SetOutput(errOut)
 	root := flags.String("data-dir", "", "资料库与 daemon 数据目录")
 	noStart := flags.Bool("no-start", false, "只连接已有 daemon，不自动启动")
-	directory := flags.String("directory", "", "已停止的 iOS VM bundle 目录")
+	directory := flags.String("directory", "", "已停止的设备目录")
 	target := flags.String("target", "", "同卷的新克隆或压缩模板目录")
 	codec := flags.String("compression", "", "pack 的基盘压缩方式：zstd（默认）或 zlib")
 	live := flags.Bool("live", false, "要求使用正在运行或已暂停设备的 QMP 热快照")
