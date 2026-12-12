@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strconv"
 
 	"github.com/Kuddev/sinapis/internal/apiv1"
 	"github.com/Kuddev/sinapis/internal/uiapi"
@@ -42,7 +43,17 @@ func runVMCompact(ctx context.Context, args []string, out, errOut io.Writer) err
 	noStart := flags.Bool("no-start", false, "只连接已有 daemon")
 	dir := flags.String("directory", "", "已停止的设备目录")
 	runtimeDir := flags.String("runtime", "", "包含 qemu-img 的运行时目录")
-	codec := flags.String("compression", "zstd", "zstd、zlib 或仅稀疏化 sparse")
+	var policy vm.CompactPolicy
+	flags.StringVar(&policy.Codec, "compression", "zstd", "zstd、zlib 或仅稀疏化 sparse")
+	flags.BoolVar(&policy.EstimateOnly, "estimate", false, "仅预估可节省字节数，保留原写层")
+	flags.Func("min-savings-bytes", "预估或实际节省低于此字节数时跳过，默认 0", func(value string) error {
+		n, err := strconv.ParseUint(value, 10, 63)
+		if err != nil {
+			return errors.New("最小节省字节数需要非负十进制整数")
+		}
+		policy.MinSavingsBytes = int64(n)
+		return nil
+	})
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -52,8 +63,11 @@ func runVMCompact(ctx context.Context, args []string, out, errOut io.Writer) err
 	if (*dir == "" && flags.NArg() != 1) || (*dir != "" && flags.NArg() != 0) {
 		return errors.New("vm compact 需要 --directory BUNDLE 或一个 VM_ID")
 	}
+	if err := policy.Validate(); err != nil {
+		return err
+	}
 	if *dir == "" {
-		request := uiapi.Request{Action: "vm.compact", ID: flags.Arg(0), Name: *codec}
+		request := uiapi.Request{Action: "vm.compact", ID: flags.Arg(0), Name: policy.OperationName()}
 		if *runtimeDir != "" {
 			abs, err := filepath.Abs(*runtimeDir)
 			if err != nil {
@@ -69,8 +83,7 @@ func runVMCompact(ctx context.Context, args []string, out, errOut io.Writer) err
 			return err
 		}
 		var result vm.CompactResult
-		if err := json.Unmarshal(event.ResultJSON, &result); err != nil || result.AfterBytes <= 0 ||
-			result.AfterBytes > result.BeforeBytes || result.Replaced != (result.AfterBytes < result.BeforeBytes) {
+		if err := json.Unmarshal(event.ResultJSON, &result); err != nil || !validCompactResult(policy, result) {
 			return errors.New("daemon 磁盘瘦身缺少有效的结果")
 		}
 		return encode(out, result)
@@ -79,11 +92,35 @@ func runVMCompact(ctx context.Context, args []string, out, errOut io.Writer) err
 	if err != nil {
 		return err
 	}
-	result, err := vm.CompactDisk(ctx, abs, *codec, vm.SnapshotOptions{RuntimeDir: *runtimeDir})
+	result, err := vm.CompactDiskWithPolicy(ctx, abs, policy, vm.SnapshotOptions{RuntimeDir: *runtimeDir})
 	if err != nil {
 		return err
 	}
 	return encode(out, result)
+}
+
+func validCompactResult(policy vm.CompactPolicy, r vm.CompactResult) bool {
+	if r.AfterBytes <= 0 || r.AfterBytes > r.BeforeBytes || r.Replaced != (r.AfterBytes < r.BeforeBytes) {
+		return false
+	}
+	if policy.EstimateOnly || policy.MinSavingsBytes > 0 {
+		n := r.EstimatedSavingsBytes
+		if n == nil || *n < 0 || *n > r.BeforeBytes {
+			return false
+		}
+		if policy.EstimateOnly {
+			return !r.Replaced && r.SkipReason == "estimate_only"
+		}
+		if *n < policy.MinSavingsBytes {
+			return !r.Replaced && r.SkipReason == "estimated_below_minimum"
+		}
+	}
+	if r.Replaced {
+		return r.SkipReason == "" && r.BeforeBytes-r.AfterBytes >= policy.MinSavingsBytes
+	}
+	// Older daemons omit skip_reason for a conversion without savings.
+	return r.SkipReason == "no_savings" || (policy.MinSavingsBytes == 0 && r.SkipReason == "") ||
+		(policy.MinSavingsBytes > 0 && r.SkipReason == "actual_below_minimum")
 }
 
 func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) error {

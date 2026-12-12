@@ -135,7 +135,22 @@ func TestQEMUCompactByIDAndDirectory(t *testing.T) {
 		}
 		return result
 	}
-	first := compact("--data-dir", root, "--no-start", "--compression", "zstd", id)
+	estimate := compact("--data-dir", root, "--no-start", "--estimate", id)
+	if estimate.Replaced || estimate.SkipReason != "estimate_only" || estimate.EstimatedSavingsBytes == nil ||
+		*estimate.EstimatedSavingsBytes < 7<<20 || estimate.AfterBytes != *before.PrivateLayerBytes {
+		t.Fatal(estimate)
+	}
+	for _, skipped := range []vm.CompactResult{
+		compact("--data-dir", root, "--no-start", "--min-savings-bytes", "9223372036854775807", id),
+		compact("--directory", dir, "--runtime", filepath.Dir(img), "--min-savings-bytes", "9437184"),
+	} {
+		if skipped.Replaced || skipped.SkipReason != "estimated_below_minimum" ||
+			skipped.EstimatedSavingsBytes == nil || *skipped.EstimatedSavingsBytes != *estimate.EstimatedSavingsBytes ||
+			skipped.AfterBytes != *before.PrivateLayerBytes {
+			t.Fatal(skipped)
+		}
+	}
+	first := compact("--data-dir", root, "--no-start", "--compression", "zstd", "--min-savings-bytes", "7340032", id)
 	after := vm.MeasureDiskUsage(dir)
 	if !first.Replaced || first.AfterBytes >= first.BeforeBytes || first.BeforeBytes != *before.PrivateLayerBytes ||
 		first.AfterBytes != *after.PrivateLayerBytes || *before.SharedBaseBytes != *after.SharedBaseBytes {
@@ -148,4 +163,28 @@ func TestQEMUCompactByIDAndDirectory(t *testing.T) {
 	}
 	run(qio, "-r", "-f", "qcow2", "-c", "read -P 0x42 4M 8M", "Disk.qcow2")
 	run(qio, "-r", "-f", "raw", "-c", "read -P 0 4M 8M", "Disk.img")
+}
+
+func TestCompactRejectsInvalidPolicyAndResults(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"--compression", "zstd/estimate/0"}, {"--min-savings-bytes", "-1"},
+		{"--min-savings-bytes", "1.5"}, {"--min-savings-bytes", "9223372036854775808"},
+	} {
+		if err := runVMCompact(t.Context(), append(args, "--directory", dir), new(bytes.Buffer), new(bytes.Buffer)); err == nil {
+			t.Fatal("accepted invalid arguments", args)
+		}
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatal(files, err)
+	}
+	r := vm.CompactResult{BeforeBytes: 100, AfterBytes: 100, SkipReason: "estimate_only"}
+	if validCompactResult(vm.CompactPolicy{EstimateOnly: true}, r) {
+		t.Fatal("accepted missing estimate")
+	}
+	n := int64(90)
+	r.EstimatedSavingsBytes, r.Replaced, r.AfterBytes, r.SkipReason = &n, true, 80, ""
+	if validCompactResult(vm.CompactPolicy{EstimateOnly: true}, r) || validCompactResult(vm.CompactPolicy{MinSavingsBytes: 21}, r) {
+		t.Fatal("accepted unexpected replacement")
+	}
 }

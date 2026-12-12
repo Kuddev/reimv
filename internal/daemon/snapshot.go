@@ -32,6 +32,10 @@ func (m *Manager) Snapshot(ctx context.Context, request uiapi.Request) (any, err
 		if request.Directory != "" || request.Path != "" {
 			return nil, errors.New("磁盘瘦身只接受已登记的设备 ID")
 		}
+		policy, err := vm.ParseCompactPolicy(request.Name)
+		if err != nil {
+			return nil, err
+		}
 		runtimeDir := spec.Runtime
 		if request.Runtime != "" {
 			if !filepath.IsAbs(request.Runtime) {
@@ -39,8 +43,8 @@ func (m *Manager) Snapshot(ctx context.Context, request uiapi.Request) (any, err
 			}
 			runtimeDir = request.Runtime
 		}
-		// CompactDisk arbitrates concurrent starts with the device owner lock.
-		return vm.CompactDisk(ctx, spec.Directory, request.Name, vm.SnapshotOptions{RuntimeDir: runtimeDir})
+		// The device owner lock arbitrates concurrent starts and estimates.
+		return vm.CompactDiskWithPolicy(ctx, spec.Directory, policy, vm.SnapshotOptions{RuntimeDir: runtimeDir})
 	}
 	if stopped {
 		m.mu.Unlock()

@@ -35,6 +35,20 @@ func TestCompactRequiresStoppedAndExclusiveDisk(t *testing.T) {
 		}
 	}
 	delete(m.active, spec.ID)
+	for _, name := range []string{"zstd/estimate/0", "zlib/compact/9223372036854775807"} {
+		req.Name = name
+		if _, err := m.Snapshot(t.Context(), req); !errors.Is(err, filelock.ErrBusy) {
+			t.Fatal("compact policy lost ownership check", name, err)
+		}
+	}
+	for _, name := range []string{"zstd/compact/-1", "zstd/estimate/9223372036854775808", "sparse/force/1",
+		"zstd/compact/1.5", "zstd/estimate", "zstd/estimate/0/1", "zstd,unsafe/estimate/0", "/compact/1"} {
+		req.Name = name
+		if _, err := m.Snapshot(t.Context(), req); err == nil || errors.Is(err, filelock.ErrBusy) {
+			t.Fatal("invalid policy reached disk", name, err)
+		}
+	}
+	req.Name = "sparse/estimate/0"
 	req.Directory = t.TempDir()
 	if _, err := m.Snapshot(t.Context(), req); err == nil || errors.Is(err, filelock.ErrBusy) {
 		t.Fatal("client-supplied directory accepted", err)
