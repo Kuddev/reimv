@@ -1,6 +1,7 @@
 package nativeios
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -42,7 +43,7 @@ func (d Driver) bootWatch(ctx context.Context, selected vm.Record) (daemon.BootW
 
 // Keep the retry counter across both provision steps and daemon restarts.
 // Each private archive is also the durable record of a failed attempt.
-func (d Driver) watchFirstBoot(ctx context.Context, selected vm.Record, work string, progress func(string, int64, int64), afterReady func(context.Context, vm.Record) error) error {
+func (d Driver) watchFirstBoot(ctx context.Context, selected vm.Record, work string, progress func(string, int64, int64), afterReady readyAction) error {
 	for attempt := 1; attempt <= migrationRetryLimit+1; attempt++ {
 		path := filepath.Join(work, fmt.Sprintf("migration-panic-%d.log", attempt))
 		if info, err := os.Lstat(path); err == nil {
@@ -61,7 +62,9 @@ func (d Driver) watchFirstBoot(ctx context.Context, selected vm.Record, work str
 			return err
 		}
 		progress("正常启动已开始，等待 vphoned 明确确认就绪；VM "+selected.ID, 0, 0)
-		excerpt, err := monitorMigration(ctx, w, func(ctx context.Context) error {
+		trace := traceMigration(work, attempt, w, progress)
+		trace.checkpoint(time.Now(), "")
+		excerpt, err := monitorMigration(ctx, w, trace, func(ctx context.Context) error {
 			ready, err := w.Ready(ctx)
 			if err != nil {
 				return err
@@ -69,8 +72,10 @@ func (d Driver) watchFirstBoot(ctx context.Context, selected vm.Record, work str
 			if ready.ID != selected.ID || !ready.GuestReady || ready.State != "running" {
 				return errors.New("daemon did not confirm guest readiness")
 			}
-			return afterReady(ctx, ready)
+			trace.ready()
+			return afterReady(ctx, ready, trace)
 		})
+		trace.finish(excerpt != nil, err)
 		if err != nil || excerpt == nil {
 			return err
 		}
@@ -82,14 +87,14 @@ func (d Driver) watchFirstBoot(ctx context.Context, selected vm.Record, work str
 		stopErr := w.Stop(shutdown)
 		cancel()
 		if err := errors.Join(archiveErr, stopErr); err != nil {
-			return fmt.Errorf("SpringBoard.migrator 挂起，日志归档或停机失败，已中止重启: %w", err)
+			return fmt.Errorf("SpringBoard.migrator 触发客体看门狗，日志归档或停机失败，已中止重启: %w", err)
 		}
 		if attempt <= migrationRetryLimit {
-			progress(fmt.Sprintf("SpringBoard.migrator 挂起，已归档 %s，重试 %d/%d", path, attempt, migrationRetryLimit), 0, 0)
+			progress(fmt.Sprintf("SpringBoard.migrator 触发客体看门狗，已归档 %s，重试 %d/%d", path, attempt, migrationRetryLimit), 0, 0)
 			selected.State = "stopped"
 		}
 	}
-	return fmt.Errorf("首次数据迁移 SpringBoard.migrator 挂起，已用完 %d 次自动重试，请检查宿主 CPU 负载与 %s", migrationRetryLimit, filepath.Join(work, "migration-panic-3.log"))
+	return fmt.Errorf("首次数据迁移 SpringBoard.migrator 触发客体看门狗，已用完 %d 次自动重试，请检查宿主 CPU 负载与 %s", migrationRetryLimit, filepath.Join(work, "migration-panic-3.log"))
 }
 
 func archivePanic(path string, data []byte) error {
@@ -109,26 +114,26 @@ func archivePanic(path string, data []byte) error {
 
 // Observe only bytes appended by this engine. Join the readiness/migration
 // worker before requesting shutdown so a stale probe cannot mutate the receipt.
-func monitorMigration(ctx context.Context, w daemon.BootWatch, run func(context.Context) error) ([]byte, error) {
-	if w.LogStart == nil || w.Stop == nil {
-		return nil, run(ctx)
-	}
-	log, err := os.Lstat(w.Record.Log)
-	if err != nil || !log.Mode().IsRegular() || !os.SameFile(log, w.LogStart) {
-		return nil, errors.New("首次启动日志已替换")
-	}
-	f, err := os.Open(w.Record.Log)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	scan := migrationScan{offset: w.LogStart.Size()}
-	check := func() ([]byte, error) {
-		st, err := f.Stat()
-		if err != nil || !os.SameFile(st, w.LogStart) || st.Size() < scan.offset {
-			return nil, errors.New("首次启动日志已变化或截断")
+func monitorMigration(ctx context.Context, w daemon.BootWatch, trace *migrationTrace, run func(context.Context) error) ([]byte, error) {
+	check := func() ([]byte, error) { return nil, nil }
+	if w.LogStart != nil && w.Stop != nil {
+		log, err := os.Lstat(w.Record.Log)
+		if err != nil || !log.Mode().IsRegular() || !os.SameFile(log, w.LogStart) {
+			return nil, errors.New("首次启动日志已替换")
 		}
-		return scan.read(ctx, f, st.Size())
+		f, err := os.Open(w.Record.Log)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		scan := migrationScan{offset: w.LogStart.Size(), mentions: trace.report.LogMentions}
+		check = func() ([]byte, error) {
+			st, err := f.Stat()
+			if err != nil || !os.SameFile(st, w.LogStart) || st.Size() < scan.offset {
+				return nil, errors.New("首次启动日志已变化或截断")
+			}
+			return scan.read(ctx, f, st.Size())
+		}
 	}
 	if data, err := check(); data != nil || err != nil {
 		return data, err
@@ -137,6 +142,7 @@ func monitorMigration(ctx context.Context, w daemon.BootWatch, run func(context.
 	var runErr error
 	finished := make(chan struct{})
 	go func() { defer close(finished); runErr = run(child) }()
+	last := time.Now()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	defer func() { cancel(); <-finished }()
@@ -154,17 +160,25 @@ func monitorMigration(ctx context.Context, w daemon.BootWatch, run func(context.
 				return data, e
 			}
 			return nil, runErr
-		case <-ticker.C:
+		case <-trace.waiting:
+			last = time.Now()
+			trace.checkpoint(last, "")
+		case now := <-ticker.C:
 			if data, err := check(); data != nil || err != nil {
 				return data, err
+			}
+			if now.Sub(last) >= 30*time.Second {
+				last = time.Now()
+				trace.checkpoint(last, "")
 			}
 		}
 	}
 }
 
 type migrationScan struct {
-	offset int64
-	tail   []byte
+	offset   int64
+	tail     []byte
+	mentions map[string]int
 }
 
 func (s *migrationScan) read(ctx context.Context, f *os.File, end int64) ([]byte, error) {
@@ -187,6 +201,15 @@ func (s *migrationScan) read(ctx context.Context, f *os.File, end int64) ([]byte
 			drop := len(s.tail) - panicContext
 			s.tail = s.tail[drop:]
 			prev -= drop
+		}
+		// Count each match when its last byte arrives, including split tokens.
+		for _, name := range [...]string{"backboardd", "MTLCompilerService", "iconservicesagent", "datamigrator", "SpringBoard.migrator"} {
+			if n := bytes.Count(s.tail[max(0, prev-len(name)+1):], []byte(name)); n > 0 {
+				if s.mentions == nil {
+					s.mentions = make(map[string]int)
+				}
+				s.mentions[name] += n
+			}
 		}
 		window := s.tail[max(0, prev-128):]
 		if hit := migrationHang.FindIndex(window); hit != nil && (hit[1] < len(window) || s.offset == end) {

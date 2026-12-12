@@ -46,6 +46,7 @@ while test "$#" -gt 0; do
  if test "$1" = -smp; then echo "SMP=$2 LP=$LP_NUM_THREADS"; fi
  shift
 done
+echo 'backboardd MTLCompilerService iconservicesagent'
 echo 'userspace panic: datamigrator plugin SpringBoard.migrator hang' >&2
 exit 2
 `,
@@ -63,7 +64,7 @@ exit 2
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	d := Driver{Controller: &managedBoot{manager: m}}
-	err = d.watchFirstBoot(ctx, vm.Record{Spec: s, State: "stopped"}, work, func(string, int64, int64) {}, func(context.Context, vm.Record) error { return nil })
+	err = d.watchFirstBoot(ctx, vm.Record{Spec: s, State: "stopped"}, work, func(string, int64, int64) {}, func(context.Context, vm.Record, *migrationTrace) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "2 次自动重试") {
 		t.Fatal(err)
 	}
@@ -88,6 +89,16 @@ exit 2
 	ap := min(4, max(1, host-2))
 	want := fmt.Sprintf("SMP=%d,maxcpus=%d LP=%d", ap, ap+1, min(2, max(1, host-ap-1)))
 	for n := 1; n <= 3; n++ {
+		var r migrationReport
+		if err := readJSON(migrationPath(work, n), &r); err != nil || r.Outcome != "watchdog_panic" || r.Attempt != n || r.VMID != s.ID ||
+			r.Caches.Shader == "" || r.Caches.Pipeline == "" || r.ShaderDirReused != (n > 1) || r.PipelineDirReused != (n > 1) {
+			t.Fatal(r, err)
+		}
+		for _, name := range []string{"backboardd", "MTLCompilerService", "iconservicesagent", "datamigrator", "SpringBoard.migrator"} {
+			if r.LogMentions[name] != 1 {
+				t.Fatal(r.LogMentions)
+			}
+		}
 		data, err := os.ReadFile(filepath.Join(work, fmt.Sprintf("migration-panic-%d.log", n)))
 		if err != nil || strings.Count(string(data), panicLine) != 1 || !strings.Contains(string(data), want) {
 			t.Fatal(err, string(data))

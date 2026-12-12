@@ -40,7 +40,7 @@ func (d Driver) boot(ctx context.Context, r provision.Record, work string, input
 	return d.firstBoot(ctx, r, work, inputs, progress, nil)
 }
 
-func (d Driver) firstBoot(ctx context.Context, r provision.Record, work string, inputs Inputs, progress func(string, int64, int64), migrate func(context.Context, vm.Record) error) error {
+func (d Driver) firstBoot(ctx context.Context, r provision.Record, work string, inputs Inputs, progress func(string, int64, int64), migrate readyAction) error {
 	if d.Controller == nil {
 		return waiting("正常启动需要当前 daemon 的原生 VM 管理器")
 	}
@@ -99,13 +99,13 @@ func (d Driver) firstBoot(ctx context.Context, r provision.Record, work string, 
 	}
 	bounded, stop := context.WithTimeout(ctx, 45*time.Minute)
 	defer stop()
-	return d.watchFirstBoot(bounded, selected, work, progress, func(ctx context.Context, ready vm.Record) error {
+	return d.watchFirstBoot(bounded, selected, work, progress, func(ctx context.Context, ready vm.Record, trace *migrationTrace) error {
 		boot := bootReceipt{TaskID: r.Task.ID, VMID: ready.ID, ECID: bundle.ECID, GuestReady: true}
 		if err := writeJSON(filepath.Join(work, "boot.json"), boot); err != nil {
 			return err
 		}
 		if migrate != nil {
-			return migrate(ctx, ready)
+			return migrate(ctx, ready, trace)
 		}
 		return nil
 	})
@@ -119,14 +119,14 @@ func (d Driver) setup(ctx context.Context, r provision.Record, work string, inpu
 	// Reconcile that VM through the same idempotent lifecycle before setup.
 	var endpoint string
 	var setupDone bool
-	err := d.firstBoot(ctx, r, work, inputs, progress, func(ctx context.Context, ready vm.Record) error {
+	err := d.firstBoot(ctx, r, work, inputs, progress, func(ctx context.Context, ready vm.Record, trace *migrationTrace) error {
 		endpoint = ready.Endpoint
 		client, err := guest.New(endpoint)
 		if err != nil {
 			return err
 		}
 		defer client.Close()
-		setupDone, err = waitMigration(ctx, client, progress)
+		setupDone, err = waitMigration(ctx, client, trace)
 		return err
 	})
 	if err != nil {
@@ -185,8 +185,8 @@ func (d Driver) setup(ctx context.Context, r provision.Record, work string, inpu
 	return nil
 }
 
-func waitMigration(ctx context.Context, client *guest.Client, progress func(string, int64, int64)) (bool, error) {
-	progress("客体代理已就绪，等待 iOS 数据迁移", 0, 0)
+func waitMigration(ctx context.Context, client *guest.Client, trace *migrationTrace) (bool, error) {
+	trace.beginWait()
 
 	for {
 		response, err := client.RPC(ctx, "setup.status", map[string]any{})
@@ -195,12 +195,16 @@ func waitMigration(ctx context.Context, client *guest.Client, progress func(stri
 				Done      bool `json:"data_migration_done"`
 				SetupDone bool `json:"setup_done"`
 			}
-			if err = json.Unmarshal(response, &status); err != nil {
+			err = json.Unmarshal(response, &status)
+			trace.checked(err, status.Done)
+			if err != nil {
 				return false, err
 			}
 			if status.Done {
 				return status.SetupDone, nil
 			}
+		} else {
+			trace.checked(err, false)
 		}
 		timer := time.NewTimer(5 * time.Second)
 		select {

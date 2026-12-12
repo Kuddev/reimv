@@ -54,7 +54,7 @@ func TestMigrationRetries(t *testing.T) {
 			}
 			d := Driver{Controller: c}
 			run := func() error {
-				return d.watchFirstBoot(t.Context(), c.record, dir, func(string, int64, int64) {}, func(ctx context.Context, ready vm.Record) error {
+				return d.watchFirstBoot(t.Context(), c.record, dir, func(string, int64, int64) {}, func(ctx context.Context, ready vm.Record, trace *migrationTrace) error {
 					if tc.failures == 0 {
 						log.WriteString(panicLine + "over\nuserspace panic: datamigrator plugin Other.migrator hang\n")
 						return errors.New("unrelated failure")
@@ -100,11 +100,12 @@ func TestMigrationCancelsWait(t *testing.T) {
 	w := daemon.BootWatch{Record: vm.Record{Log: f.Name()}, LogStart: info, Done: done, Stop: func(context.Context) error { return nil }}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, err = monitorMigration(ctx, w, func(ctx context.Context) error { cancel(); <-ctx.Done(); return ctx.Err() })
+	trace := traceMigration(t.TempDir(), 1, w, func(string, int64, int64) {})
+	_, err = monitorMigration(ctx, w, trace, func(ctx context.Context) error { cancel(); <-ctx.Done(); return ctx.Err() })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	data, err := monitorMigration(t.Context(), w, func(ctx context.Context) error {
+	data, err := monitorMigration(t.Context(), w, trace, func(ctx context.Context) error {
 		f.WriteString(panicLine + "\n")
 		close(done)
 		<-ctx.Done()
