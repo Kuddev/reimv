@@ -14,7 +14,11 @@ import (
 
 // CreateBundle 在已有父目录下创建新设备目录。code 是运行时提供的 64 MiB
 // ARM64 CODE 镜像。返回成功时，磁盘和 VARS 为空，尚未安装系统。
-func CreateBundle(ctx context.Context, spec vm.Spec, code string) (err error) {
+func CreateBundle(ctx context.Context, spec vm.Spec, code string) error {
+	return createBundle(ctx, spec, code, nil)
+}
+
+func createBundle(ctx context.Context, spec vm.Spec, code string, seal func(string) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -66,6 +70,11 @@ func CreateBundle(ctx context.Context, spec vm.Spec, code string) (err error) {
 	}
 	if err = vm.PrepareARM64UEFI(stage); err != nil {
 		return err
+	}
+	if seal != nil {
+		if err = seal(stage); err != nil {
+			return err
+		}
 	}
 	if err = ctx.Err(); err != nil {
 		return err

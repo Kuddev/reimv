@@ -83,6 +83,8 @@ func recipe(system string) []uiapi.Step {
 		entries = [][2]string{{"engine", "准备引擎"}, {"firmware", "下载 iOS 固件"}, {"components", "下载系统组件"}, {"verify", "校验文件"}, {"firmware.build", "生成虚拟固件"}, {"restore", "恢复系统"}, {"install", "安装组件"}, {"boot", "首次启动"}, {"setup", "完成设置"}}
 	case "macos":
 		entries = [][2]string{{"engine", "准备引擎"}, {"installer", "下载 macOS 安装器"}, {"verify", "校验文件"}, {"create", "创建虚拟机"}, {"install", "安装 macOS"}, {"tools", "安装增强工具"}, {"finish", "完成"}}
+	case MacOSARM64:
+		entries = [][2]string{{"macos.prepare", "核对 IPSW 和引擎，创建稀疏盘与私有 UEFI"}, {"macos.register", "登记空白设备（待安装 macOS）"}}
 	}
 	for _, entry := range entries {
 		steps = append(steps, uiapi.Step{ID: entry[0], Name: entry[1], State: "waiting"})
@@ -91,6 +93,7 @@ func recipe(system string) []uiapi.Step {
 }
 
 const TemplateRecipe = "builtin-ios-template"
+const MacOSARM64 = "macos-arm64"
 
 func (s Store) Create(ctx context.Context, r uiapi.Request) (Record, error) {
 	if r.Action == "provision.template" {
@@ -126,7 +129,14 @@ func (s Store) CreateRecipe(ctx context.Context, r uiapi.Request, definition Def
 		return Record{}, err
 	}
 
-	if r.System != "ios" && r.System != "macos" {
+	if r.System == MacOSARM64 {
+		if r.Action != "provision" {
+			return Record{}, errors.New("预检不能创建任务")
+		}
+		if err := ValidateMacRequest(r); err != nil {
+			return Record{}, err
+		}
+	} else if r.System != "ios" && r.System != "macos" {
 		return Record{}, errors.New("此系统还没有准备配方")
 	}
 	if strings.TrimSpace(r.Name) == "" || len(r.Name) > 128 || strings.ContainsAny(r.Name, "\r\n\x00") {
@@ -362,6 +372,11 @@ type Driver interface {
 	RunStep(context.Context, Record, string, func(uiapi.Step)) error
 }
 
+// Registrar returns the persistent VM identity, which differs from the task ID.
+type Registrar interface {
+	Register(context.Context, Record) (string, error)
+}
+
 func (s Store) Run(ctx context.Context, id string, driver Driver, emit func(uiapi.Task)) (Record, error) {
 	lock, err := s.lock(id)
 	if err != nil {
@@ -400,6 +415,19 @@ func (s Store) Run(ctx context.Context, id string, driver Driver, emit func(uiap
 		var last time.Time
 		if driver == nil {
 			err = ErrWaiting
+		} else if r.Request.System == MacOSARM64 && step.ID == "macos.register" {
+			if registrar, ok := driver.(Registrar); ok {
+				var registered string
+				registered, err = registrar.Register(ctx, r)
+				if err == nil && registered == "" {
+					err = errors.New("设备登记未返回 ID")
+				}
+				if err == nil {
+					r.Task.DeviceID = registered
+				}
+			} else {
+				err = ErrWaiting
+			}
 		} else {
 			err = driver.RunStep(ctx, r, step.ID, func(update uiapi.Step) {
 				if update.ID != "" && update.ID != step.ID {
