@@ -85,6 +85,15 @@ func TestInstallRejectsIncompleteOrConflictingPayloadBeforePinning(t *testing.T)
 			p.Aliases = []GuestAlias{{Path: p.Files[0].Target, Target: "/usr/bin/vphoned"}}
 		}},
 		{"alias is file parent", func(p *InstallPayload) { p.Aliases = []GuestAlias{{Path: "/mnt1/usr", Target: "/sbin"}} }},
+		{"cyclic aliases", func(p *InstallPayload) {
+			p.Aliases = []GuestAlias{{Path: "/mnt1/a", Target: "b"}, {Path: "/mnt1/b", Target: "a"}}
+		}},
+		{"dangling chain", func(p *InstallPayload) {
+			p.Aliases = []GuestAlias{{Path: "/mnt1/a", Target: "b"}, {Path: "/mnt1/b", Target: "missing"}}
+		}},
+		{"chain leaves system", func(p *InstallPayload) {
+			p.Aliases = []GuestAlias{{Path: "/mnt1/a", Target: "b"}, {Path: "/mnt1/b", Target: "../mnt6/file"}}
+		}},
 		{"directory child before parent", func(p *InstallPayload) {
 			p.Directories = []GuestDirectory{{Path: "/mnt1/System/Cryptexes/OS/usr"}, {Path: "/mnt1/System/Cryptexes/OS", ReplaceSymlinkTarget: "../Library/Cryptexes/OS"}}
 		}},
@@ -111,7 +120,11 @@ func TestInstallAcceptsOrderedDirectoriesAndProvidedAliases(t *testing.T) {
 		{Path: "/mnt1/System/Cryptexes/OS", ReplaceSymlinkTarget: "../Library/Cryptexes/OS"},
 		{Path: "/mnt1/System/Cryptexes/OS/usr"},
 	}
-	payload.Aliases = []GuestAlias{{Path: "/mnt1/test-agent", Target: "/usr/bin/vphoned"}, {Path: "/mnt1/test-services", Target: "usr/libexec"}}
+	payload.Aliases = []GuestAlias{
+		{Path: "/mnt1/test-agent-current", Target: "test-agent"},
+		{Path: "/mnt1/test-agent", Target: "/usr/bin/vphoned"},
+		{Path: "/mnt1/test-services", Target: "usr/libexec"},
+	}
 	if err := writeJSON(inputs.GuestInstall.PayloadManifest, payload); err != nil {
 		t.Fatal(err)
 	}

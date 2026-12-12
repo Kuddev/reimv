@@ -190,13 +190,13 @@ sinapis ios fetch-cryptex --version 26.6.2 --directory /data/work/23G90-cryptex
 ### 提取 23G90 的 Cryptex 文件
 
 使用支持目录读取的 `sinapis-apfs`。输出所在目录须已存在并支持硬链接。
-AppOS 可直接使用上一步取得的文件。SystemOS 需要先取得已解包的原始 APFS
-和可独立核对的 SHA-256，不要传入 AEA 容器或它的摘要。
+AppOS 可直接使用上一步取得的文件。SystemOS 需要先取得已解包的原始 APFS。
+两种镜像均核对内置 SHA-256，不能用 AEA 容器代替原始 APFS。
 
 ```sh
 sinapis ios extract-cryptex --kind app --image /data/work/23G90-cryptex/094-96441-094.dmg \
   --apfs-helper /opt/sinapis/sinapis-apfs --output /data/work/cfw/app.json
-sinapis ios extract-cryptex --kind system --image /data/work/system.apfs --sha256 "$SYSTEM_APFS_SHA256" \
+sinapis ios extract-cryptex --kind system --image /data/work/system.apfs \
   --apfs-helper /opt/sinapis/sinapis-apfs --payload /data/work/cfw/app.json --output /data/work/cfw/both.json
 ```
 

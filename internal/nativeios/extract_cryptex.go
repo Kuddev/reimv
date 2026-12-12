@@ -36,6 +36,10 @@ type cryptexVolume struct {
 	files                  int
 }
 
+// Raw APFS produced by unpacking the pinned 23G90 SystemOS AEA with ipsw
+// v3.1.758. The container and the raw volume have distinct digests.
+const systemOS23G90SHA256 = "d25e57ed80c689ddc2ccc5d00be36745af6bd7accf54bc1eb98513c5eef43963"
+
 func (o CryptexExtractionOptions) volume() (cryptexVolume, error) {
 	digest := strings.ToLower(o.SHA256)
 	switch o.Kind {
@@ -46,12 +50,10 @@ func (o CryptexExtractionOptions) volume() (cryptexVolume, error) {
 		}
 		return cryptexVolume{"/mnt1/System/Cryptexes/App", app.SHA256, app.Bytes, 12175619, 1097}, nil
 	case "system":
-		// The pinned AEA is not the unpacked APFS image. Require a separate
-		// trusted digest; never reuse the container hash for the volume.
-		if b, err := hex.DecodeString(digest); err != nil || len(b) != sha256.Size || digest == cryptex23G90().SystemOS.SHA256 {
-			return cryptexVolume{}, errors.New("SystemOS 需要已解包 APFS 镜像的 SHA-256")
+		if digest != "" && digest != systemOS23G90SHA256 {
+			return cryptexVolume{}, errors.New("SystemOS SHA-256 与 23G90 已解包 APFS 镜像不符")
 		}
-		return cryptexVolume{"/mnt1/System/Cryptexes/OS", digest, 5253365760, 6372213920, 2100}, nil
+		return cryptexVolume{"/mnt1/System/Cryptexes/OS", systemOS23G90SHA256, 5253365760, 6372213920, 2100}, nil
 	default:
 		return cryptexVolume{}, errors.New("Cryptex 类型必须为 app 或 system")
 	}
@@ -174,6 +176,36 @@ type cryptexReader interface {
 }
 
 func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage string, p *InstallPayload, replace string) (map[string]uint32, error) {
+	first := len(p.Files)
+	modes, err := v.plan(ctx, img, filepath.Base(stage), p, replace)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(stage)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	for i := first; i < len(p.Files); i++ {
+		f := &p.Files[i]
+		out, err := root.OpenFile(path.Base(f.Source), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.New()
+		n, readErr := img.ReadFile(ctx, strings.TrimPrefix(f.Target, v.target), io.MultiWriter(out, h), f.Bytes)
+		if err := errors.Join(readErr, out.Sync(), out.Close()); err != nil {
+			return nil, fmt.Errorf("读取 %s: %w", f.Target, err)
+		}
+		if n != f.Bytes {
+			return nil, fmt.Errorf("Cryptex 文件长度已变化：%s", f.Target)
+		}
+		f.SHA256 = hex.EncodeToString(h.Sum(nil))
+	}
+	return modes, nil
+}
+
+func (v cryptexVolume) plan(ctx context.Context, img cryptexReader, sourceDir string, p *InstallPayload, replace string) (map[string]uint32, error) {
 	p.Directories = append(p.Directories, GuestDirectory{Path: v.target, ReplaceSymlinkTarget: replace})
 	modes := make(map[string]uint32)
 	first := len(p.Files)
@@ -217,7 +249,7 @@ func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage str
 					return errors.New("Cryptex 文件数或大小超出 23G90 范围")
 				}
 				total += int64(entry.Size)
-				source := path.Join(filepath.Base(stage), fmt.Sprintf("%05d", len(p.Files)-first))
+				source := path.Join(sourceDir, fmt.Sprintf("%05d", len(p.Files)-first))
 				p.Files = append(p.Files, iosbuild.GuestFile{Source: source, Target: target,
 					Bytes: int64(entry.Size), Mode: entry.Mode & 07777})
 			default:
@@ -234,27 +266,6 @@ func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage str
 	}
 	if err := checkPayloadLayout(*p); err != nil {
 		return nil, err
-	}
-	root, err := os.OpenRoot(stage)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	for i := first; i < len(p.Files); i++ {
-		f := &p.Files[i]
-		out, err := root.OpenFile(path.Base(f.Source), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			return nil, err
-		}
-		h := sha256.New()
-		n, readErr := img.ReadFile(ctx, strings.TrimPrefix(f.Target, v.target), io.MultiWriter(out, h), f.Bytes)
-		if err := errors.Join(readErr, out.Sync(), out.Close()); err != nil {
-			return nil, fmt.Errorf("读取 %s: %w", f.Target, err)
-		}
-		if n != f.Bytes {
-			return nil, fmt.Errorf("Cryptex 文件长度已变化：%s", f.Target)
-		}
-		f.SHA256 = hex.EncodeToString(h.Sum(nil))
 	}
 	return modes, nil
 }

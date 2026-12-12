@@ -95,7 +95,10 @@ func TestCryptexExtractionRejectsInvalidSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.Kind = "system"
-	for _, h := range []string{"", "bad", cryptex23G90().SystemOS.SHA256} {
+	if v, err := o.volume(); err != nil || v.digest != systemOS23G90SHA256 {
+		t.Fatal(v, err)
+	}
+	for _, h := range []string{"bad", strings.Repeat("a", 64), cryptex23G90().SystemOS.SHA256} {
 		o.SHA256 = h
 		if _, err := o.volume(); err == nil {
 			t.Fatal("accepted invalid raw hash", h)
@@ -103,6 +106,33 @@ func TestCryptexExtractionRejectsInvalidSources(t *testing.T) {
 	}
 	if _, err := os.Lstat(o.Output); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
+	}
+}
+
+func TestCryptexSystemOSLayout(t *testing.T) {
+	helper, image := os.Getenv("SINAPIS_TEST_APFS_HELPER"), os.Getenv("SINAPIS_TEST_SYSTEMOS")
+	if helper == "" || image == "" {
+		t.Skip("requires SINAPIS_TEST_APFS_HELPER and unpacked SINAPIS_TEST_SYSTEMOS")
+	}
+	ctx := t.Context()
+	v, err := (CryptexExtractionOptions{Kind: "system"}).volume()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.verify(ctx, image); err != nil {
+		t.Fatal(err)
+	}
+	img, err := iosbuild.OpenAPFSImage(ctx, helper, image, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p InstallPayload
+	modes, planErr := v.plan(ctx, img, "system", &p, "")
+	if err := errors.Join(planErr, img.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if len(modes) != 846 || len(p.Aliases) != 2 || len(p.Files) != 2100 {
+		t.Fatal(len(modes), len(p.Aliases), len(p.Files))
 	}
 }
 

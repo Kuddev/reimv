@@ -88,6 +88,7 @@ func checkPayloadLayout(payload InstallPayload) error {
 		}
 		directoryOrder[directory.Path] = i
 	}
+	links := make(map[string]string, len(payload.Aliases))
 	for _, alias := range payload.Aliases {
 		if err := add(alias.Path, "alias"); err != nil {
 			return err
@@ -99,8 +100,19 @@ func checkPayloadLayout(payload InstallPayload) error {
 		if !strings.HasPrefix(alias.Path, "/mnt1/") || !strings.HasPrefix(resolved, "/mnt1/") || alias.Target == "" || strings.ContainsAny(alias.Target+alias.PreviousTarget, "\x00\r\n") {
 			return errors.New("CFW aliases must remain on the guest System volume")
 		}
-		if !installed[resolved] {
-			return errors.New("CFW alias target must be an explicitly installed library")
+		links[alias.Path] = resolved
+	}
+	// SystemOS links libstdc++.dylib via a second alias. Bound resolution
+	// independently of manifest order and require an installed final target.
+	for name := range links {
+		for hops := 0; !installed[name]; hops++ {
+			if hops >= 32 {
+				return errors.New("CFW alias chain is cyclic or too deep")
+			}
+			name = links[name]
+			if name == "" {
+				return errors.New("CFW alias target must be an explicitly installed library")
+			}
 		}
 	}
 	for name := range types {

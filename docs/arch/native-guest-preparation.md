@@ -69,8 +69,12 @@ whole archive or any restore ticket.
 ## Extracting raw Cryptex volumes
 
 `ios extract-cryptex` reads one unmounted 23G90 APFS image with the native
-worker. AppOS uses the original member hash. The unpacked SystemOS hash comes
-from the caller, not the AEA container. The expected file counts and logical
+worker. AppOS uses the original member hash. The unpacked SystemOS SHA-256
+`d25e57ed80c689ddc2ccc5d00be36745af6bd7accf54bc1eb98513c5eef43963`
+was computed from 5,253,365,760 bytes after unpacking the verified 23G90 AEA
+with [ipsw v3.1.758](https://github.com/blacktop/ipsw/releases/tag/v3.1.758).
+Both pins are mandatory. An optional caller digest cannot override them.
+The expected file counts and logical
 byte totals come from the [23G90 handoff](../handoff-20261206-native-ios.md).
 These totals catch partial listings; they do not authenticate the source.
 
@@ -89,6 +93,11 @@ Set `SINAPIS_TEST_APFS_HELPER`, `SINAPIS_TEST_APPOS` and
 `TestCryptexAppOS` tests in `internal/nativeios`. All writes go to temporary
 copies. The tests cover concurrent publication, merging, offline installation
 and verification after reopening the scratch volume read-only.
+With the same helper, `SINAPIS_TEST_SYSTEMOS` selects an unpacked raw volume
+for `TestCryptexSystemOSLayout`. The test verifies the image digest and the
+complete install layout, including the two-hop libstdc++ link, without
+materializing the file tree. Alias resolution is bounded at 32 hops and must
+end at a file or subtree supplied by the manifest.
 
 ## Binding to a restored task
 
