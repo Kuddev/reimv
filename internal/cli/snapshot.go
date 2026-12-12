@@ -109,6 +109,15 @@ func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) er
 	root := flags.String("data-dir", "", "资料库与 daemon 数据目录")
 	noStart := flags.Bool("no-start", false, "只连接已有 daemon，不自动启动")
 	directory := flags.String("directory", "", "已停止的设备目录")
+	var cid uint32
+	flags.Func("cid", "macOS 模板或克隆的目标 vsock CID，默认沿用源清单", func(value string) error {
+		n, err := strconv.ParseUint(value, 10, 32)
+		if err != nil || n < 3 || n >= 1<<32-1 || sub != "clone" && sub != "pack" {
+			return errors.New("clone 或 pack 的 CID 必须介于 3 和 4294967294")
+		}
+		cid = uint32(n)
+		return nil
+	})
 	target := flags.String("target", "", "同卷的新克隆或压缩模板目录")
 	codec := flags.String("compression", "", "pack 的基盘压缩方式：zstd（默认）或 zlib")
 	live := flags.Bool("live", false, "要求使用正在运行或已暂停设备的 QMP 热快照")
@@ -130,7 +139,7 @@ func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) er
 		}
 		var reset vm.SnapshotRecord
 		var err error
-		opts := vm.SnapshotOptions{RuntimeDir: *runtimeDir}
+		opts := vm.SnapshotOptions{RuntimeDir: *runtimeDir, TargetCID: cid}
 		if sub == "pack" {
 			reset, err = vm.PackSnapshot(ctx, *directory, *name, *target, *codec, opts)
 		} else {

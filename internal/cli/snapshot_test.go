@@ -32,6 +32,9 @@ func TestSnapshotPackRequiresExplicitOfflineTarget(t *testing.T) {
 	}{
 		{[]string{"pack", "--name", "base", "--target", "clone"}, "用法"},
 		{[]string{"pack", "--name", "base", "--directory", "source", "--target", "clone", "--live"}, "用法"},
+		{[]string{"clone", "--cid", "4294967295"}, "CID"},
+		{[]string{"pack", "--cid", "0"}, "CID"},
+		{[]string{"create", "--cid", "42"}, "CID"},
 		{[]string{"clone", "--compression", "zstd"}, "仅用于 pack"},
 		{[]string{"pack", "--name", "base", "--directory", "source", "--target", "clone", "--compression", "zstd,extra"}, "仅支持 zstd 或 zlib"},
 	} {
