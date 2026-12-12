@@ -45,7 +45,16 @@ func (m *Manager) FirstBoot(ctx context.Context, id string, start bool) (BootWat
 	return w, nil
 }
 
+// A clean QMP quit after a guest panic is still a failed boot.
+func (p *process) markMigrationFailure() {
+	p.record.State = "failed"
+	p.record.Detail = "首次数据迁移 SpringBoard.migrator 挂起，请检查任务日志和 engine.log"
+}
+
 func (m *Manager) stopMigration(ctx context.Context, id string, p *process) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	if m.active[id] != p || p.bootLog == nil || !p.control.TryLock() {
 		m.mu.Unlock()
@@ -55,6 +64,12 @@ func (m *Manager) stopMigration(ctx context.Context, id string, p *process) erro
 	select {
 	case <-p.done:
 		err := m.interruptReclaim(ctx, p)
+		if err == nil {
+			p.markMigrationFailure()
+			if m.OnState != nil {
+				m.OnState(p.record)
+			}
+		}
 		m.mu.Unlock()
 		return err
 	default:
@@ -64,6 +79,7 @@ func (m *Manager) stopMigration(ctx context.Context, id string, p *process) erro
 		return errors.New("迁移进程已离开运行状态")
 	}
 	p.recovering = true
+	p.migrationPanic = true
 	m.mu.Unlock()
 	defer func() { m.mu.Lock(); p.recovering = false; m.mu.Unlock() }()
 	// Give the agent or ACPI a chance to shut down. A panicked kernel may

@@ -18,18 +18,19 @@ import (
 )
 
 type process struct {
-	control    sync.Mutex
-	record     vm.Record
-	command    *exec.Cmd
-	done       chan struct{}
-	qmp        string
-	channels   *nativeChannels
-	readiness  *readyCheck
-	restoring  bool
-	cancelTrim func()
-	reclaim    *diskReclaim
-	bootLog    os.FileInfo
-	recovering bool
+	control        sync.Mutex
+	record         vm.Record
+	command        *exec.Cmd
+	done           chan struct{}
+	qmp            string
+	channels       *nativeChannels
+	readiness      *readyCheck
+	restoring      bool
+	cancelTrim     func()
+	reclaim        *diskReclaim
+	bootLog        os.FileInfo
+	recovering     bool
+	migrationPanic bool
 }
 type Manager struct {
 	Admission          *scheduler.Admission
@@ -299,17 +300,19 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 		p.record.State = "stopped"
 		p.record.GuestReady = false
 		p.record.Accelerator = ""
+		p.record.MemoryBudget = vm.MemoryBudget{}
 		p.record.Detail = "引擎进程已退出"
 		if err != nil {
 			p.record.State = "failed"
 			p.record.Detail = err.Error()
 		}
+		if p.migrationPanic {
+			p.markMigrationFailure()
+		}
 		if m.OnState != nil {
 			m.OnState(p.record)
 		}
-		if !p.recovering {
-			m.scheduleReclaim(p, vm.CompactAfterStop)
-		}
+		m.scheduleReclaim(p, vm.CompactAfterStop)
 		close(p.done)
 	}()
 	return p.record, nil

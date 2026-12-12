@@ -59,6 +59,10 @@ exit 2
 	if err == nil || !strings.Contains(err.Error(), "2 次自动重试") {
 		t.Fatal(err)
 	}
+	records, err := m.List()
+	if err != nil || len(records) != 1 || records[0].State != "failed" || !strings.Contains(records[0].Detail, "SpringBoard.migrator") || records[0].MemoryBudget != (vm.MemoryBudget{}) {
+		t.Fatal("stale daemon state after panic", records, err)
+	}
 	log, err := m.Log(s.ID)
 	if err != nil || strings.Count(string(log), panicLine) != 3 {
 		t.Fatal(err, string(log))
