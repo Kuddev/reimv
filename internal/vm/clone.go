@@ -78,6 +78,11 @@ func (id GuestProfileID) CheckTemplateClone(dir, taskID string, virtualBytes int
 	if err != nil {
 		return err
 	}
+	if reset.BootSHA256 != "" {
+		if _, hash, err := readBootAttachments(dir, base); err != nil || hash != reset.BootSHA256 {
+			return errors.New("模板克隆的引导清单不匹配")
+		}
+	}
 	if base.Name != PackedBase || base.VirtualBytes != virtualBytes {
 		return errors.New("模板克隆的共享基盘与重置点不符")
 	}
@@ -172,6 +177,20 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 	if efi != (rec.EFIVarsSHA256 != "") || opts.Profile != "" && opts.Profile != profile {
 		return empty, errors.New("快照与克隆客体类型不符")
 	}
+	var attachments *bootAttachments
+	if efi {
+		var hash string
+		attachments, hash, err = readBootAttachments(src, base)
+		if err != nil {
+			return empty, err
+		}
+		if rec.BootSHA256 != "" && hash != rec.BootSHA256 {
+			return empty, errors.New("快照的引导附件已更换")
+		}
+	}
+	if opts.TargetCID != 0 && (attachments == nil || opts.TargetCID < 3 || opts.TargetCID == ^uint32(0)) {
+		return empty, errors.New("目标 CID 需要有效的 macOS agent 引导清单")
+	}
 	files := make(map[string]string)
 	for _, file := range profile.StaticBootFiles() {
 		files[file] = src
@@ -241,9 +260,10 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 	if err != nil {
 		return empty, err
 	}
+	links := []string{CloneBase, base.Name}
 	defer func() {
 		if stage != "" {
-			err = errors.Join(err, removeDiskTree(stage, CloneBase, base.Name))
+			err = errors.Join(err, removeDiskTree(stage, links...))
 		}
 	}()
 	for _, p := range parents {
@@ -286,6 +306,11 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 		}
 		if want := rec.bootDigest(file); want != "" && digest != want {
 			return empty, fmt.Errorf("快照启动文件 %s 校验失败", file)
+		}
+	}
+	if attachments != nil {
+		if err := attachments.clone(ctx, src, stage, opts.TargetCID, &links); err != nil {
+			return empty, err
 		}
 	}
 	reset, err := CreateSnapshot(ctx, stage, "clean", opts.SnapshotOptions)

@@ -37,6 +37,7 @@ type SnapshotRecord struct {
 	BaseDiskBytes int64          `json:"base_disk_bytes"`
 	OverlayBytes  int64          `json:"overlay_bytes"`
 	OverlaySHA256 string         `json:"overlay_sha256"`
+	BootSHA256    string         `json:"boot_manifest_sha256,omitempty"`
 	EFIVarsSHA256 string         `json:"efi_vars_sha256,omitempty"`
 	HasNVRAM      bool           `json:"has_nvram"`
 	HasSEPStorage bool           `json:"has_sep_storage"`
@@ -46,6 +47,7 @@ type SnapshotRecord struct {
 
 type SnapshotOptions struct {
 	Profile    GuestProfileID
+	TargetCID  uint32 // Optional new agent identity for a clone or packed template.
 	RuntimeDir string
 	QEMUImg    string
 }
@@ -183,8 +185,12 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 		return rec, fmt.Errorf("复制 Disk.qcow2 快照失败：%w", err)
 	}
 	boot := make(map[string]string)
-	var varsHash string
+	var varsHash, bootHash string
 	if efi {
+		_, bootHash, err = readBootAttachments(absDir, base)
+		if err != nil {
+			return rec, err
+		}
 		n, digest, err := copyFileHashed(ctx, filepath.Join(absDir, ARM64EFIVars), filepath.Join(tmpDir, ARM64EFIVars))
 		if err != nil {
 			return rec, err
@@ -223,7 +229,7 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 		BaseDiskBytes: base.VirtualBytes,
 		OverlayBytes:  overlayBytes,
 		OverlaySHA256: overlayHash,
-		EFIVarsSHA256: varsHash,
+		EFIVarsSHA256: varsHash, BootSHA256: bootHash,
 		HasNVRAM:      boot["nvram.bin"] != "",
 		HasSEPStorage: boot["SEPStorage"] != "",
 		HasGfxRes:     boot["gfx-res"] != "",
@@ -339,6 +345,11 @@ func restoreSnapshot(ctx context.Context, vmDir, name string, expected GuestProf
 	if base.VirtualBytes <= 0 || base.VirtualBytes != rec.BaseDiskBytes {
 		return rec, errors.New("快照原始基线磁盘大小不符")
 	}
+	if rec.BootSHA256 != "" {
+		if _, hash, err := readBootAttachments(absDir, base); err != nil || hash != rec.BootSHA256 {
+			return rec, errors.New("冷快照引导清单不匹配")
+		}
+	}
 	err = restoreColdFiles(ctx, absDir, rec, metaBytes)
 	rec.Profile = snapshotProfile(rec.EFIVarsSHA256 != "")
 	return rec, err
@@ -423,6 +434,11 @@ func (r SnapshotRecord) validCold(name string) bool {
 		return false
 	}
 	efi := r.EFIVarsSHA256 != ""
+	if r.BootSHA256 != "" {
+		if _, err := hex.DecodeString(r.BootSHA256); err != nil || !efi || len(r.BootSHA256) != 64 {
+			return false
+		}
+	}
 	if _, err := hex.DecodeString(r.EFIVarsSHA256); err != nil {
 		return false
 	}
