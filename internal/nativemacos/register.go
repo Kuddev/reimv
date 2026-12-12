@@ -15,7 +15,7 @@ import (
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
-const bootFile = "sinapis-boot.json"
+const bootFile = vm.BootManifestFile
 
 type preparedRegistry interface {
 	CreatePrepared(context.Context, vm.Spec, vm.PublishBundle) (vm.Spec, error)
@@ -29,7 +29,7 @@ func (d Driver) registerBundle(ctx context.Context, r provision.Record) (string,
 		return "", err
 	}
 	var m macReceipt
-	if err := json.Unmarshal(r.MacReceipt, &m); err != nil || m.Binding != m.Boot.binding(r.Task.ID, in, p) || len(m.Boot.Files) == 0 {
+	if err := json.Unmarshal(r.MacReceipt, &m); err != nil || m.Boot.Agent.ValidateVSock(p.Spec.CID) != nil || m.Binding != m.Boot.binding(r.Task.ID, in, p) || len(m.Boot.Files) == 0 {
 		return "", errors.New("macOS 引导回执与任务、固件或输入不匹配")
 	}
 	s := p.Spec
