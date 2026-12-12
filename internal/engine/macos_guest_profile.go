@@ -63,6 +63,7 @@ func macOSGuestProfile(spec vm.Spec) (GuestProfile, error) {
 			}
 			if !headless {
 				boot.machineOptions += ",memory-backend=ram0"
+				boot.displayEnv = []string{"SINAPIS_VIRTIO_SCANOUT=1"}
 				boot.afterRoot = append(boot.afterRoot,
 					"-device", "virtio-gpu-pci",
 					"-device", "virtio-keyboard-pci",
@@ -79,6 +80,6 @@ func genericARM64Environment() []string {
 	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
 		key = strings.ToUpper(key)
-		return strings.HasPrefix(key, "VPHONE_") || strings.HasPrefix(key, "REIMS_VGPU_") || key == "QEMU_TLB_UNSYNCED"
+		return key == "SINAPIS_VIRTIO_SCANOUT" || strings.HasPrefix(key, "VPHONE_") || strings.HasPrefix(key, "REIMS_VGPU_") || key == "QEMU_TLB_UNSYNCED"
 	})
 }
