@@ -36,7 +36,7 @@ type compactImage struct {
 	} `json:"format-specific"`
 }
 
-func compactCommand(ctx context.Context, dir, tool string, args ...string) ([]byte, error) {
+func imageCommand(ctx context.Context, dir, tool string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, tool, args...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
@@ -53,7 +53,7 @@ func compactCommand(ctx context.Context, dir, tool string, args ...string) ([]by
 	return out, nil
 }
 
-func inspectCompactLayer(ctx context.Context, dir, tool, name string, parent DiskBase) (int64, error) {
+func inspectPrivateLayer(ctx context.Context, dir, tool, name string, parent DiskBase) (int64, error) {
 	path := filepath.Join(dir, name)
 	if err := regularCloneFile(path); err != nil {
 		return 0, err
@@ -61,7 +61,7 @@ func inspectCompactLayer(ctx context.Context, dir, tool, name string, parent Dis
 	if err := CheckPrivateDisk(path); err != nil {
 		return 0, err
 	}
-	out, err := compactCommand(ctx, dir, tool, "info", "--output=json", "-f", "qcow2", name)
+	out, err := imageCommand(ctx, dir, tool, "info", "--output=json", "-f", "qcow2", name)
 	if err != nil {
 		return 0, err
 	}
@@ -72,13 +72,13 @@ func inspectCompactLayer(ctx context.Context, dir, tool, name string, parent Dis
 	if info.Format != "qcow2" || info.Virtual <= 0 || info.Virtual != parent.VirtualBytes ||
 		info.Backing != parent.Name || info.ParentType != parent.Format || info.Allocated <= 0 ||
 		info.Encrypted || info.Dirty || info.Specific.Data.Corrupt || info.Specific.Data.External != "" {
-		return 0, errors.New("写层格式、容量或基盘引用异常，拒绝瘦身")
+		return 0, errors.New("写层格式、容量或基盘引用异常")
 	}
 	// convert copies the visible disk, not internal VM snapshots or bitmaps.
 	if len(info.Snapshots) != 0 || len(info.Specific.Data.Bitmaps) != 0 {
-		return 0, errors.New("写层含内部快照或持久位图，不能无损瘦身")
+		return 0, errors.New("写层含内部快照或持久位图，拒绝离线修改")
 	}
-	_, err = compactCommand(ctx, dir, tool, "check", "-q", "-f", "qcow2", name)
+	_, err = imageCommand(ctx, dir, tool, "check", "-q", "-f", "qcow2", name)
 	return info.Allocated, err
 }
 
@@ -129,7 +129,7 @@ func CompactDisk(ctx context.Context, dir, codec string, opts SnapshotOptions) (
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return result, err
 	}
-	before, err := inspectCompactLayer(ctx, dir, tool, leaf, parent)
+	before, err := inspectPrivateLayer(ctx, dir, tool, leaf, parent)
 	if err != nil {
 		return result, err
 	}
@@ -146,14 +146,14 @@ func CompactDisk(ctx context.Context, dir, codec string, opts SnapshotOptions) (
 	if codec != "sparse" {
 		args = append(args, "-c", "-o", "compression_type="+codec)
 	}
-	if _, err := compactCommand(ctx, dir, tool, append(args, leaf, name)...); err != nil {
+	if _, err := imageCommand(ctx, dir, tool, append(args, leaf, name)...); err != nil {
 		return result, err
 	}
-	after, err := inspectCompactLayer(ctx, dir, tool, name, parent)
+	after, err := inspectPrivateLayer(ctx, dir, tool, name, parent)
 	if err != nil {
 		return result, err
 	}
-	if _, err := compactCommand(ctx, dir, tool, "compare", "-q", "-f", "qcow2", "-F", "qcow2", leaf, name); err != nil {
+	if _, err := imageCommand(ctx, dir, tool, "compare", "-q", "-f", "qcow2", "-F", "qcow2", leaf, name); err != nil {
 		return result, err
 	}
 	if after >= before {
