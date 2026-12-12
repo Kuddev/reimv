@@ -27,6 +27,7 @@ type process struct {
 	readiness  *readyCheck
 	restoring  bool
 	cancelTrim func()
+	reclaim    *diskReclaim
 }
 type Manager struct {
 	Admission          *scheduler.Admission
@@ -35,6 +36,7 @@ type Manager struct {
 	mu                 sync.Mutex
 	library            vm.Library
 	active             map[string]*process
+	reclaiming         sync.Mutex
 }
 
 func NewManager(root string) *Manager {
@@ -115,8 +117,13 @@ func (m *Manager) start(ctx context.Context, id string, force bool, warmTag stri
 		return vm.Record{}, err
 	}
 	id = spec.ID
-	if p, ok := m.active[id]; ok && p.record.State != "stopped" && p.record.State != "failed" {
-		return p.record, errors.New("这台设备的引擎已经启动")
+	if p := m.active[id]; p != nil {
+		if p.record.State != "stopped" && p.record.State != "failed" {
+			return p.record, errors.New("这台设备的引擎已经启动")
+		}
+		if err := m.interruptReclaim(ctx, p); err != nil {
+			return vm.Record{}, err
+		}
 	}
 	if err := engine.Validate(spec); err != nil {
 		return vm.Record{}, err
@@ -263,6 +270,7 @@ func (m *Manager) start(ctx context.Context, id string, force bool, warmTag stri
 		if m.OnState != nil {
 			m.OnState(p.record)
 		}
+		m.scheduleReclaim(p, vm.CompactAfterStop)
 		close(p.done)
 	}()
 	return p.record, nil

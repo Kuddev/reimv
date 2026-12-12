@@ -28,6 +28,12 @@ func (m *Manager) Snapshot(ctx context.Context, request uiapi.Request) (any, err
 		profile = vm.IOSARM64
 	}
 	stopped := p == nil || p.record.State == "stopped" || p.record.State == "failed"
+	if stopped && p != nil && request.Action != "snapshot.list" {
+		if err := m.interruptReclaim(ctx, p); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+	}
 	if request.Action == "vm.compact" {
 		m.mu.Unlock()
 		if !stopped || request.SnapshotLive {
