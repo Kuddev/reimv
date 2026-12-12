@@ -32,9 +32,15 @@ static inline void sinapis_d3d11_close_slot(SinapisD3D11Slot *s)
 }
 #endif
 
+typedef struct SinapisUploadRows {
+    uint32_t first, end;
+} SinapisUploadRows;
+
 typedef struct SinapisD3D11 {
     char *digest;
     uint32_t conflicts;
+    uint32_t width, height;
+    SinapisUploadRows pending[SINAPIS_FRAME_SLOTS];
     uint64_t keys[SINAPIS_FRAME_SLOTS];
 #ifdef _WIN32
     bool initialized;
@@ -44,6 +50,22 @@ typedef struct SinapisD3D11 {
     SinapisD3D11Slot slots[SINAPIS_FRAME_SLOTS];
 #endif
 } SinapisD3D11;
+
+/* Each texture lags by a different set of frames. A CPU-only publication
+ * (e.g. a keyed mutex timeout) must still contribute damage to every slot. */
+static inline void sinapis_d3d11_damage(SinapisD3D11 *d, uint32_t first, uint32_t end)
+{
+    for (unsigned i = 0; i < SINAPIS_FRAME_SLOTS; i++) {
+        SinapisUploadRows *p = &d->pending[i];
+        p->first = p->end ? MIN(p->first, first) : first;
+        p->end = MAX(p->end, end);
+    }
+}
+
+static inline void sinapis_d3d11_invalidate(SinapisD3D11 *d, unsigned i)
+{
+    d->pending[i] = (SinapisUploadRows){ 0, d->height };
+}
 
 static inline char *sinapis_d3d11_name(const char *digest, unsigned slot)
 {
@@ -139,6 +161,9 @@ static inline void sinapis_d3d11_create_slot(SinapisD3D11 *d, unsigned i,
 static inline void sinapis_d3d11_init(SinapisD3D11 *d, uint32_t width, uint32_t height)
 {
     d->initialized = true;
+    d->width = width;
+    d->height = height;
+    sinapis_d3d11_damage(d, 0, height);
     d->module = LoadLibraryExW(L"d3d11.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!d->module) {
         return;
@@ -170,7 +195,9 @@ static inline void sinapis_d3d11_init(SinapisD3D11 *d, uint32_t width, uint32_t 
 static inline bool sinapis_d3d11_upload(SinapisD3D11 *d, unsigned i, uint64_t seq,
                                         const uint8_t *pixels, uint32_t stride)
 {
-    if (!seq || !d->slots[i].handle || d->slots[i].disabled) {
+    SinapisUploadRows rows = d->pending[i];
+    if (!seq || !d->slots[i].handle || d->slots[i].disabled ||
+        rows.first >= rows.end || rows.end > d->height) {
         return false;
     }
     IDXGIKeyedMutex *mutex = d->slots[i].mutex;
@@ -182,7 +209,10 @@ static inline bool sinapis_d3d11_upload(SinapisD3D11 *d, unsigned i, uint64_t se
     }
     ID3D11DeviceContext *ctx = d->context;
     ID3D11Resource *dst = (ID3D11Resource *)d->slots[i].texture;
-    ctx->lpVtbl->UpdateSubresource(ctx, dst, 0, NULL, pixels, stride, 0);
+    const D3D11_BOX box = { 0, rows.first, 0, d->width, rows.end, 1 };
+    bool full = !rows.first && rows.end == d->height;
+    ctx->lpVtbl->UpdateSubresource(ctx, dst, 0, full ? NULL : &box,
+                                  pixels + (size_t)rows.first * stride, stride, 0);
     ctx->lpVtbl->Flush(ctx);
     bool valid = d->device->lpVtbl->GetDeviceRemovedReason(d->device) == S_OK;
     hr = mutex->lpVtbl->ReleaseSync(mutex, valid ? seq : 0);
@@ -191,6 +221,7 @@ static inline bool sinapis_d3d11_upload(SinapisD3D11 *d, unsigned i, uint64_t se
         return false;
     }
     d->keys[i] = seq;
+    d->pending[i] = (SinapisUploadRows){0};
     return true;
 }
 #endif

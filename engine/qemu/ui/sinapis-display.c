@@ -343,6 +343,7 @@ void sinapis_display_convert(SinapisFrameWrite *w, const uint8_t *pixels, size_t
      * but not seq. Predict exactly the value sinapis_frame_commit will use. */
     uint64_t seq = atomic_load_explicit(&w->frames->seq, memory_order_relaxed) + 1;
     uint8_t *out = slot_pixels(w, w->slot);
+    sinapis_d3d11_damage(d, w->first, w->end);
     if (sinapis_d3d11_upload(d, w->slot, seq, out, w->stride)) {
         w->frames->slots[w->slot].reserved2 = SINAPIS_FRAME_D3D11;
     }
@@ -367,6 +368,13 @@ void sinapis_display_finish(int id, SinapisFrameWrite *w, bool present)
         qapi_event_send_sinapis_frame(id, atomic_load_explicit(&f->seq, memory_order_acquire), now);
     } else {
         /* Conversion may have replaced an older, now unleased sequence. */
+#ifdef _WIN32
+        if (w->shared && w->end) {
+            /* The next dirty range is relative to the last publication,
+             * not to the image already submitted by the cancelled job. */
+            sinapis_d3d11_invalidate(w->shared, slot);
+        }
+#endif
         f->slots[slot].seq = 0;
         atomic_store_explicit(&f->slots[slot].state, 0, memory_order_release);
     }
