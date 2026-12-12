@@ -141,10 +141,7 @@ func (m *Model) deviceDetail(c ui.C) {
 		case "snapshots":
 			m.snapshotsPanel(c, device)
 		case "storage":
-			m.panel(c, func() {
-				m.property(c, "磁盘", m.resourceValue(device.Resources.DiskGiB, "GB"))
-				m.pathPicker(c, "位置", &device.Directory, false)
-			})
+			m.panel(c, func() { m.storagePanel(c, device) })
 		case "network":
 			m.panel(c, func() { m.property(c, "网络", known(device.Network)); m.property(c, "IP 地址", known(device.IP)) })
 		case "ai":

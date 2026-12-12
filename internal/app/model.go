@@ -47,6 +47,9 @@ type wizard struct {
 // Model is written only by the window thread. Workers exchange immutable values
 // through the bounded inbox; progress is coalesced independently of final results.
 type Model struct {
+	disk                       diskFeedback
+	privateBytes               int64
+	privateKnown               bool
 	doctorUI                   doctorViewState
 	canvas                     *gfx.Canvas
 	operationStarted           time.Duration
@@ -306,6 +309,9 @@ func (m *Model) run(request uiapi.Request) {
 	op := m.operation
 	m.lastRequest = request
 	m.operationStarted = m.now
+	if request.Action == "vm.compact" || (request.Action == "start" && request.ID == m.disk.deviceID) {
+		m.disk = diskFeedback{}
+	}
 	if request.Action == "install" {
 		m.installation = installFeedback{deviceID: request.ID, path: request.Path, name: dropFilename(request.Path), stage: "检查 IPA", active: true, launch: request.Launch, operation: op}
 	}
@@ -508,6 +514,9 @@ func (m *Model) accept(msg message) {
 	}
 	if msg.observation {
 		return
+	}
+	if e.Finished && msg.operation != 0 && m.lastRequest.Action == "vm.compact" {
+		m.acceptCompact(&e)
 	}
 	if e.Stage != "" {
 		m.status = e.Stage
