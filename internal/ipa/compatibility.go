@@ -1,0 +1,154 @@
+package ipa
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+var (
+	ErrMinimumOS  = errors.New("MinimumOSVersion 不兼容")
+	ErrCapability = errors.New("UIRequiredDeviceCapabilities 冲突")
+)
+
+// Device contains facts reported by the running guest. A missing capability
+// is unknown, while a false capability is explicitly unavailable.
+type Device struct {
+	Version      string
+	Capabilities map[string]bool
+}
+
+func capabilities(value any) (map[string]bool, error) {
+	invalid := errors.New("UIRequiredDeviceCapabilities 必须是能力名称数组或布尔值字典")
+	var result map[string]bool
+	switch v := value.(type) {
+	case nil:
+		return nil, nil
+	case []any:
+		result = make(map[string]bool, len(v))
+		for _, item := range v {
+			name, ok := item.(string)
+			if !ok {
+				return nil, invalid
+			}
+			result[name] = true
+		}
+	case map[string]any:
+		result = make(map[string]bool, len(v))
+		for name, item := range v {
+			want, ok := item.(bool)
+			if !ok {
+				return nil, invalid
+			}
+			result[name] = want
+		}
+	default:
+		return nil, invalid
+	}
+	for name := range result {
+		if name == "" || len(name) > 128 || strings.ContainsAny(name, " \t\r\n\x00") {
+			return nil, invalid
+		}
+	}
+	return result, nil
+}
+
+func versionParts(v string) ([4]uint32, error) {
+	var parts [4]uint32
+	fields := strings.Split(v, ".")
+	if len(fields) <= len(parts) {
+		for i, f := range fields {
+			n, err := strconv.ParseUint(f, 10, 32)
+			if err != nil {
+				return parts, fmt.Errorf("无效版本号 %q", v)
+			}
+			parts[i] = uint32(n)
+		}
+		return parts, nil
+	}
+	return parts, fmt.Errorf("无效版本号 %q", v)
+}
+
+func (b Binary) check(d Device) ([]string, error) {
+	if b.Watch {
+		return nil, nil
+	}
+	var unknown []string
+	for _, key := range slices.Sorted(maps.Keys(b.Required)) {
+		have, known := d.Capabilities[key]
+		if !known {
+			switch key {
+			case "arm64":
+				have, known = true, true
+			case "x86_64", "i386":
+				known = true
+			}
+		}
+		if !known {
+			unknown = append(unknown, key)
+		} else if have != b.Required[key] {
+			return nil, fmt.Errorf("%w: %s=%t，设备为 %t", ErrCapability, key, b.Required[key], have)
+		}
+	}
+	// Prefer arm64e only when the device advertises it. An older arm64
+	// slice can have a lower deployment target than the arm64e variant.
+	var selected Slice
+	arm64e, known := d.Capabilities["arm64e"]
+	for _, s := range b.Slices {
+		if s.Platform != 0 && s.Platform != platformIOS {
+			continue
+		}
+		switch s.Arch {
+		case "arm64":
+			if selected.Arch == "" || !arm64e {
+				selected = s
+			}
+		case "arm64e":
+			if arm64e || (!known && selected.Arch == "") {
+				selected = s
+			}
+		}
+	}
+	if selected.Arch == "" {
+		return nil, fmt.Errorf("%w: 设备不支持 arm64e", ErrUnsupportedArch)
+	}
+	if selected.Arch == "arm64e" && !known {
+		unknown = append(unknown, "arm64e")
+	}
+	if d.Version != "" {
+		current, err := versionParts(d.Version)
+		if err != nil {
+			return nil, fmt.Errorf("客体 iOS 版本无效: %w", err)
+		}
+		for _, minimum := range []string{b.MinimumOS, selected.MinimumOS} {
+			if minimum == "" {
+				continue
+			}
+			needed, err := versionParts(minimum)
+			if err != nil {
+				return nil, err
+			}
+			if slices.Compare(needed[:], current[:]) > 0 {
+				return nil, fmt.Errorf("%w: 需要 iOS %s 或更高版本，当前设备为 iOS %s", ErrMinimumOS, minimum, d.Version)
+			}
+		}
+	}
+	return unknown, nil
+}
+
+// CheckDevice reports unknown requirements separately from known conflicts.
+func (i Info) CheckDevice(d Device) ([]string, error) {
+	var unknown []string
+	for _, b := range i.Binaries {
+		keys, err := b.check(d)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", b.Path, err)
+		}
+		unknown = append(unknown, keys...)
+	}
+	slices.Sort(unknown)
+	return slices.Compact(unknown), nil
+}
