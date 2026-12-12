@@ -90,6 +90,15 @@ func CheckInstallPayload(ctx context.Context, directory string, payload InstallP
 	return checkPayloadSources(ctx, directory, payload, apfsHelper)
 }
 
+const systemOSRoot = "/mnt1/System/Cryptexes/OS"
+
+// The early loader looks outside the mounted Cryptex. Keep these relative
+// to the installed System volume, not the ramdisk's /mnt1 mount point.
+var systemDyldAliases = [...]GuestAlias{
+	{Path: "/mnt1/System/Library/Caches/com.apple.dyld", Target: "../../../System/Cryptexes/OS/System/Library/Caches/com.apple.dyld"},
+	{Path: "/mnt1/System/DriverKit/System/Library/dyld", Target: "../../../../System/Cryptexes/OS/System/DriverKit/System/Library/dyld"},
+}
+
 func checkInstallComponents(payload InstallPayload) error {
 	required := []string{
 		"/mnt1/sbin/launchd", "/mnt1/usr/bin/vphoned",
@@ -129,6 +138,20 @@ func checkInstallComponents(payload InstallPayload) error {
 	}
 	if !preboot {
 		return errors.New("prepared CFW payload needs preboot files")
+	}
+	if payload.Build == "23G90" {
+		for _, want := range systemDyldAliases {
+			found := false
+			for _, alias := range payload.Aliases {
+				if alias.Path == want.Path && alias.Target == want.Target {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("missing or incorrect SystemOS dyld alias: %s -> %s", want.Path, want.Target)
+			}
+		}
 	}
 	return nil
 }

@@ -30,6 +30,8 @@ func installFixture(t *testing.T) (string, Inputs, InstallPayload) {
 		"/mnt1/System/Library/xpc/launchd.plist", "/mnt6/restored-volume/usr/standalone/firmware/devicetree.img4",
 		gpu + graphicsDriver, "/mnt1/usr/libexec/seputil", "/mnt1/usr/libexec/launchd_cache_loader", "/mnt1/usr/libexec/mobileactivationd",
 		gpu + "Info.plist", gpu + "_CodeSignature/CodeResources", gpu + graphicsPlugin,
+		systemOSRoot + "/System/Library/Caches/com.apple.dyld/cache",
+		systemOSRoot + "/System/DriverKit/System/Library/dyld/cache",
 	} {
 		source := string(rune('a' + i))
 		data := []byte("synthetic prepared CFW " + source)
@@ -39,6 +41,7 @@ func installFixture(t *testing.T) (string, Inputs, InstallPayload) {
 		hash := sha256.Sum256(data)
 		payload.Files = append(payload.Files, iosbuild.GuestFile{Source: source, Target: target, Bytes: int64(len(data)), Mode: 0755, SHA256: hex.EncodeToString(hash[:])})
 	}
+	payload.Aliases = append(payload.Aliases, systemDyldAliases[:]...)
 	manifest := filepath.Join(root, "payload.json")
 	if err := writeJSON(manifest, payload); err != nil {
 		t.Fatal(err)
@@ -153,6 +156,10 @@ func TestInstallRejectsIncompleteOrConflictingPayloadBeforePinning(t *testing.T)
 		{"missing resource table", func(p *InstallPayload) { p.Files = append(p.Files[:10], p.Files[11:]...) }},
 		{"missing compiler plugin", func(p *InstallPayload) { p.Files = p.Files[:11] }},
 		{"nonexecutable plugin", func(p *InstallPayload) { p.Files[11].Mode = 0644 }},
+		{"missing dyld cache alias", func(p *InstallPayload) { p.Aliases = p.Aliases[1:] }},
+		{"missing DriverKit alias", func(p *InstallPayload) { p.Aliases = p.Aliases[:1] }},
+		{"misdirected dyld alias", func(p *InstallPayload) { p.Aliases[0].Target = "/usr/bin/vphoned" }},
+		{"dangling DriverKit alias", func(p *InstallPayload) { p.Files = p.Files[:13] }},
 		{"directory overlaps file", func(p *InstallPayload) { p.Directories = []GuestDirectory{{Path: p.Files[0].Target}} }},
 		{"alias overlaps file", func(p *InstallPayload) {
 			p.Aliases = []GuestAlias{{Path: p.Files[0].Target, Target: "/usr/bin/vphoned"}}
@@ -193,11 +200,11 @@ func TestInstallAcceptsOrderedDirectoriesAndProvidedAliases(t *testing.T) {
 		{Path: "/mnt1/System/Cryptexes/OS", ReplaceSymlinkTarget: "../Library/Cryptexes/OS"},
 		{Path: "/mnt1/System/Cryptexes/OS/usr"},
 	}
-	payload.Aliases = []GuestAlias{
-		{Path: "/mnt1/test-agent-current", Target: "test-agent"},
-		{Path: "/mnt1/test-agent", Target: "/usr/bin/vphoned"},
-		{Path: "/mnt1/test-services", Target: "usr/libexec"},
-	}
+	payload.Aliases = append(payload.Aliases,
+		GuestAlias{Path: "/mnt1/test-agent-current", Target: "test-agent"},
+		GuestAlias{Path: "/mnt1/test-agent", Target: "/usr/bin/vphoned"},
+		GuestAlias{Path: "/mnt1/test-services", Target: "usr/libexec"},
+	)
 	if err := writeJSON(inputs.GuestInstall.PayloadManifest, payload); err != nil {
 		t.Fatal(err)
 	}

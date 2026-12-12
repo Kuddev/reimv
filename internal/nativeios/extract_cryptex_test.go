@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,10 +82,40 @@ func TestCryptexVolumePreservesGuestNamesModesAndAliases(t *testing.T) {
 	}
 }
 
+func TestCryptexSystemDyldAliases(t *testing.T) {
+	img := cryptexFixtureReader{newMemAPFSVolume(), map[string][]iosbuild.RemoteFile{}}
+	for _, dir := range []string{"/System", "/System/Library", "/System/Library/Caches",
+		"/System/Library/Caches/com.apple.dyld", "/System/DriverKit", "/System/DriverKit/System",
+		"/System/DriverKit/System/Library", "/System/DriverKit/System/Library/dyld"} {
+		img.tree[path.Dir(dir)] = append(img.tree[path.Dir(dir)], iosbuild.RemoteFile{Name: path.Base(dir), Mode: 0040755})
+	}
+	for _, dir := range []string{"/System/Library/Caches/com.apple.dyld", "/System/DriverKit/System/Library/dyld"} {
+		img.tree[dir] = []iosbuild.RemoteFile{{Name: "cache", Mode: 0100644, Size: 1}}
+	}
+	v := cryptexVolume{target: systemOSRoot, files: 2, contentBytes: 2}
+	p := InstallPayload{Directories: []GuestDirectory{{Path: "/mnt1/System/Library/Caches", ReplaceSymlinkTarget: "old"}}}
+	if _, err := v.plan(t.Context(), img, "system", &p, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := addSystemDyldAliases(&p); err != nil || len(p.Aliases) != 2 || len(p.Directories) != 11 || p.Directories[0].ReplaceSymlinkTarget != "old" {
+		t.Fatal(p.Aliases, p.Directories, err)
+	}
+	for _, a := range p.Aliases {
+		if path.Join(path.Dir(a.Path), a.Target) != systemOSRoot+strings.TrimPrefix(a.Path, "/mnt1") ||
+			!slices.ContainsFunc(p.Directories, func(d GuestDirectory) bool { return d.Path == path.Dir(a.Path) }) {
+			t.Fatal(a)
+		}
+	}
+	p.Aliases[0].Target = "other"
+	if err := addSystemDyldAliases(&p); err == nil {
+		t.Fatal("overrode conflicting alias")
+	}
+}
+
 func TestCryptexZstdMembers(t *testing.T) {
 	img := cryptexFixtureReader{newMemAPFSVolume(), map[string][]iosbuild.RemoteFile{}}
 	data := [][]byte{bytes.Repeat([]byte("cache"), 700000), nil, []byte("plain"), bytes.Repeat([]byte("b"), 64<<10)}
-	v := cryptexVolume{target: "/mnt1/System/Cryptexes/OS", files: len(data)}
+	v := cryptexVolume{target: "/mnt1/System/Cryptexes/App", files: len(data)}
 	for i, name := range []string{"cache", "empty", "tiny", "other"} {
 		img.tree["/"] = append(img.tree["/"], iosbuild.RemoteFile{Name: name, Mode: 0100755, Size: uint64(len(data[i]))})
 		img.files["/"+name] = data[i]
@@ -157,7 +189,7 @@ func TestCryptexSystemOSLayout(t *testing.T) {
 	if err := errors.Join(planErr, img.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if len(modes) != 846 || len(p.Aliases) != 2 || len(p.Files) != 2100 {
+	if len(modes) != 846 || len(p.Aliases) != 4 || len(p.Files) != 2100 {
 		t.Fatal(len(modes), len(p.Aliases), len(p.Files))
 	}
 }

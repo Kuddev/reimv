@@ -102,6 +102,7 @@ func TestPayloadDeltaPreparesGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Files = p.Files[:1]
+	p.Aliases = nil
 	base := filepath.Join(dir, "partial.json")
 	if err := writeJSON(base, p); err != nil {
 		t.Fatal(err)

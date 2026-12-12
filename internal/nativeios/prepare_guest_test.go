@@ -132,7 +132,7 @@ func TestPrepareGuestPublishesPinnedFilesAcceptedByInstaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Manifest != o.Output || result.PrebootTarget != "/mnt6/restored-volume/usr/standalone/firmware/devicetree.img4" || result.Files != 12 || result.Bytes == 0 || len(log) != 4 {
+	if result.Manifest != o.Output || result.PrebootTarget != "/mnt6/restored-volume/usr/standalone/firmware/devicetree.img4" || result.Files != 14 || result.Bytes == 0 || len(log) != 4 {
 		t.Fatalf("unexpected result: %+v, logs=%v", result, log)
 	}
 	inputs.GuestInstall.PayloadManifest = result.Manifest
@@ -160,7 +160,7 @@ func TestPrepareGuestPublishesPinnedFilesAcceptedByInstaller(t *testing.T) {
 			t.Fatal("replacement hash is not bound to its original", file)
 		}
 	}
-	for _, file := range payload.Files[:8] {
+	for _, file := range payload.Files[:10] {
 		if strings.HasPrefix(file.Source, "guest-prepared-") {
 			t.Fatal("base payload file was copied into preparation", file)
 		}
@@ -208,7 +208,7 @@ func TestPrepareGuestStreamedAppOS(t *testing.T) {
 	inputs.GuestInstall.PayloadManifest = result.Manifest
 	inputs.APFSHelper = helper
 	payload, _, _, _, err := loadInstall(t.Context(), work, inputs)
-	if err != nil || len(payload.Files) != 1109 || payload.Files[8].APFSPath == "" {
+	if err != nil || len(payload.Files) != 1111 || payload.Files[10].APFSPath == "" {
 		t.Fatal("streamed payload lost during preparation", len(payload.Files), err)
 	}
 	inputs.APFSHelper = ""

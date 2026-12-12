@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -57,7 +58,7 @@ func (o CryptexExtractionOptions) volume() (cryptexVolume, error) {
 		if digest != "" && digest != systemOS23G90SHA256 {
 			return cryptexVolume{}, errors.New("SystemOS SHA-256 与 23G90 已解包 APFS 镜像不符")
 		}
-		return cryptexVolume{"/mnt1/System/Cryptexes/OS", systemOS23G90SHA256, 5253365760, 6372213920, 2100}, nil
+		return cryptexVolume{systemOSRoot, systemOS23G90SHA256, 5253365760, 6372213920, 2100}, nil
 	default:
 		return cryptexVolume{}, errors.New("Cryptex 类型必须为 app 或 system")
 	}
@@ -333,8 +334,36 @@ func (v cryptexVolume) plan(ctx context.Context, img cryptexReader, sourceDir st
 	if len(p.Files)-first != v.files || total != v.contentBytes {
 		return nil, fmt.Errorf("Cryptex 文件集不完整：%d 个文件，%d 字节", len(p.Files)-first, total)
 	}
+	if v.target == systemOSRoot {
+		if err := addSystemDyldAliases(p); err != nil {
+			return nil, err
+		}
+	}
 	if err := checkPayloadLayout(*p); err != nil {
 		return nil, err
 	}
 	return modes, nil
+}
+
+func addSystemDyldAliases(p *InstallPayload) error {
+	for _, want := range systemDyldAliases {
+		parent := path.Dir(want.Path)
+		// Both installers create ancestors recursively. Keep an existing
+		// parent's replacement policy and put new parents before children.
+		i := slices.IndexFunc(p.Directories, func(d GuestDirectory) bool {
+			return d.Path == parent || strings.HasPrefix(d.Path, parent+"/")
+		})
+		if i < 0 {
+			p.Directories = append(p.Directories, GuestDirectory{Path: parent})
+		} else if p.Directories[i].Path != parent {
+			p.Directories = slices.Insert(p.Directories, i, GuestDirectory{Path: parent})
+		}
+		j := slices.IndexFunc(p.Aliases, func(a GuestAlias) bool { return a.Path == want.Path })
+		if j < 0 {
+			p.Aliases = append(p.Aliases, want)
+		} else if p.Aliases[j].Target != want.Target {
+			return fmt.Errorf("SystemOS dyld alias conflicts with existing target: %s", want.Path)
+		}
+	}
+	return nil
 }
