@@ -176,3 +176,36 @@ func TestQEMUCompressedSharedUnmap(t *testing.T) {
 		})
 	}
 }
+
+func TestLinkBootPayload(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "boot.payload")
+	if err := os.WriteFile(path, []byte("boot"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(path)
+	alias := filepath.Join(dir, "another")
+	if err := os.Link(path, alias); err != nil {
+		t.Fatal(err)
+	}
+	if LinkBootPayload(t.TempDir(), path, st) == nil {
+		t.Fatal("sealed external alias")
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		stage := t.TempDir()
+		st, _ = os.Stat(path)
+		if err := LinkBootPayload(stage, path, st); err != nil {
+			t.Fatal(err)
+		}
+		linked, err := os.Stat(filepath.Join(stage, "boot.payload"))
+		if err != nil || !os.SameFile(linked, st) || linked.Mode().Perm()&0222 != 0 {
+			t.Fatal(err)
+		}
+		if err := removeDiskTree(stage, "boot.payload"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -108,7 +108,30 @@ func (p *SharedDiskPlan) NewStage(ctx context.Context) (string, func() error, er
 	if err != nil {
 		return "", nil, err
 	}
-	cleanup := func() error { return removeDiskTree(stage, p.base.Name) }
+	original, err := os.Lstat(stage)
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() error {
+		now, err := os.Lstat(stage)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil || !os.SameFile(original, now) {
+			return errors.New("暂存目录已被替换")
+		}
+		files, err := os.ReadDir(stage)
+		if err != nil {
+			return err
+		}
+		links := []string{p.base.Name}
+		for _, f := range files {
+			if filepath.Ext(f.Name()) == ".payload" {
+				links = append(links, f.Name())
+			}
+		}
+		return removeDiskTree(stage, links...)
+	}
 	if err := p.populate(ctx, stage); err != nil {
 		return "", nil, errors.Join(err, cleanup())
 	}
@@ -146,4 +169,24 @@ func (p *SharedDiskPlan) populate(ctx context.Context, stage string) error {
 		return err
 	}
 	return RequireOverlay(stage)
+}
+
+// LinkBootPayload seals only a private, verified cache entry or an already
+// read-only shared one. NewStage cleanup unlinks these names safely on Windows.
+func LinkBootPayload(stage, src string, verified os.FileInfo) error {
+	if verified == nil || !verified.Mode().IsRegular() || filepath.Ext(src) != ".payload" {
+		return errors.New("引导载荷必须是已验证的普通文件")
+	}
+	dst := filepath.Join(stage, filepath.Base(src))
+	if err := os.Link(src, dst); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dst)
+	if err != nil || !os.SameFile(verified, info) {
+		return errors.Join(errors.New("引导载荷已被替换"), removeBackingLink(dst))
+	}
+	if err := sealBacking(dst, verified); err != nil {
+		return errors.Join(err, removeBackingLink(dst))
+	}
+	return nil
 }
