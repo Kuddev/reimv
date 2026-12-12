@@ -241,7 +241,12 @@ sinapis ios stage-graphics --image /data/work/094-39278-029.dmg \
 
 命令检查两份来源的长度、SHA-256 和四个指定文件的内容，在新建的 `graphics-*`
 目录中输出驱动包和 `graphics.json`。插件已放入包根目录，加入插件后仍需本地签名。
-请在副本上签名，保留原始输出供复核。来源摘要见[图形驱动](../../docs/arch/native-guest-preparation.md#staging-the-graphics-driver)。
+来源摘要见[图形驱动](../../docs/arch/native-guest-preparation.md#staging-the-graphics-driver)。
+
+加上 `--signer /opt/sinapis/rcodesign` 使用 rcodesign 0.29.0 生成独立的 ad-hoc
+开发签名副本及基础清单。可同时加 `--payload /data/work/cfw/both.json` 合并已有
+Cryptex；此时 `--directory` 须为该清单的父目录。返回的 `manifest` 保留原文件
+引用，新增四份签名包文件。后续仍需加入其它已准备的启动组件。
 
 ### 补齐已提取的 iOS 26.6.2 文件集
 

@@ -24,6 +24,7 @@ const (
 
 type GraphicsOptions struct {
 	Image, Helper, Resources, Directory string
+	Signer, BaseManifest                string
 }
 
 // GraphicsStage describes local signing inputs, not a signed install payload.
@@ -34,6 +35,8 @@ type GraphicsStage struct {
 	ResourcesSHA256 string            `json:"resources_sha256"`
 	Hashes          map[string]string `json:"input_sha256"`
 	Bytes           int64             `json:"bytes"`
+	SignedBundle    string            `json:"signed_bundle,omitempty"`
+	Manifest        string            `json:"manifest,omitempty"`
 }
 
 type graphicsMember struct {
@@ -97,6 +100,16 @@ func (s graphicsSource) stage(ctx context.Context, o GraphicsOptions, open func(
 			return empty, errors.New("graphics staging requires absolute paths")
 		}
 	}
+	if o.BaseManifest != "" && o.Signer == "" {
+		return empty, errors.New("adding graphics to a payload requires a local signer")
+	}
+	if o.Signer != "" && !absolute(o.Signer) {
+		return empty, errors.New("graphics signer must be an absolute path")
+	}
+	payload, err := readBulkManifest(o.Directory, o.BaseManifest)
+	if err != nil {
+		return empty, err
+	}
 	if err := s.resources.verify(ctx, o.Resources); err != nil {
 		return empty, err
 	}
@@ -143,11 +156,26 @@ func (s graphicsSource) stage(ctx context.Context, o GraphicsOptions, open func(
 	if err := errors.Join(err, img.Close()); err != nil {
 		return empty, err
 	}
+	if o.Signer != "" {
+		result.SignedBundle, err = signGraphics(ctx, dir, o.Signer, result.Bundle)
+		if err != nil {
+			return empty, err
+		}
+		if err := addGraphics(ctx, &payload, o.Directory, result.SignedBundle, o.Helper, signedGraphicsFiles()); err != nil {
+			return empty, err
+		}
+		result.Manifest = dir + ".json"
+	}
 	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
 	if err := writeJSON(filepath.Join(dir, "graphics.json"), result); err != nil {
 		return empty, err
+	}
+	if result.Manifest != "" {
+		if err := publishBulkManifest(ctx, dir, result.Manifest, payload); err != nil {
+			return empty, err
+		}
 	}
 	done = true
 	return result, nil

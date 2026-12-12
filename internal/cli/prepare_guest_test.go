@@ -52,6 +52,9 @@ func TestStageGraphicsCLI(t *testing.T) {
 	if err := run(append(args, "--resources", "resources.zip")...); err == nil || !strings.Contains(err.Error(), "VPhone-2.17.1.zip") || out.Len() != 0 {
 		t.Fatal(out.String(), err)
 	}
+	if err := run(append(args, "--resources", "resources.zip", "--payload", "base.json")...); err == nil || !strings.Contains(err.Error(), "signer") {
+		t.Fatal("accepted an unsigned payload addition", err)
+	}
 }
 
 func TestCaptureOriginalsCLI(t *testing.T) {

@@ -138,4 +138,63 @@ func TestStageGraphicsRealVolume(t *testing.T) {
 	if err != nil || result.Bytes != 612940 || len(result.Hashes) != 4 {
 		t.Fatal(result, err)
 	}
+	if signer := os.Getenv("SINAPIS_TEST_RCODESIGN"); signer != "" {
+		o.Signer = signer
+		signed, err := StageGraphics(t.Context(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := readBulkManifest(o.Directory, signed.Manifest)
+		if err != nil || len(p.Files) != 4 || len(p.Directories) != 2 || signed.SignedBundle == signed.Bundle {
+			t.Fatal(signed, err)
+		}
+		if err := checkPayloadSources(t.Context(), o.Directory, p, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestGraphicsPayloadVerifiesFinalFilesAndPreservesBase(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	bundle := filepath.Join(dir, "graphics-fixture", "signed", graphicsDriver+".bundle")
+	files := signedGraphicsFiles()
+	for i, f := range files {
+		data := []byte("signed " + f.name)
+		hash := sha256.Sum256(data)
+		files[i].sum, files[i].size = hex.EncodeToString(hash[:]), int64(len(data))
+		write(t, filepath.Join(bundle, filepath.FromSlash(f.name)), data)
+	}
+	base, err := readBulkManifest(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := addGraphics(ctx, &base, dir, bundle, "", files); err != nil {
+		t.Fatal(err)
+	}
+	if len(base.Files) != 4 || base.Files[1].Mode != 0755 || base.Files[3].Mode != 0755 || base.Files[2].Mode != 0644 {
+		t.Fatal(base)
+	}
+	stage := filepath.Dir(bundle)
+	out := filepath.Join(dir, "graphics.json")
+	if err := publishBulkManifest(ctx, stage, out, base); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishBulkManifest(ctx, stage, out, InstallPayload{}); err == nil {
+		t.Fatal("overwrote published payload")
+	}
+	again, err := readBulkManifest(dir, out)
+	if err != nil || len(again.Files) != 4 {
+		t.Fatal(again, err)
+	}
+	if err := addGraphics(ctx, &again, dir, bundle, "", files); err == nil {
+		t.Fatal("duplicate graphics paths accepted")
+	}
+	if _, err := readBulkManifest(stage, out); err == nil {
+		t.Fatal("unrelated payload directory accepted")
+	}
+	write(t, filepath.Join(bundle, graphicsPlugin), []byte("broken "+graphicsPlugin))
+	var invalid InstallPayload
+	if err := addGraphics(ctx, &invalid, dir, bundle, "", files); err == nil {
+		t.Fatal("changed plugin accepted")
+	}
 }

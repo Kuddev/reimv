@@ -95,23 +95,9 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 		return empty, errors.New("Cryptex 输出必须为新文件")
 	}
 	dir := filepath.Dir(o.Output)
-	pins := cryptex23G90()
-	p := InstallPayload{Schema: 1, Model: pins.Model, Version: pins.Version, Build: pins.Build}
-	if o.BaseManifest != "" {
-		if !absolute(o.BaseManifest) || filepath.Dir(o.BaseManifest) != dir {
-			return empty, errors.New("Cryptex 输出必须与基础清单位于同一目录")
-		}
-		var base InstallPayload
-		if err := readJSONLimit(o.BaseManifest, &base, 32<<20); err != nil {
-			return empty, err
-		}
-		if base.Schema != p.Schema || base.Model != p.Model || base.Version != p.Version || base.Build != p.Build {
-			return empty, errors.New("基础清单与 iPhone17,3 23G90 不匹配")
-		}
-		if err := checkPayloadLayout(base); err != nil {
-			return empty, err
-		}
-		p = base
+	p, err := readBulkManifest(dir, o.BaseManifest)
+	if err != nil {
+		return empty, err
 	}
 	if err := v.verify(ctx, o.Image); err != nil {
 		return empty, err
@@ -173,18 +159,7 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 	}{v.digest, modes}); err != nil {
 		return empty, err
 	}
-	manifest := filepath.Join(stage, ".bulk.json")
-	if err := writeJSON(manifest, p); err != nil {
-		return empty, err
-	}
-	defer os.Remove(manifest)
-	if info, err := os.Stat(manifest); err != nil || info.Size() > 32<<20 {
-		return empty, errors.New("生成的 Cryptex 清单不可读或超过 32 MiB")
-	}
-	if err := ctx.Err(); err != nil {
-		return empty, err
-	}
-	if err := os.Link(manifest, o.Output); err != nil {
+	if err := publishBulkManifest(ctx, stage, o.Output, p); err != nil {
 		return empty, err
 	}
 	published = true

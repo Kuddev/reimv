@@ -87,6 +87,8 @@ func runStageGraphics(ctx context.Context, args []string, out, errOut io.Writer)
 	f.StringVar(&o.Resources, "resources", "", "VPhone-2.17.1.zip")
 	f.StringVar(&o.Helper, "apfs-helper", "", "原生 sinapis-apfs 助手")
 	f.StringVar(&o.Directory, "directory", "", "存放待签名驱动包的已有父目录")
+	f.StringVar(&o.Signer, "signer", "", "用于生成开发签名副本和清单的 rcodesign 0.29.0")
+	f.StringVar(&o.BaseManifest, "payload", "", "同目录基础清单，合并需要 --signer")
 	timeout := f.Duration("timeout", 5*time.Minute, "校验和提取总超时")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -97,9 +99,12 @@ func runStageGraphics(ctx context.Context, args []string, out, errOut io.Writer)
 	if f.NArg() != 0 || *timeout <= 0 {
 		return errors.New("stage-graphics 不接受位置参数，timeout 必须大于 0")
 	}
-	for _, value := range []*string{&o.Image, &o.Resources, &o.Helper, &o.Directory} {
+	if o.Image == "" || o.Resources == "" || o.Helper == "" || o.Directory == "" {
+		return errors.New("stage-graphics 需要 --image、--resources、--apfs-helper 和 --directory")
+	}
+	for _, value := range []*string{&o.Image, &o.Resources, &o.Helper, &o.Directory, &o.Signer, &o.BaseManifest} {
 		if *value == "" {
-			return errors.New("stage-graphics 需要 --image、--resources、--apfs-helper 和 --directory")
+			continue
 		}
 		name, err := filepath.Abs(*value)
 		if err != nil {

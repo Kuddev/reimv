@@ -4,11 +4,46 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/Kuddev/sinapis/internal/iosbuild"
 )
+
+func readBulkManifest(dir, name string) (InstallPayload, error) {
+	pins := cryptex23G90()
+	if name == "" {
+		return InstallPayload{Schema: 1, Model: pins.Model, Version: pins.Version, Build: pins.Build}, nil
+	}
+	var base InstallPayload
+	if !absolute(name) || filepath.Dir(name) != filepath.Clean(dir) {
+		return base, errors.New("输出必须与基础清单位于同一目录")
+	}
+	if err := readJSONLimit(name, &base, 32<<20); err != nil {
+		return base, err
+	}
+	if base.Schema != 1 || base.Model != pins.Model || base.Version != pins.Version || base.Build != pins.Build {
+		return base, errors.New("基础清单与 iPhone17,3 23G90 不匹配")
+	}
+	return base, checkPayloadLayout(base)
+}
+
+func publishBulkManifest(ctx context.Context, stage, output string, p InstallPayload) error {
+	manifest := filepath.Join(stage, ".bulk.json")
+	if err := writeJSON(manifest, p); err != nil {
+		return err
+	}
+	defer os.Remove(manifest)
+	if info, err := os.Stat(manifest); err != nil || info.Size() > 32<<20 {
+		return errors.New("生成的清单不可读或超过 32 MiB")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return os.Link(manifest, output)
+}
 
 // CheckInstallPayload applies the same admission checks used before ramdisk boot.
 // File hashes establish prepared bytes; the guest still verifies its own build

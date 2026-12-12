@@ -145,8 +145,22 @@ before signing. Adding the plugin changes the bundle, so the original
 CodeResources cannot attest to it. Keep the source and signing output separate.
 Do not redistribute the firmware or extracted files with the launcher.
 
+Optionally supply a trusted [rcodesign 0.29.0](https://github.com/indygreg/apple-platform-rs/releases/tag/apple-codesign%2F0.29.0)
+executable with `--signer`. The first signing pass changes the plugin while
+the legacy resource table still hashes its old bytes. Signing a second copy
+rebuilds both tables against the final plugin. The output pins are from the
+Linux x86-64 release after independently checking both CodeResources tables,
+the driver's Info.plist and resource slots, and all 144 Mach-O code pages.
+Different output bytes fail admission. These are reproducible ad-hoc
+development signatures, not certificate or device trust checks.
+
+With a signer, `--payload` may name an existing bulk manifest in the output
+directory. All old and new sources must match their hashes before publication.
+The returned `manifest` is a new file, not a replacement or an install receipt.
+
 Set `SINAPIS_TEST_CLOUDOS_APFS`, `SINAPIS_TEST_VPHONE_ZIP` and
 `SINAPIS_TEST_APFS_HELPER` to exercise `TestStageGraphicsRealVolume`.
+Set `SINAPIS_TEST_RCODESIGN` as well to exercise signing and readback.
 
 ## Binding to a restored task
 
