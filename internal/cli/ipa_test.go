@@ -44,3 +44,18 @@ func TestIPAPrepareExplicitTarget(t *testing.T) {
 		t.Fatal(out.String(), stderr.String(), err)
 	}
 }
+
+func TestIPAInspectPlan(t *testing.T) {
+	src := testfixture.File(t, testfixture.IPA(t, plist.BinaryFormat))
+	var out, stderr bytes.Buffer
+	if err := Run(t.Context(), []string{"ipa", "inspect", "--plan", "--ios-version", "14.0", "--device-family", "1", src}, &out, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		BundleID string                `json:"bundle_id"`
+		Plan     ipa.CompatibilityPlan `json:"compatibility_plan"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || len(report.Plan.Blockers) != 1 || report.Plan.Blockers[0].Action != "minimum_os" || report.BundleID != "dev.sinapis.example" {
+		t.Fatal(out.String(), err)
+	}
+}

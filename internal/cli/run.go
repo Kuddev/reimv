@@ -43,7 +43,7 @@ const Help = `Sinapis / 芥子 v0.1 开发预览
   sinapis recipe list
   sinapis runtime fetch [--cache DIR] [--proxy URL] RECIPE
   sinapis cache list|remove [--cache DIR] [SHA256]
-  sinapis ipa inspect FILE.ipa
+  sinapis ipa inspect [--plan] [--ios-version VERSION] [--device-family 1|2] [--capability NAME=true|false] FILE.ipa
   sinapis ipa prepare --output NEW.ipa [--signer RCODESIGN] [--strip-incompatible] [--strip-watch] [--require-bundle ID] [--ios-version V] [--capability NAME=true|false] FILE.ipa
   sinapis ios fetch-cryptex --version 26.6.2 --directory DIR
   sinapis ios capture-originals --vm DIR --apfs-helper EXE --directory DIR
@@ -115,7 +115,10 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 1 && args[0] == "doctor" {
 		return apiRun(ctx, "", uiapi.Request{Action: "doctor"}, out, errOut)
 	}
-	if len(args) == 3 && args[0] == "ipa" && args[1] == "inspect" {
+	if len(args) >= 2 && args[0] == "ipa" && args[1] == "inspect" {
+		if len(args) != 3 || len(args[2]) > 0 && args[2][0] == '-' {
+			return runIPAPlan(ctx, args[2:], out, errOut)
+		}
 		path, err := filepath.Abs(args[2])
 		if err != nil {
 			return fmt.Errorf("解析 IPA 路径: %w", err)

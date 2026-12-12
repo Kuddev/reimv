@@ -30,7 +30,10 @@ func (s *Service) guest(ctx context.Context, request uiapi.Request, emit func(ui
 		if err := ctx.Err(); err != nil {
 			return uiapi.Event{}, err
 		}
-		data, _ := json.Marshal(info)
+		data, _ := json.Marshal(struct {
+			ipa.Info
+			Plan ipa.CompatibilityPlan `json:"compatibility_plan"`
+		}{info, info.Compatibility(ipa.Device{})})
 		return uiapi.Event{ResultJSON: data, Stage: "IPA 检查通过", Detail: string(data), BundleID: info.BundleID, Total: info.Bytes}, nil
 	}
 	endpoint, err := s.endpoint(ctx, request)
@@ -147,6 +150,7 @@ func (s *Service) guest(ctx context.Context, request uiapi.Request, emit func(ui
 			// cannot crowd the structured result out of the response.
 			if a := event.IPASigningFallback; a.Truncated {
 				result.Prepared.Entitlements = nil
+				result.Prepared.Plan = ipa.CompatibilityPlan{}
 				for _, c := range a.EntitlementChanges {
 					result.Prepared.Entitlements = append(result.Prepared.Entitlements, ipa.EntitlementChange(c))
 				}
@@ -160,6 +164,16 @@ func (s *Service) guest(ctx context.Context, request uiapi.Request, emit func(ui
 				Prepared  *ipa.Prepared             `json:"prepared,omitempty"`
 				Fallback  *uiapi.IPASigningFallback `json:"ipa_signing_fallback"`
 			}{event.BundleID, event.Installed, event.Launched, event.Frontmost, event.Detail, result.Prepared, event.IPASigningFallback})
+		}
+		if event.IPASigningFallback == nil && result.Plan != nil && (len(result.Plan.Blockers) > 0 || len(result.Plan.Repairs) > 0) {
+			event.ResultJSON, _ = json.Marshal(struct {
+				BundleID  string                 `json:"bundle_id"`
+				Installed bool                   `json:"installed"`
+				Launched  bool                   `json:"launched"`
+				Frontmost bool                   `json:"frontmost_verified"`
+				Warning   string                 `json:"warning,omitempty"`
+				Plan      *ipa.CompatibilityPlan `json:"compatibility_plan"`
+			}{event.BundleID, event.Installed, event.Launched, event.Frontmost, event.Detail, result.Plan})
 		}
 		if result.Installed {
 			event.Stage = "应用已安装"

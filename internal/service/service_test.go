@@ -181,7 +181,8 @@ func TestGuestInspectionInstallationAndForegroundWarning(t *testing.T) {
 	defer srv.Close()
 	s := New(t.TempDir())
 	event, err := s.Run(context.Background(), uiapi.Request{Action: "inspect", Path: file}, nil)
-	if err != nil || event.BundleID != "dev.sinapis.example" || event.Total != int64(len(data)) {
+	var inspection map[string]json.RawMessage
+	if err != nil || event.BundleID != "dev.sinapis.example" || event.Total != int64(len(data)) || json.Unmarshal(event.ResultJSON, &inspection) != nil || inspection["compatibility_plan"] == nil {
 		t.Fatalf("inspect=%+v %v", event, err)
 	}
 	event, err = s.Run(context.Background(), uiapi.Request{Action: "connect", Endpoint: srv.URL}, nil)
