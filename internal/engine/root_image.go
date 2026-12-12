@@ -34,6 +34,30 @@ func writableRoot(dir string, base vm.DiskBase) (string, string, error) {
 // InstallStorage resolves the same writable disk as NativeCommand. A restored
 // raw disk can be shared only behind a verified, private qcow2 layer.
 func InstallStorage(ctx context.Context, dir, runtimeDir string, diskBytes int64) (overlay bool, err error) {
+	overlay, err = checkInstallLayout(dir, diskBytes)
+	if err != nil || !overlay {
+		return false, err
+	}
+	if _, err := vm.CheckRawBackedOverlay(ctx, dir, runtimeDir, diskBytes); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// CheckRawInstallStorage checks both the source and the mounted raw view
+// used by workdisk. Neither may hide writes behind another overlay.
+func CheckRawInstallStorage(dir string, diskBytes int64) error {
+	overlay, err := checkInstallLayout(dir, diskBytes)
+	if err != nil {
+		return err
+	}
+	if overlay {
+		return errors.New("工作盘需要独立的 Disk.img，不能使用已有写层的基盘")
+	}
+	return nil
+}
+
+func checkInstallLayout(dir string, diskBytes int64) (bool, error) {
 	base, err := vm.FindDiskBase(dir)
 	if err != nil {
 		return false, err
@@ -42,7 +66,7 @@ func InstallStorage(ctx context.Context, dir, runtimeDir string, diskBytes int64
 	if err != nil {
 		return false, err
 	}
-	if base.Format != "raw" || base.VirtualBytes != diskBytes {
+	if diskBytes <= 0 || base.Format != "raw" || base.VirtualBytes != diskBytes {
 		return false, errors.New("安装需要与恢复任务一致的 Disk.img 基盘")
 	}
 	for _, name := range []string{"nvram.bin", "SEPStorage"} {
@@ -54,13 +78,7 @@ func InstallStorage(ctx context.Context, dir, runtimeDir string, diskBytes int64
 			return false, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	if format == "qcow2" {
-		if _, err := vm.CheckRawBackedOverlay(ctx, dir, runtimeDir, diskBytes); err != nil {
-			return false, err
-		}
-		return true, nil
-	}
-	return false, nil
+	return format == "qcow2", nil
 }
 
 // rootImageOptions applies to the active disk only. Firmware and raw recovery
