@@ -24,6 +24,7 @@ type Guest interface {
 }
 
 type Result struct {
+	Prepared          *ipa.Prepared       `json:"prepared,omitempty"`
 	App               ipa.Info            `json:"app"`
 	Installed         bool                `json:"installed"`
 	Launched          bool                `json:"launched"`
@@ -59,6 +60,12 @@ func Install(ctx context.Context, client Guest, path string, launch bool, update
 // InstallWithProgress reports the bundle and byte count from the file
 // descriptor used for preflight and upload. Both are zero before inspection.
 func InstallWithProgress(ctx context.Context, client Guest, path string, launch bool, update func(stage string, progress float32, bundleID string, size int64)) (Result, error) {
+	return InstallWithFallback(ctx, client, path, launch, ipa.Options{}, update)
+}
+
+type Progress func(stage string, progress float32, bundleID string, size int64)
+
+func installFile(ctx context.Context, client Guest, f *os.File, expectedID string, launch bool, update Progress) (Result, error) {
 	var result Result
 	notify := func(stage string, progress float32) {
 		if update != nil {
@@ -69,11 +76,6 @@ func InstallWithProgress(ctx context.Context, client Guest, path string, launch 
 		return result, err
 	}
 	notify("检查 IPA", -1)
-	f, err := os.Open(path)
-	if err != nil {
-		return result, err
-	}
-	defer f.Close()
 	s, err := f.Stat()
 	if err != nil {
 		return result, err
@@ -87,6 +89,9 @@ func InstallWithProgress(ctx context.Context, client Guest, path string, launch 
 	// guest-selected graph before rejecting a load unique to that slice.
 	if err != nil && !(errors.Is(err, ipa.ErrMissingDependency) && result.App.HasAlternateSlices()) {
 		return result, err
+	}
+	if expectedID != "" && expectedID != result.App.BundleID {
+		return result, errors.New("重签前后 IPA 应用标识发生变化")
 	}
 	if !result.App.CodeSigned {
 		return result, ipa.ErrUnsigned
@@ -106,20 +111,9 @@ func InstallWithProgress(ctx context.Context, client Guest, path string, launch 
 		return result, err
 	}
 	guestPath := "/var/root/Library/Caches/sinapis-" + hex.EncodeToString(suffix[:]) + ".ipa"
-	reader := &progressReader{reader: f, total: s.Size(), update: notify}
-	notify("上传 IPA", 0)
-	uploadErr := client.Upload(ctx, guestPath, reader, s.Size())
-	reader.stop()
-	if err := uploadErr; err != nil {
-		return result, fmt.Errorf("上传 IPA：%w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return result, err
-	}
-	notify("在 iOS 客体中安装", -1)
-	data, err := client.RPC(ctx, "apps.install", map[string]string{"path": guestPath})
+	data, err := uploadAndInstall(ctx, client, guestPath, f, s.Size(), notify)
 	if err != nil {
-		return result, fmt.Errorf("安装 IPA：%w", err)
+		return result, err
 	}
 	installed, err := guest.DecodeInstall(data)
 	if err != nil {
