@@ -32,6 +32,9 @@ func runIPAPrepare(ctx context.Context, args []string, out, errOut io.Writer) er
 		return nil
 	})
 	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	if f.NArg() != 1 {
