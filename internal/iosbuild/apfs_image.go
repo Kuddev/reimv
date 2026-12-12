@@ -99,7 +99,28 @@ func openAPFSImage(ctx context.Context, helper, image string, writable bool, par
 	return s, nil
 }
 
-func (s *APFSImage) request(ctx context.Context, op uint32, name string, mode uint32, source io.Reader, size uint64, out io.Writer, limit uint64) (result uint64, err error) {
+func (s *APFSImage) request(ctx context.Context, op uint32, name string, mode uint32, source io.Reader, size uint64, out io.Writer, limit uint64) (uint64, error) {
+	var consume func(io.Reader) error
+	if out != nil {
+		consume = func(r io.Reader) error {
+			_, err := io.Copy(out, r)
+			return err
+		}
+	}
+	return s.exchange(ctx, op, name, mode, source, size, consume, limit, false)
+}
+
+// streamFile lends a single bounded response to a synchronous consumer. It
+// must finish reading before returning and cannot call back into this image.
+func (s *APFSImage) streamFile(ctx context.Context, name string, size int64, consume func(io.Reader) error) error {
+	if size < 0 || size > 8<<30 || consume == nil {
+		return errors.New("invalid APFS stream request")
+	}
+	_, err := s.exchange(ctx, 2, name, 0, nil, 0, consume, uint64(size), true)
+	return err
+}
+
+func (s *APFSImage) exchange(ctx context.Context, op uint32, name string, mode uint32, source io.Reader, size uint64, consume func(io.Reader) error, limit uint64, exact bool) (result uint64, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -168,12 +189,19 @@ func (s *APFSImage) request(ctx context.Context, op uint32, name string, mode ui
 	if op == 1 && n != 24 {
 		return 0, errors.New("invalid APFS stat response")
 	}
-	if n > limit || (n > 0 && out == nil) {
+	if n > limit || (n > 0 && consume == nil) {
 		return 0, errors.New("APFS response exceeds the requested limit")
 	}
-	if n > 0 {
-		if _, err := io.CopyN(out, s.out, int64(n)); err != nil {
+	if exact && n != limit {
+		return 0, errors.New("APFS file size differs from manifest")
+	}
+	if consume != nil && (n > 0 || exact) {
+		body := &io.LimitedReader{R: s.out, N: int64(n)}
+		if err := consume(body); err != nil {
 			return 0, err
+		}
+		if body.N != 0 {
+			return 0, io.ErrUnexpectedEOF
 		}
 	}
 	return n, nil

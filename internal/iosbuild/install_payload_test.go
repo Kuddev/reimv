@@ -93,6 +93,48 @@ func (f *payloadFS) Run(_ context.Context, p string, args ...string) ([]byte, er
 	return nil, nil
 }
 
+func TestGuestMixedImageAndLocalSources(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	s, err := OpenGuestSources(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := os.WriteFile(filepath.Join(dir, "local"), []byte("signed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	makeFile := func(source, member, target string, data []byte) GuestFile {
+		h := sha256.Sum256(data)
+		return GuestFile{Source: source, APFSPath: member, Target: target, Bytes: int64(len(data)), Mode: 0644, SHA256: hex.EncodeToString(h[:])}
+	}
+	cache := bytes.Repeat([]byte("cache"), 120000)
+	files := []GuestFile{
+		makeFile("image.apfs", "/empty", "/mnt1/empty", nil),
+		makeFile("local", "", "/mnt1/local", []byte("signed")),
+		makeFile("image.apfs", "/large", "/mnt1/large", cache),
+	}
+	fs := &payloadFS{data: map[string][]byte{}, mode: map[string]uint32{"/mnt1": 0040755}}
+	if err := s.Install(ctx, files, fs, fs, nil); err == nil || fs.writes != 0 {
+		t.Fatal("unbound image accepted", err)
+	}
+	s.Images["image.apfs"] = openAPFSTest(t, "volume")
+	for range 2 {
+		if err := s.Install(ctx, files, fs, fs, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fs.writes != 3 || !bytes.Equal(fs.data["/mnt1/large"], cache) || string(fs.data["/mnt1/local"]) != "signed" {
+		t.Fatal("image streaming or replay failed", fs.writes)
+	}
+	files[2].SHA256 = files[1].SHA256
+	if err := s.Check(ctx, files); err == nil {
+		t.Fatal("wrong member hash accepted")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGuestPermissionsUseSFTPAndFailBeforeReplacingOriginal(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

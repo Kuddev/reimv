@@ -19,6 +19,7 @@ import (
 // replacement to the expected restored file; an empty value requires a new path.
 type GuestFile struct {
 	Source         string `json:"source"`
+	APFSPath       string `json:"apfs_path,omitempty"`
 	Target         string `json:"target"`
 	SHA256         string `json:"sha256"`
 	PreviousSHA256 string `json:"previous_sha256,omitempty"`
@@ -57,16 +58,69 @@ func validHash(value string) bool {
 	return err == nil && len(decoded) == sha256.Size && strings.ToLower(value) == value
 }
 
-// CheckGuestFiles validates all local files before a guest is modified.
-func CheckGuestFiles(ctx context.Context, directory string, files []GuestFile) error {
-	if !filepath.IsAbs(directory) || len(files) == 0 || len(files) > 65536 {
-		return errors.New("invalid CFW payload directory or file count")
+// GuestSources holds a payload directory and optional caller-verified,
+// read-only APFS sessions. Only the caller can register an image source.
+type GuestSources struct {
+	root   *os.Root
+	Images map[string]*APFSImage
+}
+
+func OpenGuestSources(directory string) (*GuestSources, error) {
+	if !filepath.IsAbs(directory) {
+		return nil, errors.New("invalid CFW payload directory")
 	}
 	root, err := os.OpenRoot(directory)
 	if err != nil {
+		return nil, err
+	}
+	return &GuestSources{root: root, Images: make(map[string]*APFSImage)}, nil
+}
+
+func (s *GuestSources) Close() error {
+	err := s.root.Close()
+	for _, img := range s.Images {
+		err = errors.Join(err, img.Close())
+	}
+	return err
+}
+
+// Read calls consume once with the exact-size source, including empty files.
+func (s *GuestSources) Read(ctx context.Context, file GuestFile, consume func(io.Reader) error) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	defer root.Close()
+	if file.APFSPath != "" {
+		img := s.Images[file.Source]
+		if img == nil || img.writable {
+			return fmt.Errorf("missing read-only APFS source: %s", file.Source)
+		}
+		return img.streamFile(ctx, file.APFSPath, file.Bytes, consume)
+	}
+	name := filepath.FromSlash(file.Source)
+	info, err := s.root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != file.Bytes {
+		return fmt.Errorf("CFW source missing or changed: %s", file.Source)
+	}
+	f, err := s.root.Open(name)
+	if err != nil {
+		return err
+	}
+	return errors.Join(consume(f), f.Close())
+}
+
+// CheckGuestFiles validates all local files before a guest is modified.
+func CheckGuestFiles(ctx context.Context, directory string, files []GuestFile) error {
+	s, err := OpenGuestSources(directory)
+	if err != nil {
+		return err
+	}
+	return errors.Join(s.Check(ctx, files), s.Close())
+}
+
+func (s *GuestSources) Check(ctx context.Context, files []GuestFile) error {
+	if len(files) == 0 || len(files) > 65536 {
+		return errors.New("invalid CFW payload file count")
+	}
 	targets := make(map[string]bool, len(files))
 	buf := make([]byte, 64<<10)
 	for _, file := range files {
@@ -74,18 +128,14 @@ func CheckGuestFiles(ctx context.Context, directory string, files []GuestFile) e
 			return fmt.Errorf("invalid CFW payload file: %s", file.Target)
 		}
 		targets[file.Target] = true
-		info, err := root.Lstat(filepath.FromSlash(file.Source))
-		if err != nil || !info.Mode().IsRegular() || info.Size() != file.Bytes {
-			return fmt.Errorf("CFW source missing or changed: %s", file.Source)
-		}
-		f, err := root.Open(filepath.FromSlash(file.Source))
-		if err != nil {
-			return err
-		}
 		h := sha256.New()
-		n, copyErr := io.CopyBuffer(h, &contextReader{ctx: ctx, r: f}, buf)
-		closeErr := f.Close()
-		if err := errors.Join(copyErr, closeErr); err != nil {
+		var n int64
+		err := s.Read(ctx, file, func(r io.Reader) error {
+			var err error
+			n, err = io.CopyBuffer(h, &contextReader{ctx: ctx, r: r}, buf)
+			return err
+		})
+		if err != nil {
 			return err
 		}
 		if n != file.Bytes || hex.EncodeToString(h.Sum(nil)) != file.SHA256 {
@@ -99,14 +149,17 @@ func CheckGuestFiles(ctx context.Context, directory string, files []GuestFile) e
 // It keeps existing guest files until their replacement is complete, and skips
 // already verified replacements when an interrupted installation is retried.
 func InstallGuestFiles(ctx context.Context, directory string, files []GuestFile, fs GuestFilesystem, guest GuestCommandRunner, emit func(string)) error {
-	if err := CheckGuestFiles(ctx, directory, files); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(directory)
+	s, err := OpenGuestSources(directory)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	return errors.Join(s.Install(ctx, files, fs, guest, emit), s.Close())
+}
+
+func (s *GuestSources) Install(ctx context.Context, files []GuestFile, fs GuestFilesystem, guest GuestCommandRunner, emit func(string)) error {
+	if err := s.Check(ctx, files); err != nil {
+		return err
+	}
 	for index, file := range files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -158,13 +211,10 @@ func InstallGuestFiles(ctx context.Context, directory string, files []GuestFile,
 			return err
 		}
 		if !staged {
-			in, err := root.Open(filepath.FromSlash(file.Source))
-			if err != nil {
-				return err
-			}
 			h := sha256.New()
-			err = fs.WriteFile(ctx, temp, io.TeeReader(in, io.MultiWriter(h, progress("上传文件", file.Bytes))), file.Bytes, file.Mode)
-			err = errors.Join(err, in.Close())
+			err = s.Read(ctx, file, func(in io.Reader) error {
+				return fs.WriteFile(ctx, temp, io.TeeReader(in, io.MultiWriter(h, progress("上传文件", file.Bytes))), file.Bytes, file.Mode)
+			})
 			if err != nil {
 				return err
 			}
@@ -189,7 +239,7 @@ func InstallGuestFiles(ctx context.Context, directory string, files []GuestFile,
 			emit("已验证并安装 " + file.Target)
 		}
 	}
-	_, err = guest.Run(ctx, "/bin/sync")
+	_, err := guest.Run(ctx, "/bin/sync")
 	return err
 }
 

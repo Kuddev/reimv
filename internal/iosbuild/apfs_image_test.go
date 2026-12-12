@@ -15,6 +15,10 @@ import (
 
 func apfsTestProcess(mode string) {
 	files := map[string][]byte{}
+	if mode == "volume" {
+		files["/empty"] = nil
+		files["/large"] = bytes.Repeat([]byte("cache"), 120000)
+	}
 	for {
 		var h [20]byte
 		if _, err := io.ReadFull(os.Stdin, h[:]); err != nil {
@@ -98,12 +102,44 @@ func openAPFSTest(t *testing.T, mode string) *APFSImage {
 	if err = os.WriteFile(image, []byte("synthetic image transport fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := OpenAPFSImage(context.Background(), helper, image, true)
+	s, err := OpenAPFSImage(context.Background(), helper, image, mode != "volume")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Abort)
 	return s
+}
+
+func TestAPFSStreamRequiresExactConsumption(t *testing.T) {
+	for _, mode := range []string{"too-small", "too-large", "unread", "failed"} {
+		t.Run(mode, func(t *testing.T) {
+			img := openAPFSTest(t, "volume")
+			size := int64(600000)
+			if mode == "too-small" {
+				size--
+			}
+			if mode == "too-large" {
+				size++
+			}
+			called := false
+			err := img.streamFile(t.Context(), "/large", size, func(r io.Reader) error {
+				called = true
+				if mode == "failed" {
+					return io.ErrClosedPipe
+				}
+				return nil
+			})
+			if err == nil || called != (size == 600000) || mode == "failed" && !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatal(called, err)
+			}
+			if _, err := img.Stat(t.Context(), "/"); err == nil {
+				t.Fatal("reused interrupted response")
+			}
+			if img.Close() == nil {
+				t.Fatal("unconsumed response accepted")
+			}
+		})
+	}
 }
 
 func TestAPFSReadDir(t *testing.T) {
