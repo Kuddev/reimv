@@ -84,6 +84,11 @@ func TestEntitlementPerSlice(t *testing.T) {
 }
 
 func TestRCodesignEntitlements(t *testing.T) {
+	t.Run("thin", func(t *testing.T) { testResign(t, false) })
+	t.Run("fat", func(t *testing.T) { testResign(t, true) })
+}
+
+func testResign(t *testing.T, fat bool) {
 	signer, src := os.Getenv("SINAPIS_TEST_RCODESIGN"), os.Getenv("SINAPIS_TEST_SIGN_IPA")
 	if signer == "" || src == "" {
 		t.Skip("requires rcodesign and a development IPA")
@@ -124,7 +129,54 @@ func TestRCodesignEntitlements(t *testing.T) {
 	if err := os.WriteFile(name, doc, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), signer, "-C", "/dev/null", "sign", "--shallow", "--timestamp-url", "none", "--entitlements-xml-file", name, filepath.Join(stage, a.root))
+	args := []string{"-C", "/dev/null", "sign", "--shallow", "--timestamp-url", "none", "--entitlements-xml-file"}
+	if fat {
+		// Build a signing fixture only. Changing the second header's subtype
+		// exercises the arm64e FAT entry, not arm64e instruction execution.
+		meta, err := readMetadata(t.Context(), a.files[a.root+"Info.plist"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(stage, a.root, meta.Executable)
+		st, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Size() > 4<<20 {
+			t.Skip("requires a small arm64 fixture")
+		}
+		thin, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(thin) < 32 || binary.LittleEndian.Uint32(thin) != 0xfeedfacf || binary.LittleEndian.Uint32(thin[4:]) != cpuTypeARM64 {
+			t.Skip("requires a thin arm64 fixture")
+		}
+		const page = 16384
+		both := make([]byte, page)
+		binary.BigEndian.PutUint32(both, 0xcafebabe)
+		binary.BigEndian.PutUint32(both[4:], 2)
+		for i, subtype := range []uint32{0, 2} {
+			both = append(both, make([]byte, (-len(both))&(page-1))...)
+			for j, v := range []uint32{cpuTypeARM64, subtype, uint32(len(both)), uint32(len(thin)), 14} {
+				binary.BigEndian.PutUint32(both[8+20*i+4*j:], v)
+			}
+			binary.LittleEndian.PutUint32(thin[8:], subtype)
+			both = append(both, thin...)
+		}
+		if err := os.WriteFile(file, both, 0700); err != nil {
+			t.Fatal(err)
+		}
+		other := testfixture.Plist(t, map[string]any{"com.apple.security.application-groups": []string{"group.different"}}, plist.XMLFormat)
+		if err := os.WriteFile(filepath.Join(dir, "other.plist"), other, 0600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "@0:input.plist", "--entitlements-xml-file", "@1:other.plist")
+	} else {
+		args = append(args, "input.plist")
+	}
+	cmd := exec.CommandContext(t.Context(), signer, append(args, filepath.Join(stage, a.root))...)
+	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatal(string(out), err)
 	}
@@ -137,7 +189,13 @@ func TestRCodesignEntitlements(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := Prepare(t.Context(), tmp.Name(), filepath.Join(dir, "signed.ipa"), Options{Signer: signer})
-	if err != nil || !result.AdHocSigned || len(result.Entitlements) == 0 || !slices.Equal(result.Entitlements[0].Removed, []string{"get-task-allow"}) {
+	if err != nil || !result.AdHocSigned || len(result.Entitlements) != 1 || !slices.Equal(result.Entitlements[0].Removed, []string{"get-task-allow"}) {
 		t.Fatal(result, err)
+	}
+	if fat {
+		info, err := Inspect(result.Output)
+		if err != nil || len(info.Binaries[0].Slices) != 2 || info.Binaries[0].Slices[1].Arch != "arm64e" || result.Entitlements[0].Arch != "arm64" {
+			t.Fatal(info, err, result)
+		}
 	}
 }
