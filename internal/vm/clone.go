@@ -15,9 +15,25 @@ import (
 const CloneBase = "CloneBase.qcow2"
 
 // CloneSnapshot builds an offline native bundle on the same filesystem.
-// Only the sealed raw base and the saved overlay may be hard-linked. The
+// Only the sealed base and the saved overlay may be hard-linked. The
 // writable leaf, firmware state and reset snapshot belong to the clone.
 func CloneSnapshot(ctx context.Context, source, name, target string, opts SnapshotOptions) (SnapshotRecord, error) {
+	return cloneSnapshot(ctx, source, name, target, "", opts)
+}
+
+// PackSnapshot exports a standalone compressed template with a private
+// writable leaf. Subsequent CloneSnapshot calls share the compressed file.
+func PackSnapshot(ctx context.Context, source, name, target, codec string, opts SnapshotOptions) (SnapshotRecord, error) {
+	if codec == "" {
+		codec = "zstd"
+	}
+	if codec != "zstd" && codec != "zlib" {
+		return SnapshotRecord{}, errors.New("基盘压缩方式仅支持 zstd 或 zlib")
+	}
+	return cloneSnapshot(ctx, source, name, target, codec, opts)
+}
+
+func cloneSnapshot(ctx context.Context, source, name, target, codec string, opts SnapshotOptions) (SnapshotRecord, error) {
 	var empty SnapshotRecord
 	if err := ValidateSnapshotName(name); err != nil {
 		return empty, err
@@ -64,8 +80,12 @@ func CloneSnapshot(ctx context.Context, source, name, target string, opts Snapsh
 		}
 	}
 	meta := filepath.Join(snap, snapshotMetaFile)
-	raw, overlay := filepath.Join(src, "Disk.img"), filepath.Join(snap, "Disk.qcow2")
-	for _, path := range []string{raw, filepath.Join(src, "Disk.qcow2"), overlay, meta} {
+	base, err := FindDiskBase(src)
+	if err != nil {
+		return empty, err
+	}
+	overlay := filepath.Join(snap, "Disk.qcow2")
+	for _, path := range []string{filepath.Join(src, "Disk.qcow2"), overlay, meta} {
 		if err := regularCloneFile(path); err != nil {
 			return empty, err
 		}
@@ -78,8 +98,7 @@ func CloneSnapshot(ctx context.Context, source, name, target string, opts Snapsh
 	if err := json.Unmarshal(data, &rec); err != nil || rec.Name != name || rec.Live || !rec.HasNVRAM || !rec.HasGfxRes {
 		return empty, errors.New("需要包含 NVRAM 和显示配置的完整冷快照")
 	}
-	base, err := os.Stat(raw)
-	if err != nil || base.Size() != rec.BaseDiskBytes || base.Size() == 0 {
+	if base.VirtualBytes != rec.BaseDiskBytes || base.VirtualBytes == 0 {
 		return empty, errors.New("快照原始基线磁盘大小不符")
 	}
 	n, hash, err := hashFile(ctx, overlay)
@@ -102,14 +121,24 @@ func CloneSnapshot(ctx context.Context, source, name, target string, opts Snapsh
 		return empty, err
 	}
 	defer os.RemoveAll(stage)
-	for from, to := range map[string]string{raw: "Disk.img", overlay: CloneBase} {
+	for from, to := range map[string]string{filepath.Join(src, base.Name): base.Name, overlay: CloneBase} {
 		if err := os.Link(from, filepath.Join(stage, to)); err != nil {
 			return empty, fmt.Errorf("克隆需要同一文件系统上的硬链接：%w", err)
 		}
 	}
 	// The saved layer was copied from the bundle root. Re-establish its
-	// relative Disk.img backing in staging before asking QEMU to open it.
-	if err := createCloneLeaf(ctx, img, stage, base.Size()); err != nil {
+	// relative backing in staging before asking QEMU to open it.
+	if err := validateCloneParent(ctx, img, stage, base); err != nil {
+		return empty, err
+	}
+	parentImage := CloneBase
+	if codec != "" {
+		if err := packBase(ctx, img, stage, base, codec); err != nil {
+			return empty, err
+		}
+		parentImage = PackedBase
+	}
+	if err := createCloneLeaf(ctx, img, stage, parentImage); err != nil {
 		return empty, err
 	}
 	files := map[string]string{"OpenAVB.bin": src, "OpenSEP.bin": src, "ecid": src, "nvram.bin": snap, "gfx-res": snap}
@@ -157,7 +186,7 @@ func regularCloneFile(path string) error {
 	return nil
 }
 
-func createCloneLeaf(ctx context.Context, img, stage string, size int64) error {
+func validateCloneParent(ctx context.Context, img, stage string, base DiskBase) error {
 	cmd := exec.CommandContext(ctx, img, "info", "-f", "qcow2", "--output=json", CloneBase)
 	cmd.Dir = stage
 	out, err := cmd.Output()
@@ -175,11 +204,15 @@ func createCloneLeaf(ctx context.Context, img, stage string, size int64) error {
 			} `json:"data"`
 		} `json:"format-specific"`
 	}
-	if err := json.Unmarshal(out, &info); err != nil || info.Backing != "Disk.img" || info.Format != "raw" ||
-		info.VirtualSize != size || info.Specific.Data.External != "" || info.Specific.Data.Corrupt {
-		return errors.New("只支持以相对路径 Disk.img 为唯一 raw 基线的完整 qcow2 快照")
+	if err := json.Unmarshal(out, &info); err != nil || info.Backing != base.Name || info.Format != base.Format ||
+		info.VirtualSize != base.VirtualBytes || info.Specific.Data.External != "" || info.Specific.Data.Corrupt {
+		return errors.New("只支持直接引用同目录 Disk.img 或 Base.qcow2 的完整 qcow2 快照")
 	}
-	cmd = exec.CommandContext(ctx, img, "create", "-f", "qcow2", "-F", "qcow2", "-b", CloneBase, "Disk.qcow2")
+	return nil
+}
+
+func createCloneLeaf(ctx context.Context, img, stage, parentImage string) error {
+	cmd := exec.CommandContext(ctx, img, "create", "-f", "qcow2", "-F", "qcow2", "-b", parentImage, "Disk.qcow2")
 	cmd.Dir = stage
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("创建克隆独立写层失败：%w (%s)", err, strings.TrimSpace(string(out)))

@@ -2,6 +2,7 @@ package vm
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,6 +12,35 @@ import (
 
 	"github.com/Kuddev/sinapis/internal/filelock"
 )
+
+func TestPackedBaseRejectsAmbiguityAndDamagedMetadata(t *testing.T) {
+	dir := cloneSource(t)
+	base := filepath.Join(dir, PackedBase)
+	header := make([]byte, 104)
+	copy(header, "QFI\xfb")
+	binary.BigEndian.PutUint32(header[4:], 3)
+	binary.BigEndian.PutUint32(header[20:], 16)
+	binary.BigEndian.PutUint64(header[24:], 64<<20)
+	reject := func(data []byte) {
+		t.Helper()
+		if err := os.WriteFile(base, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := FindDiskBase(dir); err == nil {
+			t.Fatal("accepted ambiguous or invalid packed disk")
+		}
+	}
+	reject(header)
+	if err := os.Remove(filepath.Join(dir, "Disk.img")); err != nil {
+		t.Fatal(err)
+	}
+	reject(header[:80])
+	for _, off := range []int{0, 7, 15, 19, 23, 31, 35, 79} {
+		header[off] ^= 1
+		reject(header)
+		header[off] ^= 1
+	}
+}
 
 func cloneSource(t *testing.T) string {
 	t.Helper()
@@ -160,4 +190,97 @@ func TestQEMUCloneIsolationAndReset(t *testing.T) {
 	}
 	check(target, "read -P 0x31 0 16M")
 	run(target, img, "check", "-f", "qcow2", "Disk.qcow2")
+}
+
+func TestQEMUPackedTemplateAndIndependentClones(t *testing.T) {
+	img, qio := os.Getenv("SINAPIS_TEST_QEMU_IMG"), os.Getenv("SINAPIS_TEST_QEMU_IO")
+	if img == "" || qio == "" {
+		t.Skip("requires qemu-img and qemu-io")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	run := func(dir, exe string, args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, exe, args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+	}
+	check := func(dir, operation string) {
+		t.Helper()
+		run(dir, qio, "-f", "qcow2", "-c", operation, "Disk.qcow2")
+	}
+	opts := SnapshotOptions{QEMUImg: img}
+	src := cloneSource(t)
+	run(src, qio, "-f", "raw", "-c", "write -P 0x11 0 16M", "Disk.img")
+	if _, err := CreateSnapshot(ctx, src, "initial", opts); err != nil {
+		t.Fatal(err)
+	}
+	check(src, "write -P 0x22 0 4M")
+	check(src, "write -z 4M 4M")
+	if _, err := CreateSnapshot(ctx, src, "export", opts); err != nil {
+		t.Fatal(err)
+	}
+	check(src, "write -P 0x33 0 4M")
+	for _, codec := range []string{"", "zlib"} {
+		root := t.TempDir()
+		template := filepath.Join(root, "template")
+		start := time.Now()
+		rec, err := PackSnapshot(ctx, src, "export", template, codec, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		base, err := os.Stat(filepath.Join(template, PackedBase))
+		if err != nil || base.Size() > 2<<20 || rec.BaseDiskBytes != 64<<20 {
+			t.Fatal("expected compressed standalone disk", rec, base, err)
+		}
+		t.Logf("codec=%q pack %.3f ms, base=%d leaf=%d", codec, float64(time.Since(start))/1e6, base.Size(), rec.OverlayBytes)
+		f, err := os.Open(filepath.Join(template, PackedBase))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var compression [1]byte
+		_, err = f.ReadAt(compression[:], 104)
+		f.Close()
+		if err != nil || (compression[0] == 1) != (codec == "") {
+			t.Fatal("unexpected compression type", compression, err)
+		}
+		for _, name := range []string{"Disk.img", CloneBase} {
+			if _, err := os.Lstat(filepath.Join(template, name)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected %s in template", name)
+			}
+		}
+		a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
+		for _, dir := range []string{a, b} {
+			start = time.Now()
+			if _, err := CloneSnapshot(ctx, template, "clean", dir, opts); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("thin clone %.3f ms", float64(time.Since(start))/1e6)
+			if linked, err := os.Stat(filepath.Join(dir, PackedBase)); err != nil || !os.SameFile(base, linked) {
+				t.Fatal("compressed base not shared", err)
+			}
+		}
+		if err := os.RemoveAll(template); err != nil {
+			t.Fatal(err)
+		}
+		check(a, "write -P 0x44 0 4M")
+		check(b, "read -P 0x22 0 4M")
+		check(b, "read -P 0 4M 4M")
+		check(b, "read -P 0x11 8M 8M")
+		check(a, "read -P 0x44 0 4M")
+		check(src, "read -P 0x33 0 4M")
+		if err := os.Remove(filepath.Join(a, "Disk.qcow2")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := CreateSnapshot(ctx, a, "oops", opts); err == nil {
+			t.Fatal("recreated missing clone leaf against the wrong parent")
+		}
+		if _, err := RestoreSnapshot(ctx, a, "clean"); err != nil {
+			t.Fatal(err)
+		}
+		check(a, "read -P 0x22 0 4M")
+		run(a, img, "check", "-f", "qcow2", "Disk.qcow2")
+	}
 }

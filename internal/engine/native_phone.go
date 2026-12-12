@@ -167,13 +167,13 @@ func NativeExecutable(directory string) string {
 	return filepath.Join(directory, name)
 }
 
-func validateNative(spec vm.Spec) error {
-	for _, name := range []string{NativeExecutable(spec.Runtime), filepath.Join(spec.Directory, "OpenAVB.bin"), filepath.Join(spec.Directory, "OpenSEP.bin"), filepath.Join(spec.Directory, "Disk.img"), filepath.Join(spec.Directory, "nvram.bin"), filepath.Join(spec.Directory, "ecid")} {
+func validateNative(spec vm.Spec) (vm.DiskBase, error) {
+	for _, name := range []string{NativeExecutable(spec.Runtime), filepath.Join(spec.Directory, "OpenAVB.bin"), filepath.Join(spec.Directory, "OpenSEP.bin"), filepath.Join(spec.Directory, "nvram.bin"), filepath.Join(spec.Directory, "ecid")} {
 		if err := regular(name); err != nil {
-			return err
+			return vm.DiskBase{}, err
 		}
 	}
-	return nil
+	return vm.FindDiskBase(spec.Directory)
 }
 
 func localChardev(id, address string, server bool) (string, error) {
@@ -212,7 +212,8 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 	if err := spec.Validate(); err != nil {
 		return nil, err
 	}
-	if err := validateNative(spec); err != nil {
+	base, err := validateNative(spec)
+	if err != nil {
 		return nil, err
 	}
 	identity, err := os.ReadFile(filepath.Join(spec.Directory, "ecid"))
@@ -280,20 +281,23 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 	args = append(args, "-M", machine)
 	nvram := filepath.Join(spec.Directory, "nvram.bin")
 	args = append(args, "-drive", "file="+nvram+",if=pflash,format=raw,offset=16384,file.locking=off", "-drive", "file="+nvram+",if=none,id=aux-pci,format=raw,offset=16384,file.locking=off")
-	disk := filepath.Join(spec.Directory, "Disk.img")
+	disk := filepath.Join(spec.Directory, base.Name)
 	rootDisk, format := disk, "raw"
 	readOnly := ""
-	if regular(filepath.Join(spec.Directory, "Disk.qcow2")) == nil {
-		rootDisk = filepath.Join(spec.Directory, "Disk.qcow2")
+	leaf := filepath.Join(spec.Directory, "Disk.qcow2")
+	if info, err := os.Lstat(leaf); err == nil && info.Mode().IsRegular() {
+		rootDisk = leaf
 		format = "qcow2"
 		readOnly = ",readonly=on"
+	} else if !errors.Is(err, os.ErrNotExist) || base.Format != "raw" {
+		return nil, errors.New("磁盘独立写层缺失或不可用")
 	} else if _, err := os.Lstat(filepath.Join(spec.Directory, vm.CloneBase)); !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("克隆设备缺少独立写层，拒绝写入共享基线")
 	}
 	if err := checkWritableDisk(rootDisk); err != nil {
 		return nil, err
 	}
-	args = append(args, "-drive", "file="+disk+",if=pflash,format=raw,file.locking=off"+readOnly, "-drive", nativeRootDrive(rootDisk, format, runtime.GOOS))
+	args = append(args, "-drive", "file="+disk+",if=pflash,format="+base.Format+",file.locking=off"+readOnly, "-drive", nativeRootDrive(rootDisk, format, runtime.GOOS))
 	if sep := filepath.Join(spec.Directory, "SEPStorage"); regular(sep) == nil {
 		args = append(args, "-drive", "file="+sep+",if=none,id=sep-storage,format=raw,file.locking=off")
 	}

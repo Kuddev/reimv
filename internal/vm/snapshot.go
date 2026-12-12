@@ -107,10 +107,9 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 	}
 	defer lock()
 
-	baseDisk := filepath.Join(absDir, "Disk.img")
-	baseInfo, err := os.Stat(baseDisk)
-	if err != nil || !baseInfo.Mode().IsRegular() {
-		return rec, errors.New("VM 目录缺少有效的 Disk.img 基线磁盘")
+	base, err := FindDiskBase(absDir)
+	if err != nil {
+		return rec, err
 	}
 
 	snapRoot := filepath.Join(absDir, snapshotsDirName)
@@ -125,7 +124,10 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 	}
 
 	overlayPath := filepath.Join(absDir, "Disk.qcow2")
-	if _, err := os.Stat(overlayPath); errors.Is(err, os.ErrNotExist) {
+	if info, err := os.Lstat(overlayPath); errors.Is(err, os.ErrNotExist) {
+		if _, parentErr := os.Lstat(filepath.Join(absDir, CloneBase)); base.Format != "raw" || !errors.Is(parentErr, os.ErrNotExist) {
+			return rec, errors.New("克隆设备缺少写层，请从已保存快照恢复")
+		}
 		qemuImg, err := FindQEMUImg(opts.RuntimeDir, opts.QEMUImg, runtime.GOOS)
 		if err != nil {
 			return rec, err
@@ -140,6 +142,8 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 		}
 	} else if err != nil {
 		return rec, err
+	} else if !info.Mode().IsRegular() {
+		return rec, errors.New("磁盘写层不是普通文件")
 	}
 
 	tmpDir := filepath.Join(snapRoot, ".tmp-"+name+"-"+rand.Text())
@@ -173,7 +177,7 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 	rec = SnapshotRecord{
 		Name:          name,
 		CreatedAt:     time.Now().UTC(),
-		BaseDiskBytes: baseInfo.Size(),
+		BaseDiskBytes: base.VirtualBytes,
 		OverlayBytes:  overlayBytes,
 		OverlaySHA256: overlayHash,
 		HasNVRAM:      hasNVRAM,

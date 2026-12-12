@@ -27,6 +27,7 @@ const Help = `Sinapis / 芥子 v0.1 开发预览
   sinapis vm display-scale --scale 1|2|3 [--stop] [--directory BUNDLE | VM_ID]
   sinapis vm display-stats [--data-dir DIR] [--seconds 30] VM_ID
   sinapis vm snapshot create|list|restore|delete [--name NAME] [--directory BUNDLE | [--live] VM_ID]
+  sinapis vm snapshot pack|clone --directory BUNDLE --name NAME --target NEW_BUNDLE
   sinapis task resume|retry [--wait 4h] [--data-dir DIR] TASK_ID
   sinapis task pause|cancel [--data-dir DIR] TASK_ID
   sinapis task attach-install [--data-dir DIR] --inputs INSTALL.json TASK_ID

@@ -28,7 +28,8 @@ process creation; guest readiness is reported separately.
 ## Linked cold clones
 
 Stop the native source. Choose an unused destination on the same filesystem.
-The source snapshot must use a single relative raw backing file, `Disk.img`.
+The source snapshot must directly reference a single relative backing file:
+`Disk.img` (raw) or `Base.qcow2` (compressed template).
 
 ```sh
 sinapis vm snapshot create --directory SOURCE --runtime RUNTIME --name ready
@@ -40,7 +41,7 @@ sinapis vm snapshot restore --directory CLONE --name clean
 Register the new bundle with its own unused CID and matching hardware.
 Stop the clone before resetting it. Clone creation checks the saved overlay
 SHA-256, so its verification time scales with that overlay, not virtual disk
-capacity. Only the raw base and saved qcow2 parent are hard-linked. Keep
+capacity. Only the base and saved qcow2 parent are hard-linked. Keep
 both immutable; do not run offline tools against either shared file.
 Deleting the source snapshot unlinks its name without invalidating the clone.
 The clone has private boot state, an independent qcow2 leaf and a `clean`
@@ -52,6 +53,31 @@ detection with unmap. This can reclaim clusters after guest TRIM or zero
 writes. A guest file deletion alone need not issue either operation.
 Blocks retained by a snapshot remain allocated until it no longer needs
 them. Raw recovery disks and firmware storage keep their previous policies.
+
+## Compressed templates
+
+Create a trusted cold snapshot as above. Use a clean, signed-out device:
+the copy includes all guest data and boot identity. Keep the template private.
+
+```sh
+sinapis vm snapshot pack --directory SOURCE --runtime RUNTIME --name ready --target TEMPLATE
+sinapis vm snapshot clone --directory TEMPLATE --runtime RUNTIME --name clean --target CLONE_A
+sinapis vm snapshot clone --directory TEMPLATE --runtime RUNTIME --name clean --target CLONE_B
+```
+
+`pack` converts the selected snapshot to standalone qcow2 v3 with 64 KiB
+clusters and zstd compression. Use `--compression zlib` for an engine without
+zstd. The tool needs free space for the compressed output on the same volume.
+It verifies the qcow2 structure, virtual capacity and guest-visible contents
+with qemu-img before publishing the new directory. The source stays intact.
+No guest files, including frameworks and application resources, are removed.
+
+The template has a read-only backing disk, a private `Disk.qcow2` leaf and a
+`clean` reset snapshot. Create siblings directly from that template; linked
+clones are not templates themselves. The siblings keep their hard links if
+the template directory is moved or deleted. Do not move individual backing
+files. Each instance still needs space for private firmware state, its reset
+snapshot, and subsequent guest writes.
 
 ## Migration invariants
 

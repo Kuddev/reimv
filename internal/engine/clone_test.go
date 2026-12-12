@@ -1,12 +1,49 @@
 package engine
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/Kuddev/sinapis/internal/vm"
 )
+
+func TestNativeCommandPackedBaseIsNeverWritable(t *testing.T) {
+	spec := nativeFixture(t)
+	if err := os.Remove(filepath.Join(spec.Directory, "Disk.img")); err != nil {
+		t.Fatal(err)
+	}
+	header := make([]byte, 112)
+	copy(header, "QFI\xfb")
+	binary.BigEndian.PutUint32(header[4:], 3)
+	binary.BigEndian.PutUint32(header[20:], 16)
+	binary.BigEndian.PutUint64(header[24:], 64<<30)
+	binary.BigEndian.PutUint64(header[72:], 1<<3)
+	binary.BigEndian.PutUint32(header[100:], 112)
+	header[104] = 1
+	base := filepath.Join(spec.Directory, vm.PackedBase)
+	if err := os.WriteFile(base, header, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NativeCommand(spec, NativeOptions{Headless: true}); err == nil {
+		t.Fatal("packed disk opened without a private writable leaf")
+	}
+	leaf := filepath.Join(spec.Directory, "Disk.qcow2")
+	if err := os.WriteFile(leaf, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := NativeCommand(spec, NativeOptions{Headless: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(cmd.Args, "file="+base+",if=pflash,format=qcow2,file.locking=off,readonly=on") ||
+		!slices.Contains(cmd.Args, nativeRootDrive(leaf, "qcow2", runtime.GOOS)) {
+		t.Fatal(cmd.Args)
+	}
+}
 
 func TestNativeCommandCannotWriteSharedCloneBase(t *testing.T) {
 	spec := nativeFixture(t)

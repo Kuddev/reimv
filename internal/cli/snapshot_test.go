@@ -6,10 +6,28 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Kuddev/sinapis/internal/vm"
 )
+
+func TestSnapshotPackRequiresExplicitOfflineTarget(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"pack", "--name", "base", "--target", "clone"}, "用法"},
+		{[]string{"pack", "--name", "base", "--directory", "source", "--target", "clone", "--live"}, "用法"},
+		{[]string{"clone", "--compression", "zstd"}, "仅用于 pack"},
+		{[]string{"pack", "--name", "base", "--directory", "source", "--target", "clone", "--compression", "zstd,extra"}, "仅支持 zstd 或 zlib"},
+	} {
+		err := Run(t.Context(), append([]string{"vm", "snapshot"}, tc.args...), new(bytes.Buffer), new(bytes.Buffer))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+	}
+}
 
 func TestCLIVMSnapshotCommands(t *testing.T) {
 	vmDir := t.TempDir()

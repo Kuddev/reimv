@@ -31,7 +31,8 @@ func Validate(spec vm.Spec) error {
 		return err
 	}
 	if spec.Engine == "sinapis-ios" {
-		return validateNative(spec)
+		_, err := validateNative(spec)
+		return err
 	}
 	if spec.Engine == "vphone-cli" {
 		if runtime.GOOS != "darwin" {
