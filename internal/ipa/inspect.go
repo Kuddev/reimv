@@ -39,6 +39,7 @@ type Info struct {
 // Binary records one bundle executable or embedded dynamic library. Slices
 // include non-device variants so diagnostics can explain a universal build.
 type Binary struct {
+	Families  []int           `json:"device_families,omitempty"`
 	Path      string          `json:"path"`
 	BundleID  string          `json:"bundle_id,omitempty"`
 	MinimumOS string          `json:"minimum_os,omitempty"`
@@ -48,6 +49,7 @@ type Binary struct {
 }
 
 type metadata struct {
+	Families    any      `plist:"UIDeviceFamily"`
 	BundleID    string   `plist:"CFBundleIdentifier"`
 	DisplayName string   `plist:"CFBundleDisplayName"`
 	Name        string   `plist:"CFBundleName"`
@@ -274,6 +276,10 @@ func (a *archive) scan(ctx context.Context, opts Options) (Info, error) {
 				kind = mhExecute
 			}
 		}
+		families, err := deviceFamilies(m.Families)
+		if err != nil {
+			return result, fmt.Errorf("%sInfo.plist: %w", target, err)
+		}
 		required, err := capabilities(m.Required)
 		if err != nil {
 			return result, fmt.Errorf("%sInfo.plist: %w", target, err)
@@ -284,7 +290,7 @@ func (a *archive) scan(ctx context.Context, opts Options) (Info, error) {
 			}
 		}
 		meta, err := inspectExecutable(ctx, a.files[file], kind, watch)
-		b := Binary{Path: file, BundleID: m.BundleID, Required: required, MinimumOS: m.MinimumOS, Slices: meta.slices, Watch: watch}
+		b := Binary{Path: file, Families: families, BundleID: m.BundleID, Required: required, MinimumOS: m.MinimumOS, Slices: meta.slices, Watch: watch}
 		if err == nil {
 			err = m.checkPlatform(watch)
 		}

@@ -29,7 +29,7 @@ type Prepared struct {
 }
 
 func removableIssue(issue error) bool {
-	return errors.Is(issue, ErrPlatform) || errors.Is(issue, ErrUnsupportedArch) ||
+	return errors.Is(issue, ErrDeviceFamily) || errors.Is(issue, ErrPlatform) || errors.Is(issue, ErrUnsupportedArch) ||
 		errors.Is(issue, ErrSimulatorBinary) || errors.Is(issue, ErrMinimumOS) ||
 		errors.Is(issue, ErrCapability) || errors.Is(issue, ErrUnsigned) || errors.Is(issue, ErrMissingDependency)
 }

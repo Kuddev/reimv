@@ -123,6 +123,16 @@ func rights(blob []byte) (map[string]any, map[int][]byte, error) {
 	return values, slots, nil
 }
 
+func restrictedKeys(values map[string]any) []string {
+	var removed []string
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		if restricted(key) {
+			removed = append(removed, key)
+		}
+	}
+	return removed
+}
+
 // Keep separate settings for each fat slice. An arm64e-only entitlement
 // must not migrate to another architecture during a shallow bundle sign.
 func (t *signedTree) entitlementArgs(b Binary) ([]string, error) {
@@ -150,12 +160,9 @@ func (t *signedTree) entitlementArgs(b Binary) ([]string, error) {
 		if values == nil {
 			continue
 		}
-		var removed []string
-		for _, key := range slices.Sorted(maps.Keys(values)) {
-			if restricted(key) {
-				delete(values, key)
-				removed = append(removed, key)
-			}
+		removed := restrictedKeys(values)
+		for _, key := range removed {
+			delete(values, key)
 		}
 		doc, err := plist.Marshal(values, plist.XMLFormat)
 		if err != nil {

@@ -91,15 +91,24 @@ func (a *archive) sign(ctx context.Context, root *os.Root, signer string, before
 			return nil, fmt.Errorf("准备签名文件 %s: %w", f.Name, err)
 		}
 	}
-	for _, target := range signingOrder(a.targets) {
+	order := signingOrder(a.targets)
+	settings := make(map[string][]string)
+	for _, target := range order {
 		if a.removed(target) {
 			continue
 		}
-		name := strings.TrimSuffix(target, "/")
 		extra, err := t.entitlementArgs(targets[target])
 		if err != nil {
 			return nil, err
 		}
+		settings[target] = extra
+	}
+	for _, target := range order {
+		extra, ok := settings[target]
+		if !ok {
+			continue
+		}
+		name := strings.TrimSuffix(target, "/")
 		args := append([]string{"-C", "/dev/null", "sign", "--shallow", "--timestamp-url", "none"}, extra...)
 		cmd := exec.CommandContext(ctx, signer, append(args, filepath.FromSlash(name))...)
 		cmd.Dir = root.Name()

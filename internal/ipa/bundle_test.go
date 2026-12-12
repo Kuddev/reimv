@@ -209,3 +209,32 @@ func TestRequiredPluginAndNestedFramework(t *testing.T) {
 		}
 	}
 }
+
+func TestDeviceFamilyPreflight(t *testing.T) {
+	for _, format := range []int{plist.XMLFormat, plist.BinaryFormat} {
+		for _, c := range []struct {
+			families any
+			invalid  bool
+		}{{[]int{2, 2}, false}, {[]int{1, 2}, false}, {[]int{0}, true}, {[]string{"1"}, true}, {[]int{}, true}} {
+			files := bundle(t, "", testfixture.MachO(false), nil)
+			meta := testfixture.Metadata()
+			meta["UIDeviceFamily"] = c.families
+			files[0].Data = testfixture.Plist(t, meta, format)
+			data := testfixture.Archive(t, files...)
+			info, err := Read(bytes.NewReader(data), int64(len(data)))
+			if (err != nil) != c.invalid {
+				t.Fatalf("%v: %v", c, err)
+			}
+			if err != nil {
+				continue
+			}
+			if _, err := info.CheckDevice(Device{Family: 2}); err != nil {
+				t.Fatal(err)
+			}
+			_, err = info.CheckDevice(Device{Family: 1})
+			if errors.Is(err, ErrDeviceFamily) != (len(info.Binaries[0].Families) == 1) {
+				t.Fatal(c, info, err)
+			}
+		}
+	}
+}

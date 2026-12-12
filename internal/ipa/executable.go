@@ -48,6 +48,8 @@ type Slice struct {
 	start, sigOffset, sigLength uint64
 	loads                       []libraryLoad
 	rpaths                      []string
+	restrictedKeys              []string
+	rightsErr                   error
 }
 
 type executableMeta struct {
@@ -372,6 +374,20 @@ func inspectThin(r io.Reader, size uint64, kind uint32) (thinMeta, error) {
 		}
 		meta.CodeSigned = true
 		meta.sigOffset, meta.sigLength = sigOff, sbLen
+		// Inspect the signature while streaming the ZIP member. A DER-only
+		// entitlement blocks a rebuild, not installation of the original.
+		if sbLen > 16<<20 {
+			meta.rightsErr = errRights
+		} else if binary.BigEndian.Uint32(superBlob[8:]) != 0 {
+			blob := make([]byte, sbLen)
+			copy(blob, superBlob[:])
+			if _, err := io.ReadFull(r, blob[12:]); err != nil {
+				return thinMeta{}, err
+			}
+			values, _, err := rights(blob)
+			meta.rightsErr = err
+			meta.restrictedKeys = restrictedKeys(values)
+		}
 	}
 	return meta, nil
 }

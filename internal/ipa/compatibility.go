@@ -11,13 +11,15 @@ import (
 )
 
 var (
-	ErrMinimumOS  = errors.New("MinimumOSVersion 不兼容")
-	ErrCapability = errors.New("UIRequiredDeviceCapabilities 冲突")
+	ErrDeviceFamily = errors.New("UIDeviceFamily 不兼容")
+	ErrMinimumOS    = errors.New("MinimumOSVersion 不兼容")
+	ErrCapability   = errors.New("UIRequiredDeviceCapabilities 冲突")
 )
 
 // Device contains facts reported by the running guest. A missing capability
 // is unknown, while a false capability is explicitly unavailable.
 type Device struct {
+	Family       int // 1 = iPhone, 2 = iPad, 0 = unknown iOS device
 	Version      string
 	Capabilities map[string]bool
 }
@@ -78,6 +80,15 @@ func (b Binary) check(d Device) ([]string, error) {
 		return nil, nil
 	}
 	var unknown []string
+	if len(b.Families) > 0 {
+		phone, pad := slices.Contains(b.Families, 1), slices.Contains(b.Families, 2)
+		if !phone && !pad || d.Family != 0 && !slices.Contains(b.Families, d.Family) {
+			return nil, fmt.Errorf("%w: 组件支持 %v，目标设备族 %d", ErrDeviceFamily, b.Families, d.Family)
+		}
+		if d.Family == 0 && phone != pad {
+			unknown = append(unknown, "UIDeviceFamily")
+		}
+	}
 	for _, key := range slices.Sorted(maps.Keys(b.Required)) {
 		have, known := d.Capabilities[key]
 		if !known {
@@ -187,4 +198,35 @@ func (i *Info) CheckDeviceContext(ctx context.Context, d Device) ([]string, erro
 	}
 	slices.Sort(unknown)
 	return slices.Compact(unknown), nil
+}
+
+// deviceFamilies accepts only positive integer identifiers. Unknown future
+// identifiers may accompany an iOS family in universal bundles.
+func deviceFamilies(value any) ([]int, error) {
+	if value == nil {
+		return nil, nil
+	}
+	invalid := errors.New("UIDeviceFamily 必须为非空正整数数组")
+	values, ok := value.([]any)
+	if !ok || len(values) == 0 || len(values) > 64 {
+		return nil, invalid
+	}
+	var out []int
+	for _, v := range values {
+		var n uint64
+		switch x := v.(type) {
+		case uint64:
+			n = x
+		case int64:
+			n = uint64(x)
+		default:
+			return nil, invalid
+		}
+		if n < 1 || n > 65535 {
+			return nil, invalid
+		}
+		out = append(out, int(n))
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
