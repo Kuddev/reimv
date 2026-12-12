@@ -224,3 +224,29 @@ func TestHealthAcceptsExplicitSuccess(t *testing.T) {
 		srv.Close()
 	}
 }
+
+func TestRPCRejectionRequiresMatchingEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		body     string
+		rejected bool
+	}{
+		{`{"id":1,"error":{"code":"MIInstallerBusy"}}`, true},
+		{`{"id":1,"error":{"code":-1,"message":"MIInstallerBusy"}}`, true},
+		{`{"error":{"code":"MIInstallerBusy"}}`, false},
+		{`{"id":2,"error":{"code":"MIInstallerBusy"}}`, false},
+		{`{"id":1,"error":{"code":"MIInstallerBusy"},"result":{}}`, false},
+	} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(tc.body)) }))
+		client, err := New(s.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.RPC(t.Context(), "apps.install", nil)
+		client.Close()
+		s.Close()
+		var rejection *RPCRejection
+		if err == nil || errors.As(err, &rejection) != tc.rejected || tc.rejected && (rejection.Code != "MIInstallerBusy" || rejection.Method != "apps.install") {
+			t.Fatal(tc.body, err)
+		}
+	}
+}

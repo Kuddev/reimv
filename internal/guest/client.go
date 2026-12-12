@@ -204,6 +204,16 @@ func (c *Client) Upload(ctx context.Context, guestPath string, r io.Reader, size
 	return err
 }
 
+// RPCRejection is a negative acknowledgement for this request. Transport
+// failures and ambiguous replies cannot establish a rejected operation.
+type RPCRejection struct {
+	Method, Code, Message string
+}
+
+func (e *RPCRejection) Error() string {
+	return fmt.Sprintf("%s 失败：%s", e.Method, e.Message)
+}
+
 func (c *Client) RPC(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	id := c.sequence.Add(1)
 	body, err := json.Marshal(struct {
@@ -229,14 +239,28 @@ func (c *Client) RPC(ctx context.Context, method string, params any) (json.RawMe
 	if err := json.Unmarshal(data, &reply); err != nil {
 		return nil, fmt.Errorf("%s 返回无效 JSON：%w", method, err)
 	}
-	if e, ok := reply["error"]; ok && string(e) != "null" {
-		return nil, fmt.Errorf("%s 失败：%s", method, limited(e, 1024))
-	}
 	if replyID, ok := reply["id"]; ok {
 		var value uint64
 		if err := json.Unmarshal(replyID, &value); err != nil || value != id {
 			return nil, fmt.Errorf("%s 返回的 RPC id 不匹配", method)
 		}
+	}
+	if e, ok := reply["error"]; ok && string(e) != "null" {
+		message := limited(e, 1024)
+		if _, hasResult := reply["result"]; hasResult && string(reply["result"]) != "null" || reply["id"] == nil {
+			return nil, fmt.Errorf("%s 失败：%s", method, message)
+		}
+		var detail struct {
+			Code    json.RawMessage
+			Message string
+		}
+		var code string
+		if len(e) <= 4096 && json.Unmarshal(e, &detail) == nil {
+			if json.Unmarshal(detail.Code, &code) != nil || code == "" {
+				code = detail.Message
+			}
+		}
+		return nil, &RPCRejection{Method: method, Code: code, Message: message}
 	}
 	result, ok := reply["result"]
 	if !ok {
