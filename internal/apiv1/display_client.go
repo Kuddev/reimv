@@ -51,6 +51,16 @@ type remoteDisplay struct {
 
 var _ uiapi.DisplayBackend = (*Client)(nil)
 
+func sendDisplayOpen(stream grpc.BidiStreamingClient[pb.DisplayClientMessage, pb.DisplayServerMessage], open *pb.DisplayOpen) error {
+	err := stream.Send(&pb.DisplayClientMessage{Message: &pb.DisplayClientMessage_Open{Open: open}})
+	// An interceptor may reject the stream before Send. The caller must
+	// still Recv to retrieve the actual RPC status instead of a bare EOF.
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
+}
+
 func (c *Client) OpenDisplay(ctx context.Context, request uiapi.DisplayRequest) (uiapi.DisplaySession, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -68,7 +78,7 @@ func (c *Client) OpenDisplay(ctx context.Context, request uiapi.DisplayRequest) 
 	stopOpen := context.AfterFunc(ctx, cancel)
 	stream, err := pb.NewDevicesClient(conn).Display(bearer(wireCtx, token))
 	if err == nil {
-		err = stream.Send(&pb.DisplayClientMessage{Message: &pb.DisplayClientMessage_Open{Open: &pb.DisplayOpen{Id: request.ID, Display: request.Display, Fps: request.FPS, Scale: request.Scale}}})
+		err = sendDisplayOpen(stream, &pb.DisplayOpen{Id: request.ID, Display: request.Display, Fps: request.FPS, Scale: request.Scale})
 	}
 	var ready *pb.DisplayServerMessage
 	if err == nil {

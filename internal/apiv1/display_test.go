@@ -227,6 +227,24 @@ func openRemote(t *testing.T, c *Client, b *displayBackendFixture) (*remoteDispl
 	t.Cleanup(func() { r.Close() })
 	return r, receive(t, b.opened)
 }
+
+type rejectedDisplayStream struct {
+	grpc.BidiStreamingClient[pb.DisplayClientMessage, pb.DisplayServerMessage]
+	err error
+}
+
+func (s rejectedDisplayStream) Send(*pb.DisplayClientMessage) error { return s.err }
+
+func TestDisplayOpenDefersOnlyEOFToRecv(t *testing.T) {
+	for _, tc := range []struct{ send, want error }{
+		{nil, nil}, {io.EOF, nil}, {io.ErrClosedPipe, io.ErrClosedPipe},
+	} {
+		if err := sendDisplayOpen(rejectedDisplayStream{err: tc.send}, &pb.DisplayOpen{}); err != tc.want {
+			t.Errorf("send %v: got %v, want %v", tc.send, err, tc.want)
+		}
+	}
+}
+
 func rawDisplay(t *testing.T, c *Client, token string) (grpc.BidiStreamingClient[pb.DisplayClientMessage, pb.DisplayServerMessage], context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -238,7 +256,7 @@ func rawDisplay(t *testing.T, c *Client, token string) (grpc.BidiStreamingClient
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&pb.DisplayClientMessage{Message: &pb.DisplayClientMessage_Open{Open: &pb.DisplayOpen{Id: displayVM, Scale: 1, Fps: 120}}}); err != nil {
+	if err := sendDisplayOpen(stream, &pb.DisplayOpen{Id: displayVM, Scale: 1, Fps: 120}); err != nil {
 		t.Fatal(err)
 	}
 	return stream, cancel
