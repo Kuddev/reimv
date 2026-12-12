@@ -153,6 +153,18 @@ func (b Binary) deviceSlice(d Device) Slice {
 	return selected
 }
 
+// HasAlternateSlices reports whether learning the guest's arm64e capability
+// can change the selection made by offline inspection.
+func (i Info) HasAlternateSlices() bool {
+	preferE := Device{Capabilities: map[string]bool{"arm64e": true}}
+	for _, b := range i.Binaries {
+		if !b.Watch && b.deviceSlice(Device{}).Arch != b.deviceSlice(preferE).Arch {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckDevice reports unknown requirements separately from known conflicts.
 func (i Info) CheckDevice(d Device) ([]string, error) {
 	return i.CheckDeviceContext(context.Background(), d)

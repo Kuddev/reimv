@@ -160,3 +160,22 @@ func File(t testing.TB, data []byte) string {
 	}
 	return p
 }
+
+// FatARM64 pairs two arm64 test images and marks the second as arm64e.
+func FatARM64(first, second []byte) []byte {
+	second = bytes.Clone(second)
+	binary.LittleEndian.PutUint32(second[8:], 2)
+	data := make([]byte, 48)
+	be := binary.BigEndian
+	be.PutUint32(data, 0xcafebabe)
+	be.PutUint32(data[4:], 2)
+	for i, part := range [][]byte{first, second} {
+		e := data[8+i*20:]
+		be.PutUint32(e, 0x0100000c)
+		be.PutUint32(e[4:], uint32(i*2))
+		be.PutUint32(e[8:], uint32(len(data)))
+		be.PutUint32(e[12:], uint32(len(part)))
+		data = append(data, part...)
+	}
+	return data
+}

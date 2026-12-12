@@ -72,19 +72,7 @@ func TestLibraryGraphExtensionProcessAndFilter(t *testing.T) {
 func TestLibraryGraphSelectsDeviceSlice(t *testing.T) {
 	first := testfixture.MachO(false)
 	second := testfixture.WithLoads(testfixture.MachO(false), "load @rpath/Extra.dylib")
-	binary.LittleEndian.PutUint32(second[8:], 2)
-	data := make([]byte, 48)
-	be := binary.BigEndian
-	be.PutUint32(data, 0xcafebabe)
-	be.PutUint32(data[4:], 2)
-	for i, part := range [][]byte{first, second} {
-		e := data[8+i*20:]
-		be.PutUint32(e, cpuTypeARM64)
-		be.PutUint32(e[4:], uint32(i*2))
-		be.PutUint32(e[8:], uint32(len(data)))
-		be.PutUint32(e[12:], uint32(len(part)))
-		data = append(data, part...)
-	}
+	data := testfixture.FatARM64(first, second)
 	info, err := Inspect(testfixture.File(t, testfixture.Archive(t, bundle(t, "", data, nil)...)))
 	if err != nil {
 		t.Fatal(err)

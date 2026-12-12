@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -81,7 +82,9 @@ func InstallWithProgress(ctx context.Context, client Guest, path string, launch 
 	}
 	result.App, err = ipa.ReadContext(ctx, f, s.Size())
 	result.App.File = s.Name()
-	if err != nil {
+	// Offline inspection prefers arm64. For a universal binary, check the
+	// guest-selected graph before rejecting a load unique to that slice.
+	if err != nil && !(errors.Is(err, ipa.ErrMissingDependency) && result.App.HasAlternateSlices()) {
 		return result, err
 	}
 	if !result.App.CodeSigned {
