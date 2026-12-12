@@ -300,6 +300,24 @@ static void verify_direct_readback(void)
     verify_damage(&m, 2, 1, 31, 6);
     verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
 
+    /* Opaque outer rows, with optional alpha-only changes on either side
+     * of a single changed pixel. Neither changes the published rectangle. */
+    for (unsigned y = 0; y < HEIGHT; y++) {
+        for (unsigned x = 0; x < WIDTH; x++) {
+            pixels[y * STRIDE + 4 * x + 3] = 255;
+        }
+    }
+    for (unsigned mask = 0; mask < 4; mask++) {
+        pixels[STRIDE + 4 * (WIDTH - 1) + 3] = (mask & 1) ? 0 : 255;
+        pixels[5 * STRIDE + 3] = (mask & 2) ? 1 : 255;
+        pixels[3 * STRIDE + 4 * 7]++;
+        now_ns += 10000000;
+        readback(id, pixels, STRIDE, WIDTH, HEIGHT, NULL);
+        verify_damage(&m, 7, 3, 1, 1);
+        verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
+    }
+    g_assert_cmpuint(frame_events - before, ==, WIDTH * 3 + 6);
+    before = frame_events;
     now_ns += 10000000;
     write = sinapis_display_begin(id, WIDTH, HEIGHT);
     dst = sinapis_display_readback(write, &stride);
@@ -309,7 +327,7 @@ static void verify_direct_readback(void)
     memset(dst, 42, stride * HEIGHT);
     sinapis_display_convert(write, dst, stride);
     sinapis_display_finish(id, write, true);
-    g_assert_cmpuint(frame_events - before, ==, WIDTH * 3 + 2);
+    g_assert_cmpuint(frame_events, ==, before);
     verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
     sinapis_display_unregister(id);
     drop_mapping(&m);
@@ -476,7 +494,8 @@ static void benchmark_readback(int id, Mapping *m, uint8_t *src[2], unsigned pit
     g_free(scratch);
 }
 
-static void benchmark_local_update(int id, Mapping *m, uint8_t *src, unsigned pitch)
+static void benchmark_local_update(int id, Mapping *m, uint8_t *src, unsigned pitch,
+                                   const char *alpha)
 {
     unsigned width = m->frames->width, height = m->frames->height;
     unsigned before = frame_events;
@@ -495,8 +514,8 @@ static void benchmark_local_update(int id, Mapping *m, uint8_t *src, unsigned pi
         bytes += (uint64_t)r.width * r.height * 4;
     }
     double ms = (g_get_monotonic_time() - start) / 60000.;
-    printf("%ux%u readback=direct 32x32 %.3f ms/frame; %" PRIu64 " dirty BGRA bytes/frame\n",
-           width, height, ms, bytes / 60);
+    printf("%ux%u readback=direct 32x32 alpha=%s %.3f ms/frame; %" PRIu64
+           " dirty BGRA bytes/frame\n", width, height, alpha, ms, bytes / 60);
     g_assert_cmpuint(frame_events - before, ==, 60);
     verify_pixels(m, src, pitch, width, height, 1);
 }
@@ -527,7 +546,14 @@ static void benchmark(void)
         }
         if (scale == 1) {
             benchmark_readback(id, &m, src, stride);
-            benchmark_local_update(id, &m, src[1], stride);
+            benchmark_local_update(id, &m, src[1], stride, "mixed");
+            uint8_t *opaque = g_malloc(bytes);
+            memcpy(opaque, src[1], bytes);
+            for (size_t j = 3; j < bytes; j += 4) {
+                opaque[j] = 255;
+            }
+            benchmark_local_update(id, &m, opaque, stride, "opaque");
+            g_free(opaque);
         }
         for (unsigned moving = 0; moving < 2; moving++) {
             unsigned before = frame_events;

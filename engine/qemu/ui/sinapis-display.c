@@ -271,10 +271,16 @@ static void convert_bgra(SinapisFrameWrite *w, const uint8_t *pixels, size_t str
         if (w->scale != 1 || stride != w->stride) {
             return;
         }
-        /* A single dirty rectangle needs only its first and last row. Leave
-         * an unchanged slot unpublished, without writing its alpha plane. */
         unsigned first = 0, end = w->out_height;
+        unsigned normalize = 0;
         if (previous) {
+            /* The last publication is opaque. Byte-identical rows need
+             * neither an RGB comparison nor another write to the slot. */
+            while (first < end && !memcmp(out + first * stride,
+                                          previous + first * stride, row_bytes)) {
+                first++;
+            }
+            normalize = first;
             while (first < end && same_rgb(out + first * stride,
                                            previous + first * stride, w->width)) {
                 first++;
@@ -282,14 +288,24 @@ static void convert_bgra(SinapisFrameWrite *w, const uint8_t *pixels, size_t str
             if (first == end) {
                 return;
             }
+            while (end > first + 1 && !memcmp(out + (end - 1) * stride,
+                                               previous + (end - 1) * stride, row_bytes)) {
+                end--;
+            }
+            /* A visible change is certain now. Repair alpha-only rows
+             * while still in cache, keeping them out of the dirty bounds. */
             while (end > first + 1 && same_rgb(out + (end - 1) * stride,
                                                previous + (end - 1) * stride, w->width)) {
                 end--;
+                uint8_t *row = out + end * stride;
+                opaque_row(row, row, w->width);
             }
         }
-        for (unsigned y = 0; y < w->out_height; y++) {
+        for (unsigned y = normalize; y < end; y++) {
             uint8_t *row = out + y * stride;
             opaque_row(row, row, w->width);
+        }
+        for (unsigned y = 0; y < w->out_height; y++) {
             versions[y] = w->generation;
         }
         w->first = first;
