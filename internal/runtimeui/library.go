@@ -192,7 +192,7 @@ func device(record vm.Record, confirmed bool) uiapi.Device {
 		capabilities[action] = capability
 	}
 	capabilities["logs"] = uiapi.Capability{Available: confirmed, Reason: "刷新资料库后读取后台日志。"}
-	capabilities["app.install"] = uiapi.Capability{Available: confirmed && record.Engine == "sinapis-ios" && record.GuestReady && state == "running", Reason: "客体代理就绪后可以安装 IPA"}
+	capabilities["app.install"] = uiapi.Capability{Available: confirmed && record.NativeGuestID() == vm.IOSARM64 && record.GuestReady && state == "running", Reason: "iOS 客体代理就绪后可以安装 IPA"}
 	capabilities["console"] = capabilities["console.embed"]
 	capabilities["snapshot"] = uiapi.Capability{Reason: "刷新资料库后读取快照。"}
 
@@ -213,7 +213,13 @@ func device(record vm.Record, confirmed bool) uiapi.Device {
 		}
 		d.Network = "NAT (virtio-net)"
 		d.DisplayHz = engine.DisplayHz(record.DisplayHz)
-		d.Display, d.DisplayScale = nativeDisplaySummary(record.Directory, d.DisplayHz)
+		if record.NativeGuestID() == vm.IOSARM64 {
+			d.Display, d.DisplayScale = nativeDisplaySummary(record.Directory, d.DisplayHz)
+		} else {
+			// Endpoint is a legacy vphoned URL. Native v1 stays inside the daemon.
+			d.Endpoint = ""
+			return d
+		}
 	}
 	if d.Endpoint == "" && runtime.GOOS == "linux" && record.Engine == "vphone-linux" {
 		d.Endpoint = fmt.Sprintf("vsock://%d:1339", record.CID)

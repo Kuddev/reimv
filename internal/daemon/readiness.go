@@ -115,7 +115,7 @@ func probeNativeReady(ctx context.Context, p *process) error {
 	delay := 50 * time.Millisecond
 	for {
 		probe, stop := context.WithTimeout(ctx, 30*time.Second)
-		_, last := p.channels.client.Health(probe)
+		last := p.channels.probe.Health(probe)
 		stop()
 		if last == nil {
 			return ctx.Err()

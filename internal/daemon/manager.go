@@ -312,7 +312,7 @@ func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) (vm.Rec
 	if state.Status == "paused" && !state.Running {
 		m.scheduleIdleTrim(p, engine.QueryState, trimWorkingSet)
 	}
-	if state.Running && p.record.Engine == "sinapis-ios" && !p.record.GuestReady {
+	if state.Running && p.channels != nil && !p.record.GuestReady {
 		p.record.State = "starting"
 	}
 	p.record.Detail = "引擎已确认运行状态：" + state.Status
@@ -343,9 +343,14 @@ func (m *Manager) Stop(ctx context.Context, id string) (vm.Record, error) {
 	spec, done, qmp := p.record.Spec, p.done, p.qmp
 	m.mu.Unlock()
 	grace, cancel := context.WithTimeout(ctx, 10*time.Second)
-	err := engine.Shutdown(grace, spec)
+	var err error
+	if p.channels != nil {
+		err = p.channels.probe.Shutdown(grace)
+	} else {
+		err = engine.Shutdown(grace, spec)
+	}
 	cancel()
-	if err != nil && (spec.Engine == "vphone-linux" || spec.Engine == "sinapis-ios") {
+	if err != nil && (spec.Engine == "vphone-linux" || p.channels != nil) {
 		target := qmp
 		if target == "" && spec.Engine == "vphone-linux" {
 			dir, _ := m.library.Directory(id)

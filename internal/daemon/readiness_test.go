@@ -35,7 +35,7 @@ func TestExplicitBootWaitRequiresHealthAndHonorsCancellation(t *testing.T) {
 			m := NewManager(t.TempDir())
 			ch := make(chan struct{})
 			close(ch)
-			p := &process{record: vm.Record{Spec: vm.Spec{ID: "phone", Endpoint: server.URL}, State: "starting"}, done: make(chan struct{}), channels: &nativeChannels{client: client, ready: ch}}
+			p := &process{record: vm.Record{Spec: vm.Spec{ID: "phone", Endpoint: server.URL}, State: "starting"}, done: make(chan struct{}), channels: &nativeChannels{probe: iosProbe{client: client}, ready: ch}}
 			m.active["phone"] = p
 			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 			defer cancel()
@@ -94,7 +94,7 @@ func TestSharedReadinessAndIndependentCancellation(t *testing.T) {
 			close(ready)
 			m := NewManager(t.TempDir())
 			m.active["phone"] = &process{record: vm.Record{Spec: vm.Spec{ID: "phone"}, State: "starting"},
-				done: make(chan struct{}), channels: &nativeChannels{ready: ready, client: client}}
+				done: make(chan struct{}), channels: &nativeChannels{ready: ready, probe: iosProbe{client: client}}}
 			wait := func(ctx context.Context) <-chan error {
 				done := make(chan error, 1)
 				go func() {

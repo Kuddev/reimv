@@ -78,6 +78,9 @@ func CommandWithOptions(spec vm.Spec, qmp string, translationThreads int) (*exec
 
 // Shutdown requests a guest shutdown. It does not kill a PID or signal unrelated VMs.
 func Shutdown(ctx context.Context, spec vm.Spec) error {
+	if spec.Engine == "sinapis-ios" && spec.NativeGuestID() != vm.IOSARM64 {
+		return errors.New("该客体需要通过原生代理请求关机")
+	}
 	if spec.Engine == "vphone-cli" {
 		return exec.CommandContext(ctx, spec.Runtime, "vm", "stop", "-l", filepath.Dir(spec.Directory), filepath.Base(spec.Directory)).Run()
 	}
