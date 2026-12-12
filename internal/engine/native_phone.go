@@ -18,7 +18,6 @@ import (
 const (
 	DefaultDisplayHz   = 60
 	DefaultDisplayHz60 = DefaultDisplayHz
-	DefaultTCG_TBSize  = 2048
 )
 
 type NativeOptions struct {
@@ -27,43 +26,6 @@ type NativeOptions struct {
 	Headless                          bool
 	TranslationThreads                int
 	TBSizeMB                          int
-}
-
-// RecommendedTBSizeMB selects a safe QEMU TCG translation block cache size for
-// the host's physical memory so 12 GiB hosts avoid OOM while 16 GiB+ hosts keep
-// full 2048 MiB JIT cache capacity.
-func RecommendedTBSizeMB(hostMemoryGiB int) int {
-	switch {
-	case hostMemoryGiB <= 0:
-		return DefaultTCG_TBSize
-	case hostMemoryGiB < 12:
-		return 512
-	case hostMemoryGiB < 16:
-		return 1024
-	default:
-		return DefaultTCG_TBSize
-	}
-}
-
-func resolveTBSizeMB(option int, getenv func(string) string) int {
-	tb := option
-	if tb <= 0 && getenv != nil {
-		if raw := strings.TrimSpace(getenv("SINAPIS_TCG_TB_SIZE")); raw != "" {
-			if parsed, err := strconv.Atoi(raw); err == nil {
-				tb = parsed
-			}
-		}
-	}
-	if tb <= 0 {
-		return DefaultTCG_TBSize
-	}
-	if tb < 256 {
-		return 256
-	}
-	if tb > 4096 {
-		return 4096
-	}
-	return tb
 }
 
 func DisplayHz(specHz int) int {
@@ -82,15 +44,6 @@ func resolveDisplayHz(specHz int, getenv func(string) string) int {
 		}
 	}
 	return DefaultDisplayHz
-}
-
-// RecommendedTranslationThreads leaves a logical CPU for the SEP, renderer and
-// host I/O when the VM has no explicit CPU count.
-func RecommendedTranslationThreads(hostCPUs int) int {
-	if hostCPUs <= 1 {
-		return 1
-	}
-	return min(4, hostCPUs-1)
 }
 
 // shaderCacheEnv builds persistent Vulkan/Mesa/DXVK shader cache environment
@@ -224,21 +177,20 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 	if err != nil || ecid == 0 {
 		return nil, errors.New("设备ECID无效")
 	}
-	cpus, memory := spec.CPUs, spec.MemoryGiB
-	if cpus == 0 {
-		cpus = RecommendedTranslationThreads(runtime.NumCPU())
+	tcg, err := ARM64AppleGXF.TCG(ARM64TCGOptions{
+		CPUs: spec.CPUs, TranslationThreads: options.TranslationThreads, TBSizeMB: options.TBSizeMB,
+	})
+	if err != nil {
+		return nil, err
 	}
-	if options.TranslationThreads > 0 {
-		cpus = options.TranslationThreads
-	}
+	memory := spec.MemoryGiB
 	if memory == 0 {
 		memory = 6
 	}
 	hz := DisplayHz(spec.DisplayHz)
-	tbSize := resolveTBSizeMB(options.TBSizeMB, os.Getenv)
 	rom := filepath.Join(spec.Directory, "OpenSEP.bin")
 	machine := fmt.Sprintf("vresearch101,ecid=0x%x,sep-rom=%s", ecid, rom)
-	args := []string{"-accel", fmt.Sprintf("tcg,thread=multi,tb-size=%d", tbSize), "-smp", fmt.Sprintf("%d,maxcpus=%d", cpus, cpus+1), "-m", fmt.Sprintf("%dG", memory), "-bios", filepath.Join(spec.Directory, "OpenAVB.bin"), "-display", "none", "-nic", "user,model=virtio-net-pci", "-global", "virtio-net-pci.romfile="}
+	args := []string{"-accel", tcg.Accel, "-smp", fmt.Sprintf("%d,maxcpus=%d", tcg.CPUs, tcg.CPUs+1), "-m", fmt.Sprintf("%dG", memory), "-bios", filepath.Join(spec.Directory, "OpenAVB.bin"), "-display", "none", "-nic", "user,model=virtio-net-pci", "-global", "virtio-net-pci.romfile="}
 	if !options.Headless {
 		// The daemon captures stdout in engine.log, including guest boot and
 		// panic diagnostics that QEMU's default virtual console would hide.
@@ -335,19 +287,6 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 		// the fixed QEMU xHCI reports the root ports as non-removable.
 		cmd.Env = append(cmd.Env, "VPHONE_XHCI_NONREMOVABLE=0x1fe")
 	}
-	// 恢复系统和 SSH 安装同样执行 ARM 客体；CPU 转译参数与是否创建图形设备无关。
-	// 沿用正常启动已固定的上游参数，并保留显式覆盖以进行同机性能对照。
-	for _, setting := range []string{
-		"VPHONE_TARGET_PAGE_BITS=14",
-		"VPHONE_TLB_RANGE_PAGES=1",
-		"VPHONE_XPAGE_LINKS=1",
-		"VPHONE_RET_PREFETCH=2",
-		"QEMU_TLB_UNSYNCED=2",
-	} {
-		name, _, _ := strings.Cut(setting, "=")
-		if os.Getenv(name) == "" {
-			cmd.Env = append(cmd.Env, setting)
-		}
-	}
+	cmd.Env = append(cmd.Env, tcg.Env...)
 	return cmd, nil
 }
