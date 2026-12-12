@@ -12,13 +12,15 @@ import (
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
-// The pinned qemu-vphone 74a7cda52b41843da77fc1091c439c03dd56104d
-// (meson.build:223, hw/vmapple/vresearch101.c:20) only supports x86 WHPX.
-// A future runtime must explicitly pair WHPX with the Apple board and CPU.
+// Capabilities queries the sinapis-ios runtime without an individual VM.
 func whpxCapability(directory string, manifest Manifest, probe func() host.Check) uiapi.Capability {
+	return iosGuestProfile().whpxCapability(directory, manifest, probe)
+}
+
+func (p GuestProfile) whpxCapability(directory string, manifest Manifest, probe func() host.Check) uiapi.Capability {
 	c := manifest.Capabilities
 	if manifest.Schema != 1 || manifest.Platform != "windows-arm64" ||
-		c.Board != "vresearch101" || c.CPU != "apple-gxf" || c.Accelerator != "whpx" {
+		c.Board != p.Board || c.CPU != string(p.CPU) || c.Accelerator != "whpx" {
 		return uiapi.Capability{Reason: "引擎清单未声明该板卡和处理器支持 Windows ARM64 硬件虚拟化"}
 	}
 	if check := probe(); !check.Available {
@@ -47,24 +49,26 @@ func NativeCommandWithAccelerator(spec vm.Spec, options NativeOptions, accelerat
 
 func nativeCommandWithAccelerator(spec vm.Spec, options NativeOptions, accelerator string, probe func() host.Check) (*exec.Cmd, error) {
 	switch accelerator {
-	case "", "tcg":
-		return NativeCommand(spec, options)
-	case "whpx":
-		if spec.Engine != "sinapis-ios" {
-			return nil, errors.New("该引擎不支持 Windows ARM64 硬件虚拟化")
-		}
+	case "", "tcg", "whpx":
 	default:
 		return nil, fmt.Errorf("未知原生加速器 %q", accelerator)
 	}
-	cmd, err := NativeCommand(spec, options)
+	if err := spec.Validate(); err != nil {
+		return nil, err
+	}
+	profile, err := NativeGuestProfile(spec)
 	if err != nil {
 		return nil, err
+	}
+	cmd, err := profile.command(spec, options)
+	if err != nil || accelerator != "whpx" {
+		return cmd, err
 	}
 	manifest, err := ReadManifest(spec.Runtime)
 	if err != nil {
 		return nil, err
 	}
-	if capability := whpxCapability(spec.Runtime, manifest, probe); !capability.Available {
+	if capability := profile.whpxCapability(spec.Runtime, manifest, probe); !capability.Available {
 		return nil, errors.New(capability.Reason)
 	}
 	// Replace the entire accelerator argument, including all TCG-only options.

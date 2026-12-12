@@ -120,15 +120,6 @@ func NativeExecutable(directory string) string {
 	return filepath.Join(directory, name)
 }
 
-func validateNative(spec vm.Spec) (vm.DiskBase, error) {
-	for _, name := range []string{NativeExecutable(spec.Runtime), filepath.Join(spec.Directory, "OpenAVB.bin"), filepath.Join(spec.Directory, "OpenSEP.bin"), filepath.Join(spec.Directory, "nvram.bin"), filepath.Join(spec.Directory, "ecid")} {
-		if err := regular(name); err != nil {
-			return vm.DiskBase{}, err
-		}
-	}
-	return vm.FindDiskBase(spec.Directory)
-}
-
 func localChardev(id, address string, server bool) (string, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
@@ -159,29 +150,21 @@ func nativeRootDrive(path, format, goos string, memoryGiB int) string {
 	return drive + rootImageOptions(format, goos, memoryGiB)
 }
 
-// NativeCommand uses argv directly and never launches a shell or WSL. Graphic
-// startup requires a runtime declaring the Apple guest display implementation.
+// NativeCommand uses TCG and launches the engine directly without a shell or WSL.
 func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
-	if err := spec.Validate(); err != nil {
-		return nil, err
-	}
-	base, err := validateNative(spec)
+	return NativeCommandWithAccelerator(spec, options, "tcg")
+}
+
+func (p GuestProfile) command(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
+	base, err := p.validateFiles(spec)
 	if err != nil {
 		return nil, err
-	}
-	identity, err := os.ReadFile(filepath.Join(spec.Directory, "ecid"))
-	if err != nil {
-		return nil, err
-	}
-	ecid, err := strconv.ParseUint(strings.TrimSpace(string(identity)), 0, 64)
-	if err != nil || ecid == 0 {
-		return nil, errors.New("设备ECID无效")
 	}
 	memory := spec.MemoryGiB
 	if memory == 0 {
-		memory = 6
+		memory = p.DefaultMemoryGiB
 	}
-	tcg, err := ARM64AppleGXF.TCG(ARM64TCGOptions{
+	tcg, err := p.CPU.TCG(ARM64TCGOptions{
 		CPUs: spec.CPUs, MemoryGiB: memory,
 		TranslationThreads: options.TranslationThreads, TBSizeMB: options.TBSizeMB,
 	})
@@ -189,30 +172,17 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 		return nil, err
 	}
 	hz := DisplayHz(spec.DisplayHz)
-	rom := filepath.Join(spec.Directory, "OpenSEP.bin")
-	machine := fmt.Sprintf("vresearch101,ecid=0x%x,sep-rom=%s", ecid, rom)
-	args := []string{"-accel", tcg.Accel, "-smp", fmt.Sprintf("%d,maxcpus=%d", tcg.CPUs, tcg.CPUs+1), "-m", fmt.Sprintf("%dG", memory), "-bios", filepath.Join(spec.Directory, "OpenAVB.bin"), "-display", "none", "-nic", "user,model=virtio-net-pci", "-global", "virtio-net-pci.romfile="}
+	boot, err := p.boot(spec, tcg.CPUs, hz, options.Headless)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"-accel", tcg.Accel, "-smp", boot.smp, "-m", fmt.Sprintf("%dG", memory)}
+	args = append(args, boot.firmwareArgs...)
+	args = append(args, "-display", "none", "-nic", "user,model=virtio-net-pci", "-global", "virtio-net-pci.romfile=")
 	if !options.Headless {
 		// The daemon captures stdout in engine.log, including guest boot and
 		// panic diagnostics that QEMU's default virtual console would hide.
 		args = append(args, "-serial", "stdio", "-monitor", "none")
-		manifest, err := ReadManifest(spec.Runtime)
-		if err != nil {
-			return nil, err
-		}
-		if !manifest.Capabilities.Graphics {
-			return nil, errors.New("当前引擎核心尚未包含iOS显示组件，无法启动图形桌面")
-		}
-
-		resolution, err := os.ReadFile(filepath.Join(spec.Directory, "gfx-res"))
-		if err != nil {
-			return nil, err
-		}
-		var width, height int
-		if _, err := fmt.Sscanf(strings.TrimSpace(string(resolution)), "%dx%d", &width, &height); err != nil || width < 1 || height < 1 || width > 8192 || height > 8192 {
-			return nil, errors.New("设备显示分辨率无效")
-		}
-		machine += fmt.Sprintf(",gfx-device=apple-gfx-mmio,memory-backend=ram0,gfx-modes=%dx%d@%d", width, height, hz)
 		switch runtime.GOOS {
 		case "windows":
 			args = append(args, "-object", fmt.Sprintf("memory-backend-sinapis,id=ram0,size=%dG", memory))
@@ -231,9 +201,8 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 			args = append(args, "-object", fmt.Sprintf("memory-backend-file,id=ram0,size=%dG,mem-path=%s,share=on", memory, options.SharedMemory))
 		}
 	}
-	args = append(args, "-M", machine)
-	nvram := filepath.Join(spec.Directory, "nvram.bin")
-	args = append(args, "-drive", "file="+nvram+",if=pflash,format=raw,offset=16384,file.locking=off", "-drive", "file="+nvram+",if=none,id=aux-pci,format=raw,offset=16384,file.locking=off")
+	args = append(args, "-M", p.Board+boot.machineOptions)
+	args = append(args, boot.beforeRoot...)
 	disk := filepath.Join(spec.Directory, base.Name)
 	rootDisk, format, err := writableRoot(spec.Directory, base)
 	if err != nil {
@@ -244,9 +213,7 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 		readOnly = ",readonly=on"
 	}
 	args = append(args, "-drive", "file="+disk+",if=pflash,format="+base.Format+",file.locking=off"+readOnly, "-drive", nativeRootDrive(rootDisk, format, runtime.GOOS, memory))
-	if sep := filepath.Join(spec.Directory, "SEPStorage"); regular(sep) == nil {
-		args = append(args, "-drive", "file="+sep+",if=none,id=sep-storage,format=raw,file.locking=off")
-	}
+	args = append(args, boot.afterRoot...)
 	if options.QMP != "" {
 		network, address, err := monitorAddress(options.QMP)
 		if err != nil {
@@ -270,11 +237,14 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 		args = append(args, "-chardev", chardev, "-device", fmt.Sprintf("sinapis-vsock-pci,guest-cid=%d,chardev=vsock", spec.CID))
 	}
 	if options.USBTransport != "" {
+		if boot.usbGlobal == "" {
+			return nil, errors.New("当前客体板卡不支持 USB 通道")
+		}
 		chardev, err := localChardev("vusb", options.USBTransport, true)
 		if err != nil {
 			return nil, err
 		}
-		args = append(args, "-chardev", chardev, "-global", "vresearch-vusb.chardev=vusb")
+		args = append(args, "-chardev", chardev, "-global", boot.usbGlobal)
 	}
 	cmd := exec.Command(NativeExecutable(spec.Runtime), args...)
 	cmd.Dir = spec.Directory
@@ -284,9 +254,7 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 			cmd.Env = append(cmd.Env, shaderCacheEnv(spec.Directory, runtime.GOOS, os.Getenv)...)
 		}
 		cmd.Env = append(cmd.Env, pipelineCacheEnv(spec))
-		// iOS accepts the USB touchscreen as its built-in digitizer only when
-		// the fixed QEMU xHCI reports the root ports as non-removable.
-		cmd.Env = append(cmd.Env, "VPHONE_XHCI_NONREMOVABLE=0x1fe")
+		cmd.Env = append(cmd.Env, boot.displayEnv...)
 	}
 	cmd.Env = append(cmd.Env, tcg.Env...)
 	return cmd, nil
