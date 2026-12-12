@@ -154,6 +154,22 @@ static void publish(int id, const uint8_t *pixels, unsigned stride, unsigned wid
     sinapis_display_finish(id, write, true);
 }
 
+/* Emulate the renderer's pitched readback, including the intermediate buffer
+ * on the old path. Only pixel bytes are written; padding is not image data. */
+static void readback(int id, const uint8_t *src, size_t pitch, unsigned width,
+                     unsigned height, uint8_t *staging)
+{
+    SinapisFrameWrite *write = sinapis_display_begin(id, width, height);
+    size_t stride = width * 4;
+    uint8_t *dst = staging ? staging : sinapis_display_readback(write, &stride);
+    g_assert_nonnull(dst);
+    for (unsigned y = 0; y < height; y++) {
+        memcpy(dst + y * stride, src + y * pitch, width * 4);
+    }
+    sinapis_display_convert(write, dst, stride);
+    sinapis_display_finish(id, write, true);
+}
+
 /* Independent scalar oracle including partial right/bottom boxes. */
 static void verify_pixels(Mapping *m, const uint8_t *src, unsigned stride,
                           unsigned width, unsigned height, unsigned scale)
@@ -177,6 +193,69 @@ static void verify_pixels(Mapping *m, const uint8_t *src, unsigned stride,
     }
 }
 
+static void verify_direct_readback(void)
+{
+    enum { WIDTH = 17, HEIGHT = 7, STRIDE = WIDTH * 4 + 3 };
+    uint8_t pixels[HEIGHT * STRIDE] = {0};
+    int id = sinapis_display_register(NULL, request);
+    sinapis_display_mode(id, WIDTH, HEIGHT);
+    Mapping m = create_mapping(WIDTH, HEIGHT);
+    Error *err = NULL;
+    qmp_x_sinapis_display_bind(id, m.path, 120, 1, &err);
+    g_assert_null(err);
+    unsigned before = frame_events;
+    for (unsigned i = 0; i < 6; i++) {
+        pixels[STRIDE + 4 * (WIDTH - 1)]++;
+        pixels[3] ^= 255;
+        now_ns += 10000000;
+        readback(id, pixels, STRIDE, WIDTH, HEIGHT, NULL);
+        verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
+        unsigned slot = atomic_load(&m.frames->published);
+        if (i) {
+            g_assert_cmpuint(m.frames->slots[slot].dirty[0].y, ==, 1);
+            g_assert_cmpuint(m.frames->slots[slot].dirty[0].height, ==, 1);
+        }
+    }
+    pixels[3] ^= 255;
+    now_ns += 10000000;
+    readback(id, pixels, STRIDE, WIDTH, HEIGHT, NULL);
+    g_assert_cmpuint(frame_events - before, ==, 6);
+
+    /* Interrupt an overwrite of a previously unchanged row. A later staged
+     * conversion must not trust the cached row version in this slot. */
+    now_ns += 10000000;
+    SinapisFrameWrite *write = sinapis_display_begin(id, WIDTH, HEIGHT);
+    size_t stride = 0;
+    m.frames->stride = UINT32_MAX;
+    m.frames->slot_bytes = UINT64_MAX;
+    uint8_t *dst = sinapis_display_readback(write, &stride);
+    g_assert_nonnull(dst);
+    g_assert_cmpuint(stride, ==, 128);
+    dst[0] = 99;
+    sinapis_display_finish(id, write, false);
+    m.frames->stride = stride;
+    m.frames->slot_bytes = stride * HEIGHT;
+    g_assert_cmpuint(published(&m)[0], ==, 0);
+    now_ns += 10000000;
+    pixels[STRIDE]++;
+    publish(id, pixels, STRIDE, WIDTH, HEIGHT);
+    verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
+
+    now_ns += 10000000;
+    write = sinapis_display_begin(id, WIDTH, HEIGHT);
+    dst = sinapis_display_readback(write, &stride);
+    g_assert_nonnull(dst);
+    qmp_x_sinapis_display_unbind(id, &err);
+    g_assert_null(err);
+    memset(dst, 42, stride * HEIGHT);
+    sinapis_display_convert(write, dst, stride);
+    sinapis_display_finish(id, write, true);
+    g_assert_cmpuint(frame_events - before, ==, 7);
+    verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
+    sinapis_display_unregister(id);
+    drop_mapping(&m);
+}
+
 /* Sparse edits rotate through slots with different row histories. */
 static void verify_sparse_updates(void)
 {
@@ -191,6 +270,14 @@ static void verify_sparse_updates(void)
         Error *err = NULL;
         qmp_x_sinapis_display_bind(id, m.path, 120, scale, &err);
         g_assert_null(err);
+        if (scale > 1) {
+            SinapisFrameWrite *w = sinapis_display_begin(id, WIDTH, HEIGHT);
+            size_t stride = STRIDE;
+            g_assert_nonnull(w);
+            g_assert_null(sinapis_display_readback(w, &stride));
+            g_assert_cmpuint(stride, ==, STRIDE);
+            sinapis_display_finish(id, w, false);
+        }
         now_ns += 10000000;
         publish(id, pixels, STRIDE, WIDTH, HEIGHT);
         for (unsigned i = 0; i < G_N_ELEMENTS(rows); i++) {
@@ -309,6 +396,30 @@ static void benchmark_deadlines(void)
 }
 #endif
 
+static void benchmark_readback(int id, Mapping *m, uint8_t *src[2], unsigned pitch)
+{
+    unsigned width = m->frames->width, height = m->frames->height;
+    uint8_t *scratch = g_malloc((size_t)width * height * 4);
+    for (unsigned moving = 0; moving < 2; moving++) {
+        for (unsigned direct = 0; direct < 2; direct++) {
+            unsigned before = frame_events;
+            gint64 start = g_get_monotonic_time();
+            for (unsigned i = 0; i < 60; i++) {
+                now_ns += 17000000;
+                readback(id, src[moving ? i % 2 : 1], pitch, width, height,
+                         direct ? NULL : scratch);
+            }
+            double ms = (g_get_monotonic_time() - start) / 60000.;
+            printf("%ux%u readback=%s %s %.3f ms/frame; %u/60 publications\n",
+                   width, height, direct ? "direct" : "staged",
+                   moving ? "changing" : "static", ms, frame_events - before);
+            g_assert_cmpuint(frame_events - before, ==, moving ? 60 : 0);
+            verify_pixels(m, src[1], pitch, width, height, 1);
+        }
+    }
+    g_free(scratch);
+}
+
 static void benchmark(void)
 {
     const unsigned width = 1179, height = 2556, stride = width * 4 + 12;
@@ -332,6 +443,9 @@ static void benchmark(void)
             now_ns += 17000000;
             publish(id, src[i % 2], stride, width, height);
             verify_pixels(&m, src[i % 2], stride, width, height, scale);
+        }
+        if (scale == 1) {
+            benchmark_readback(id, &m, src, stride);
         }
         for (unsigned moving = 0; moving < 2; moving++) {
             unsigned before = frame_events;
@@ -478,6 +592,7 @@ int main(int argc, char **argv)
         sinapis_display_unregister(i);
     }
     drop_mapping(&m);
+    verify_direct_readback();
     verify_sparse_updates();
     verify_cadence();
     puts("Native frame publisher: mapping, scale, alpha, leases, 30/60/120 Hz phase, idle and mode tests passed");

@@ -241,6 +241,18 @@ static uint8_t *slot_pixels(SinapisFrameWrite *w, int slot)
     return (uint8_t *)w->frames + SINAPIS_FRAME_HEADER_BYTES + slot * w->slot_bytes;
 }
 
+uint8_t *sinapis_display_readback(SinapisFrameWrite *w, size_t *stride)
+{
+    if (!w || w->scale != 1 || w->slot < 0) {
+        return NULL;
+    }
+    /* A failed readback can leave any subset of the old rows overwritten. */
+    memset(w->row_versions + w->slot * w->out_height, 0,
+           w->out_height * sizeof(*w->row_versions));
+    *stride = w->stride;
+    return slot_pixels(w, w->slot);
+}
+
 void sinapis_display_convert(SinapisFrameWrite *w, const uint8_t *pixels, size_t stride)
 {
     if (!w || !pixels || stride < (size_t)w->width * 4) {
@@ -250,6 +262,35 @@ void sinapis_display_convert(SinapisFrameWrite *w, const uint8_t *pixels, size_t
     uint8_t *previous = w->previous >= 0 ? slot_pixels(w, w->previous) : NULL;
     uint64_t *versions = w->row_versions + w->slot * w->out_height;
     size_t row_bytes = w->out_width * 4;
+    if (pixels == out) {
+        if (w->scale != 1 || stride != w->stride) {
+            return;
+        }
+        /* A single dirty rectangle needs only its first and last row. Leave
+         * an unchanged slot unpublished, without writing its alpha plane. */
+        unsigned first = 0, end = w->out_height;
+        if (previous) {
+            while (first < end && same_rgb(out + first * stride,
+                                           previous + first * stride, w->width)) {
+                first++;
+            }
+            if (first == end) {
+                return;
+            }
+            while (end > first + 1 && same_rgb(out + (end - 1) * stride,
+                                               previous + (end - 1) * stride, w->width)) {
+                end--;
+            }
+        }
+        for (unsigned y = 0; y < w->out_height; y++) {
+            uint8_t *row = out + y * stride;
+            opaque_row(row, row, w->width);
+            versions[y] = w->generation;
+        }
+        w->first = first;
+        w->end = end;
+        return;
+    }
     for (unsigned y = 0; y < w->out_height; y++) {
         const uint8_t *row = pixels + (size_t)y * w->scale * stride;
         uint8_t *dst = out + (size_t)y * w->stride;
