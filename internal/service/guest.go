@@ -128,6 +128,7 @@ func (s *Service) guest(ctx context.Context, request uiapi.Request, emit func(ui
 		// Only the daemon operator can select an executable. Never resolve a
 		// signer from a remote install request or a guest error message.
 		fallback := ipa.Options{Signer: os.Getenv("SINAPIS_IPA_FALLBACK_SIGNER")}
+		vmID := s.installVMID(request.ID, endpoint)
 		result, err := workflow.InstallWithFallback(ctx, client, request.Path, request.Launch, fallback, func(stage string, progress float32, bundleID string, size int64) {
 			if emit == nil {
 				return
@@ -140,16 +141,25 @@ func (s *Service) guest(ctx context.Context, request uiapi.Request, emit func(ui
 		})
 		event := uiapi.Event{Installed: result.Installed, Launched: result.Launched, Frontmost: result.FrontmostVerified,
 			BundleID: result.App.BundleID, Total: result.App.Bytes, Detail: result.Warning}
-		if result.Prepared != nil {
-			// Preserve launch evidence alongside the bounded, value-free audit.
+		event.IPASigningFallback = s.recordSigningFallback(vmID, result, err)
+		if event.IPASigningFallback != nil {
+			// Apply the same name budget to the legacy JSON so a large archive
+			// cannot crowd the structured result out of the response.
+			if a := event.IPASigningFallback; a.Truncated {
+				result.Prepared.Entitlements = nil
+				for _, c := range a.EntitlementChanges {
+					result.Prepared.Entitlements = append(result.Prepared.Entitlements, ipa.EntitlementChange(c))
+				}
+			}
 			event.ResultJSON, _ = json.Marshal(struct {
-				BundleID  string        `json:"bundle_id"`
-				Installed bool          `json:"installed"`
-				Launched  bool          `json:"launched"`
-				Frontmost bool          `json:"frontmost_verified"`
-				Warning   string        `json:"warning,omitempty"`
-				Prepared  *ipa.Prepared `json:"prepared"`
-			}{event.BundleID, event.Installed, event.Launched, event.Frontmost, event.Detail, result.Prepared})
+				BundleID  string                    `json:"bundle_id"`
+				Installed bool                      `json:"installed"`
+				Launched  bool                      `json:"launched"`
+				Frontmost bool                      `json:"frontmost_verified"`
+				Warning   string                    `json:"warning,omitempty"`
+				Prepared  *ipa.Prepared             `json:"prepared,omitempty"`
+				Fallback  *uiapi.IPASigningFallback `json:"ipa_signing_fallback"`
+			}{event.BundleID, event.Installed, event.Launched, event.Frontmost, event.Detail, result.Prepared, event.IPASigningFallback})
 		}
 		if result.Installed {
 			event.Stage = "应用已安装"

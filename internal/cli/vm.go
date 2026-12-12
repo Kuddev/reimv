@@ -145,7 +145,7 @@ func runVM(ctx context.Context, args []string, out, errOut io.Writer) error {
 		if result.Snapshot.Devices == nil {
 			result.Snapshot.Devices = []uiapi.Device{}
 		}
-		records := make([]vm.Record, 0, len(result.Snapshot.Devices))
+		records := make([]vmStatus, 0, len(result.Snapshot.Devices))
 		for _, device := range result.Snapshot.Devices {
 			records = append(records, vmRecord(device))
 		}
@@ -277,13 +277,21 @@ func runVMDisplayScale(ctx context.Context, args []string, out, errOut io.Writer
 	return encode(out, reply)
 }
 
-func vmRecord(d uiapi.Device) vm.Record {
+type vmStatus struct {
+	vm.Record
+	AutoCompact            bool                      `json:"auto_compact"`
+	LastIPASigningFallback *uiapi.IPASigningFallback `json:"last_ipa_signing_fallback,omitempty"`
+}
+
+func vmRecord(d uiapi.Device) vmStatus {
 	shared, private := d.DiskUsage()
-	return vm.Record{
-		Spec:        vm.Spec{ID: d.ID, Name: d.Name, Engine: d.Engine, System: d.System, Version: d.Version, Model: d.Model, Directory: d.Directory, Runtime: d.RuntimePath, CID: d.GuestCID, Endpoint: d.Endpoint, CPUs: d.Resources.CPUs, MemoryGiB: d.Resources.MemoryGiB, DiskGiB: d.Resources.DiskGiB, DisplayHz: d.DisplayHz},
-		GuestReady:  d.Capabilities[uiapi.GuestReady].Available,
-		Accelerator: d.Accelerator,
-		DiskUsage:   vm.DiskUsage{SharedBaseBytes: shared, PrivateLayerBytes: private},
-		State:       d.State, Detail: d.Detail, Log: d.LogPath,
+	r := vm.Record{
+		MemoryBudget: d.MemoryBudget,
+		Spec:         vm.Spec{ID: d.ID, Name: d.Name, Engine: d.Engine, System: d.System, Version: d.Version, Model: d.Model, Directory: d.Directory, Runtime: d.RuntimePath, CID: d.GuestCID, Endpoint: d.Endpoint, CPUs: d.Resources.CPUs, MemoryGiB: d.Resources.MemoryGiB, DiskGiB: d.Resources.DiskGiB, DisplayHz: d.DisplayHz},
+		GuestReady:   d.Capabilities[uiapi.GuestReady].Available,
+		Accelerator:  d.Accelerator,
+		DiskUsage:    vm.DiskUsage{SharedBaseBytes: shared, PrivateLayerBytes: private},
+		State:        d.State, Detail: d.Detail, Log: d.LogPath,
 	}
+	return vmStatus{Record: r, AutoCompact: d.AutoCompact, LastIPASigningFallback: d.LastIPASigningFallback}
 }

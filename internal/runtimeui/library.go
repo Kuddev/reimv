@@ -206,6 +206,10 @@ func device(record vm.Record, confirmed bool) uiapi.Device {
 	d.Version, d.Model = record.Version, record.Model
 	d.Resources = uiapi.Resources{CPUs: record.CPUs, MemoryGiB: record.MemoryGiB, DiskGiB: record.DiskGiB}
 	d.SetDiskUsage(record.SharedBaseBytes, record.PrivateLayerBytes)
+	switch state {
+	case "starting", "running", "paused", "stopping":
+		d.MemoryBudget = record.MemoryBudget
+	}
 	if record.Engine == "sinapis-ios" {
 		d.Accelerator = "ARM64 → x86-64 转译"
 		if runtime.GOARCH == "arm64" {

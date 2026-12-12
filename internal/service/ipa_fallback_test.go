@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"sync/atomic"
 	"testing"
 
@@ -61,7 +62,7 @@ func TestGuestInstallFallback(t *testing.T) {
 	service := New(t.TempDir())
 	req := uiapi.Request{Action: "ipa.install", Endpoint: srv.URL, Path: src, Launch: true}
 	t.Setenv("SINAPIS_IPA_FALLBACK_SIGNER", "")
-	if event, err := service.Run(t.Context(), req, nil); err == nil || event.Installed || attempts.Load() != 1 {
+	if event, err := service.Run(t.Context(), req, nil); err == nil || event.Installed || event.IPASigningFallback != nil || attempts.Load() != 1 {
 		t.Fatal(event, err)
 	}
 	attempts.Store(0)
@@ -69,9 +70,18 @@ func TestGuestInstallFallback(t *testing.T) {
 	event, err := service.Run(t.Context(), req, nil)
 	var audit struct {
 		Prepared            ipa.Prepared
+		Fallback            *uiapi.IPASigningFallback `json:"ipa_signing_fallback"`
 		Installed, Launched bool
 	}
 	if err != nil || !event.Installed || !event.Launched || event.Frontmost || attempts.Load() != 2 || json.Unmarshal(event.ResultJSON, &audit) != nil || !audit.Installed || !audit.Launched || !audit.Prepared.AdHocSigned || audit.Prepared.Output != "" {
 		t.Fatal(event, err)
+	}
+	a := event.IPASigningFallback
+	if a == nil || !a.AdHocSigned || !a.Installed || !a.Launched || a.FrontmostVerified || a.Reason != "InvalidEntitlements" || a.Outcome != "completed" {
+		t.Fatal(a)
+	}
+	snap, err := service.Load(t.Context())
+	if err != nil || len(snap.RecentIPASigningFallbacks) != 1 || !reflect.DeepEqual(a, snap.RecentIPASigningFallbacks[0]) || !reflect.DeepEqual(a, audit.Fallback) {
+		t.Fatal(a, snap.RecentIPASigningFallbacks, audit.Fallback, err)
 	}
 }

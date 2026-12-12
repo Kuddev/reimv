@@ -5,6 +5,8 @@ package uiapi
 import (
 	"context"
 	"time"
+
+	"github.com/Kuddev/sinapis/internal/vm"
 )
 
 // GuestReady is confirmed by a successful probe of this running process.
@@ -34,6 +36,9 @@ const MinDiskGiB = 1
 const MaxDiskGiB = 2048
 
 type Device struct {
+	AutoCompact                                           bool
+	MemoryBudget                                          vm.MemoryBudget
+	LastIPASigningFallback                                *IPASigningFallback
 	RuntimePath                                           string
 	GuestCID                                              uint32
 	ID, Name, System, Version, Model, State               string
@@ -205,14 +210,17 @@ type Settings struct {
 }
 
 type Snapshot struct {
-	Revision    uint64
-	Settings    Settings
-	Systems     []System
-	Devices     []Device
-	Tasks       []Task
-	Runtimes    []Runtime
-	Environment Environment
-	CacheBytes  int64
+	AutoCompact                  bool
+	IPASigningFallbackConfigured bool
+	RecentIPASigningFallbacks    []*IPASigningFallback
+	Revision                     uint64
+	Settings                     Settings
+	Systems                      []System
+	Devices                      []Device
+	Tasks                        []Task
+	Runtimes                     []Runtime
+	Environment                  Environment
+	CacheBytes                   int64
 }
 
 type Request struct {
@@ -232,6 +240,7 @@ type Request struct {
 }
 
 type Event struct {
+	IPASigningFallback             *IPASigningFallback
 	ResultJSON                     []byte
 	Snapshot                       *Snapshot
 	Versions                       []Version
