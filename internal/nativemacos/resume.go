@@ -161,10 +161,6 @@ func (r *IPSW) ExtractResumable(ctx context.Context, kind Component, target, exp
 	if err = host.RequireDiskBytes(filepath.Dir(x.target), need); err != nil {
 		return "", err
 	}
-	f, off, err := r.entry(ctx, x.image)
-	if err != nil {
-		return "", err
-	}
 	file, err := os.OpenFile(x.part, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return "", err
@@ -192,7 +188,13 @@ func (r *IPSW) ExtractResumable(ctx context.Context, kind Component, target, exp
 	if _, err = file.Seek(prefix, io.SeekStart); err != nil {
 		return "", err
 	}
+	// A completed transfer can be verified after a crash without contacting
+	// the CDN for the local ZIP header again.
 	if n := x.size() - prefix; n > 0 {
+		f, off, entryErr := r.entry(ctx, x.image)
+		if entryErr != nil {
+			return "", entryErr
+		}
 		if r.source != nil {
 			err = r.source.FetchToWriter(ctx, off+prefix, n, file, nil)
 		} else if f.Method == zip.Store {
@@ -241,7 +243,10 @@ func (r *IPSW) ExtractResumable(ctx context.Context, kind Component, target, exp
 		hash, err = r.verifyStream(ctx, x.image, file, io.Discard, x.expected)
 	}
 	if err != nil {
-		remove = ctx.Err() == nil
+		// Keep complete compressed bytes on host I/O failures, including
+		// running out of disk space during inflation.
+		var pathErr *os.PathError
+		remove = ctx.Err() == nil && !errors.As(err, &pathErr)
 		return "", err
 	}
 	st, err := output.Stat()
@@ -260,6 +265,9 @@ func (r *IPSW) ExtractResumable(ctx context.Context, kind Component, target, exp
 		return "", errors.New("发布时恢复组件已变化")
 	}
 	if err = vm.CheckPrivateDisk(output.Name()); err != nil {
+		return "", err
+	}
+	if err = ctx.Err(); err != nil {
 		return "", err
 	}
 	if err = publishBundle(output.Name(), x.target); err != nil {

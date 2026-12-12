@@ -165,3 +165,46 @@ func TestResumeLocalSafety(t *testing.T) {
 		t.Fatal("shared staging file")
 	}
 }
+
+func TestResumeVerifiedOfflinePublication(t *testing.T) {
+	data := restoreZIP(t, restoreIdentity("Erase", "system.dmg.aea", "ram.dmg"), false, bytes.Repeat([]byte("data"), 100000))
+	server := serveRestore(t, data, nil)
+	r, err := OpenRemoteIPSW(t.Context(), server.Client(), server.URL, macProduct, "Erase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, kind := range []Component{SystemImage, RestoreRamDisk} {
+		f := z.File[i+1]
+		off, err := f.DataOffset()
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(t.TempDir(), "out")
+		x, err := r.extraction(kind, target, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(x.part, data[off:off+int64(f.CompressedSize64)], 0600); err != nil {
+			t.Fatal(err)
+		}
+		if x.compressed {
+			if err := os.WriteFile(x.part+".out", []byte("interrupted"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := r.ExtractResumable(t.Context(), kind, target, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(x.part); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("stale partial")
+		}
+		if _, err := os.Lstat(x.part + ".out"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("stale inflation")
+		}
+	}
+}

@@ -93,7 +93,7 @@ func TestVirtualMacRejectConflicts(t *testing.T) {
 	}
 }
 
-// Only the manifest, ZIP directory and two small signed entries are read.
+// Read the index and two small signed entries. The kernel is opt-in.
 func TestVirtualMacBootIndexCDN(t *testing.T) {
 	url := os.Getenv("SINAPIS_TEST_MAC_INDEX_URL")
 	if url == "" {
@@ -108,9 +108,17 @@ func TestVirtualMacBootIndexCDN(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%s root=%d selected=%d", r.Info.Build, plan.RootFS.Bytes, len(plan.Payloads))
-	for _, kind := range []Component{DeviceTree, SystemVolume} {
+	kinds := []Component{DeviceTree, SystemVolume}
+	if os.Getenv("SINAPIS_TEST_MAC_INDEX_KERNEL") == "1" {
+		kinds = append(kinds, KernelCache)
+	}
+	for _, kind := range kinds {
+		limit := int64(1 << 20)
+		if kind == KernelCache {
+			limit = 64 << 20
+		}
 		img, ok := r.Image(kind)
-		if !ok || img.Bytes > 1<<20 || img.CompressedBytes > 1<<20 || len(img.ManifestDigest) != 96 {
+		if !ok || img.Bytes > limit || img.CompressedBytes > limit || len(img.ManifestDigest) != 96 {
 			t.Fatal(kind, img)
 		}
 		hash, err := r.Stream(t.Context(), kind, io.Discard, "")
