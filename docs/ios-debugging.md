@@ -41,5 +41,28 @@ Linux 的旧 vphone 适配器可显式使用 `--endpoint vsock://3:1339`。
 目标文件须不存在，写入失败会移除未完成文件。截图响应不用于计算实时帧率；
 帧率由原生显示帧流的更新序号采集。
 
+## 无头采样与 IPA 验收
+
+VM 运行期间先关闭桌面设备画面，保持 daemon 和 VM 运行。显示通道为独占订阅。
+仅测帧流可执行 `sinapisctl vm display-stats --data-dir "$SINAPIS_DATA_DIR" --seconds 30 VM_ID`。
+该命令使用设备当前刷新率和原始分辨率，从连接开始计首帧延迟，首帧后采样 1–300 秒。
+`delivered_fps` 为后续到达帧数除以采样秒数；只有初始静态帧时为 0。
+间隔分位数按客户端收到帧的时间计算，最长静默包含末帧至采样结束的空窗。
+`skipped_sequences` 只统计同一映射内跳过的序号；`shared_texture_descriptors` 统计带共享纹理标识的帧。
+这些数据衡量共享帧传输，不包含桌面呈现或应用内部绘制时间。
+
+完整安装验收使用仓库外的新证据目录，每个应用单独运行：
+
+```sh
+python3 scripts/accept_native.py verify --cli /path/to/sinapisctl \
+  --control-dir "$SINAPIS_DATA_DIR" --vm-directory /path/to/VM \
+  --ipa /path/to/App.ipa --bundle-id com.example.app \
+  --sample-seconds 60 --evidence /path/to/new-evidence
+```
+
+`acceptance.json` 记录从发起安装到确认前台的耗时、帧流数据、采样前后的前台 PID 和新增崩溃数。
+采样启用时要求两次均确认同一前台进程、崩溃列表完整且无新增报告。
+日志按 IPA 的 `CFBundleExecutable` 筛选。静止界面和持续运动场景应分开测量。
+
 接口依据固定上游 vphone-cli `1316940501398ea279f960ee7d838f93885730d4`
 的 `GuestAPILogMethods.swift` 和 `GuestAPICoreMethods.swift`。
