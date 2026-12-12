@@ -140,7 +140,7 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 		return empty, err
 	}
 	var rec SnapshotRecord
-	if err := json.Unmarshal(data, &rec); err != nil || rec.Name != name || rec.Live || !rec.HasNVRAM || !rec.HasGfxRes {
+	if err := json.Unmarshal(data, &rec); err != nil || !rec.validCold(name) || !rec.HasNVRAM || !rec.HasGfxRes {
 		return empty, errors.New("需要包含 NVRAM 和显示配置的完整冷快照")
 	}
 	if base.VirtualBytes != rec.BaseDiskBytes || base.VirtualBytes == 0 {
@@ -238,8 +238,12 @@ func cloneSnapshot(ctx context.Context, source, name, target string, opts cloneO
 		if err := regularCloneFile(from); err != nil {
 			return empty, err
 		}
-		if _, _, err := copyFileHashed(ctx, from, filepath.Join(stage, file)); err != nil {
+		_, digest, err := copyFileHashed(ctx, from, filepath.Join(stage, file))
+		if err != nil {
 			return empty, err
+		}
+		if want := rec.BootSHA256[file]; want != "" && digest != want {
+			return empty, fmt.Errorf("快照启动文件 %s 校验失败", file)
 		}
 	}
 	reset, err := CreateSnapshot(ctx, stage, "clean", opts.SnapshotOptions)

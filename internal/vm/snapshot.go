@@ -24,22 +24,26 @@ import (
 
 // SnapshotRecord describes a bundle baseline or a QEMU internal snapshot.
 type SnapshotRecord struct {
-	CloneTaskID   string    `json:"clone_task_id,omitempty"`
-	Live          bool      `json:"live,omitempty"`
-	VMStateBytes  int64     `json:"vm_state_bytes,omitempty"`
-	Name          string    `json:"name"`
-	CreatedAt     time.Time `json:"created_at"`
-	BaseDiskBytes int64     `json:"base_disk_bytes"`
-	OverlayBytes  int64     `json:"overlay_bytes"`
-	OverlaySHA256 string    `json:"overlay_sha256"`
-	EFIVarsSHA256 string    `json:"efi_vars_sha256,omitempty"`
-	HasNVRAM      bool      `json:"has_nvram"`
-	HasSEPStorage bool      `json:"has_sep_storage"`
-	HasGfxRes     bool      `json:"has_gfx_res"`
-	Directory     string    `json:"directory"`
+	Profile       GuestProfileID    `json:"guest_profile,omitempty"`
+	WarmSlot      int               `json:"warm_slot,omitempty"`
+	BootSHA256    map[string]string `json:"boot_sha256,omitempty"`
+	CloneTaskID   string            `json:"clone_task_id,omitempty"`
+	Live          bool              `json:"live,omitempty"`
+	VMStateBytes  int64             `json:"vm_state_bytes,omitempty"`
+	Name          string            `json:"name"`
+	CreatedAt     time.Time         `json:"created_at"`
+	BaseDiskBytes int64             `json:"base_disk_bytes"`
+	OverlayBytes  int64             `json:"overlay_bytes"`
+	OverlaySHA256 string            `json:"overlay_sha256"`
+	EFIVarsSHA256 string            `json:"efi_vars_sha256,omitempty"`
+	HasNVRAM      bool              `json:"has_nvram"`
+	HasSEPStorage bool              `json:"has_sep_storage"`
+	HasGfxRes     bool              `json:"has_gfx_res"`
+	Directory     string            `json:"-"`
 }
 
 type SnapshotOptions struct {
+	Profile    GuestProfileID
 	RuntimeDir string
 	QEMUImg    string
 }
@@ -120,14 +124,18 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 	if err != nil {
 		return rec, err
 	}
+	profile := snapshotProfile(efi)
+	if opts.Profile != "" && opts.Profile != profile {
+		return rec, errors.New("客体类型与快照固件布局不符")
+	}
 	snapRoot := filepath.Join(absDir, snapshotsDirName)
+	if err := plainDirectory(snapRoot, true); err != nil {
+		return rec, err
+	}
 	targetDir := filepath.Join(snapRoot, name)
 	if _, err := os.Stat(targetDir); err == nil {
 		return rec, fmt.Errorf("快照 %q 已存在", name)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return rec, err
-	}
-	if err := os.MkdirAll(snapRoot, 0700); err != nil {
 		return rec, err
 	}
 
@@ -169,7 +177,7 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 	if err != nil {
 		return rec, fmt.Errorf("复制 Disk.qcow2 快照失败：%w", err)
 	}
-	var hasNVRAM, hasSEP, hasGfx bool
+	boot := make(map[string]string)
 	var varsHash string
 	if efi {
 		n, digest, err := copyFileHashed(ctx, filepath.Join(absDir, ARM64EFIVars), filepath.Join(tmpDir, ARM64EFIVars))
@@ -181,44 +189,53 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 		}
 		varsHash = digest
 	} else {
-		hasNVRAM, err = copyOptionalFile(ctx, filepath.Join(absDir, "nvram.bin"), filepath.Join(tmpDir, "nvram.bin"))
-		if err != nil {
-			return rec, fmt.Errorf("复制 nvram.bin 失败：%w", err)
-		}
-		hasSEP, err = copyOptionalFile(ctx, filepath.Join(absDir, "SEPStorage"), filepath.Join(tmpDir, "SEPStorage"))
-		if err != nil {
-			return rec, fmt.Errorf("复制 SEPStorage 失败：%w", err)
-		}
-		hasGfx, err = copyOptionalFile(ctx, filepath.Join(absDir, "gfx-res"), filepath.Join(tmpDir, "gfx-res"))
-		if err != nil {
-			return rec, fmt.Errorf("复制 gfx-res 失败：%w", err)
+		for _, file := range []string{"nvram.bin", "SEPStorage", "gfx-res"} {
+			path := filepath.Join(absDir, file)
+			if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err := regularCloneFile(path); err != nil {
+				return rec, err
+			}
+			if err := CheckPrivateDisk(path); err != nil {
+				return rec, err
+			}
+			_, digest, err := copyFileHashed(ctx, path, filepath.Join(tmpDir, file))
+			if err != nil {
+				return rec, err
+			}
+			boot[file] = digest
 		}
 	}
 
 	rec = SnapshotRecord{
+		Profile: profile, BootSHA256: boot,
 		Name:          name,
 		CreatedAt:     time.Now().UTC(),
 		BaseDiskBytes: base.VirtualBytes,
 		OverlayBytes:  overlayBytes,
 		OverlaySHA256: overlayHash,
 		EFIVarsSHA256: varsHash,
-		HasNVRAM:      hasNVRAM,
-		HasSEPStorage: hasSEP,
-		HasGfxRes:     hasGfx,
+		HasNVRAM:      boot["nvram.bin"] != "",
+		HasSEPStorage: boot["SEPStorage"] != "",
+		HasGfxRes:     boot["gfx-res"] != "",
 		Directory:     targetDir,
 	}
 	metaBytes, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return rec, err
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, snapshotMetaFile), metaBytes, 0600); err != nil {
+	if err := atomicWrite(filepath.Join(tmpDir, snapshotMetaFile), metaBytes); err != nil {
+		return rec, err
+	}
+	if err := ctx.Err(); err != nil {
 		return rec, err
 	}
 	if err := os.Rename(tmpDir, targetDir); err != nil {
 		return rec, err
 	}
 	cleanup = false
-	return rec, nil
+	return rec, syncDirectory(snapRoot)
 }
 
 // ListSnapshots returns all valid named snapshots in vmDir sorted newest-first.
@@ -228,6 +245,12 @@ func ListSnapshots(vmDir string) ([]SnapshotRecord, error) {
 		return nil, err
 	}
 	snapRoot := filepath.Join(absDir, snapshotsDirName)
+	if err := plainDirectory(snapRoot, false); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []SnapshotRecord{}, nil
+		}
+		return nil, err
+	}
 	entries, err := os.ReadDir(snapRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return []SnapshotRecord{}, nil
@@ -241,14 +264,15 @@ func ListSnapshots(vmDir string) ([]SnapshotRecord, error) {
 			continue
 		}
 		metaPath := filepath.Join(snapRoot, entry.Name(), snapshotMetaFile)
-		raw, err := os.ReadFile(metaPath)
+		raw, err := regularRead(metaPath, 1<<20)
 		if err != nil {
 			continue
 		}
 		var rec SnapshotRecord
-		if err := json.Unmarshal(raw, &rec); err != nil {
+		if err := json.Unmarshal(raw, &rec); err != nil || !rec.validCold(entry.Name()) {
 			continue
 		}
+		rec.Profile = snapshotProfile(rec.EFIVarsSHA256 != "")
 		rec.Directory = filepath.Join(snapRoot, entry.Name())
 		out = append(out, rec)
 	}
@@ -261,6 +285,10 @@ func ListSnapshots(vmDir string) ([]SnapshotRecord, error) {
 // RestoreSnapshot stages the entire cold snapshot under the VM owner lock.
 // An interrupted switch must finish before the VM can boot again.
 func RestoreSnapshot(ctx context.Context, vmDir, name string) (SnapshotRecord, error) {
+	return restoreSnapshot(ctx, vmDir, name, "")
+}
+
+func restoreSnapshot(ctx context.Context, vmDir, name string, expected GuestProfileID) (SnapshotRecord, error) {
 	var rec SnapshotRecord
 	if err := ValidateSnapshotName(name); err != nil {
 		return rec, err
@@ -293,7 +321,7 @@ func RestoreSnapshot(ctx context.Context, vmDir, name string) (SnapshotRecord, e
 		return rec, fmt.Errorf("快照元数据损坏：%w", err)
 	}
 	rec.Directory = snapDir
-	if rec.Name != name || rec.Live || rec.OverlayBytes <= 0 || len(rec.OverlaySHA256) != sha256.Size*2 {
+	if !rec.validCold(name) || expected != "" && expected != snapshotProfile(rec.EFIVarsSHA256 != "") {
 		return rec, errors.New("冷快照名称或磁盘校验信息无效")
 	}
 	base, err := findDiskBase(absDir)
@@ -303,7 +331,9 @@ func RestoreSnapshot(ctx context.Context, vmDir, name string) (SnapshotRecord, e
 	if base.VirtualBytes <= 0 || base.VirtualBytes != rec.BaseDiskBytes {
 		return rec, errors.New("快照原始基线磁盘大小不符")
 	}
-	return rec, restoreColdFiles(ctx, absDir, rec, metaBytes)
+	err = restoreColdFiles(ctx, absDir, rec, metaBytes)
+	rec.Profile = snapshotProfile(rec.EFIVarsSHA256 != "")
+	return rec, err
 }
 
 // DeleteSnapshot removes a named snapshot from a stopped VM bundle.
@@ -370,19 +400,44 @@ func snapshotUEFI(dir string, requireVars bool) (bool, error) {
 	return true, ValidateARM64UEFI(dir)
 }
 
-func copyOptionalFile(ctx context.Context, src, dst string) (bool, error) {
-	info, err := os.Stat(src)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+func snapshotProfile(efi bool) GuestProfileID {
+	if efi {
+		return MacOSARM64
 	}
-	if err != nil {
-		return false, err
+	return IOSARM64
+}
+
+func (r SnapshotRecord) validCold(name string) bool {
+	if ValidateSnapshotName(name) != nil || r.Name != name || r.Live || r.VMStateBytes != 0 || r.WarmSlot != 0 || r.OverlayBytes <= 0 || len(r.OverlaySHA256) != sha256.Size*2 {
+		return false
 	}
-	if !info.Mode().IsRegular() {
-		return false, fmt.Errorf("%s 不是普通文件", src)
+	if _, err := hex.DecodeString(r.OverlaySHA256); err != nil {
+		return false
 	}
-	_, _, err = copyFileHashed(ctx, src, dst)
-	return err == nil, err
+	efi := r.EFIVarsSHA256 != ""
+	if efi && (r.HasNVRAM || r.HasSEPStorage || r.HasGfxRes || len(r.EFIVarsSHA256) != sha256.Size*2) {
+		return false
+	}
+	// Earlier records did not carry a profile or per-file digests.
+	if r.Profile == "" && len(r.BootSHA256) == 0 {
+		return true
+	}
+	if r.Profile != snapshotProfile(efi) {
+		return false
+	}
+	count := 0
+	for file, present := range map[string]bool{"nvram.bin": r.HasNVRAM, "gfx-res": r.HasGfxRes, "SEPStorage": r.HasSEPStorage} {
+		if present {
+			count++
+			if len(r.BootSHA256[file]) != sha256.Size*2 {
+				return false
+			}
+			if _, err := hex.DecodeString(r.BootSHA256[file]); err != nil {
+				return false
+			}
+		}
+	}
+	return count == len(r.BootSHA256)
 }
 
 var zeroChunk [256 << 10]byte
@@ -484,12 +539,12 @@ func ColdSnapshot(ctx context.Context, dir, op, name string, opts SnapshotOption
 	case "snapshot.create":
 		return CreateSnapshot(ctx, dir, name, opts)
 	case "snapshot.restore":
-		return RestoreSnapshot(ctx, dir, name)
+		return restoreSnapshot(ctx, dir, name, opts.Profile)
 	case "snapshot.delete":
 		if err := DeleteSnapshot(dir, name); err != nil {
 			return nil, err
 		}
-		return map[string]string{"directory": dir, "deleted": name}, nil
+		return map[string]string{"deleted": name}, nil
 	default:
 		return nil, fmt.Errorf("未知快照操作 %q", op)
 	}
