@@ -88,7 +88,34 @@ func findDiskBase(dir string) (DiskBase, error) {
 		be.Uint32(h[32:36]) != 0 || be.Uint64(h[72:80])&^uint64(1<<3) != 0 {
 		return DiskBase{}, errors.New("压缩基盘必须是独立、干净的 64 KiB 簇 qcow2 v3 镜像")
 	}
+	if err := checkCompression(f, h[:]); err != nil {
+		return DiskBase{}, err
+	}
+	if be.Uint32(h[60:]) != 0 {
+		return DiskBase{}, errors.New("共享压缩基盘不能包含内部快照")
+	}
 	return DiskBase{PackedBase, "qcow2", n}, nil
+}
+
+// In qcow2 v3 the optional byte at 104 is part of the header only if
+// header_length includes it. Older zlib headers start their extensions there.
+func checkCompression(f *os.File, header []byte) error {
+	be := binary.BigEndian
+	length := be.Uint32(header[100:])
+	features := be.Uint64(header[72:])
+	if length < 104 || length&7 != 0 || length > 1<<be.Uint32(header[20:]) {
+		return errors.New("qcow2 头长度无效")
+	}
+	var codec [1]byte
+	if length > 104 {
+		if _, err := f.ReadAt(codec[:], 104); err != nil {
+			return err
+		}
+	}
+	if codec[0] > 1 || (codec[0] == 1) != (features&(1<<3) != 0) {
+		return errors.New("qcow2 压缩类型与特性位不一致，仅支持 zlib 和 zstd")
+	}
+	return nil
 }
 
 // packBase flattens the saved disk view, never the running VM's current
@@ -124,5 +151,5 @@ func packBase(ctx context.Context, img, stage string, base DiskBase, codec strin
 	if packed.VirtualBytes != base.VirtualBytes {
 		return errors.New("压缩前后的虚拟磁盘容量不一致")
 	}
-	return nil
+	return os.Chmod(filepath.Join(stage, PackedBase), 0400)
 }

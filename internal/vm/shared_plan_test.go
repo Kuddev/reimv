@@ -94,3 +94,85 @@ func TestQEMUSharedDisk(t *testing.T) {
 		})
 	}
 }
+
+func TestCompressionTypeGuard(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, PackedBase)
+	b := make([]byte, 112)
+	copy(b, "QFI\xfb")
+	b[7], b[23], b[27], b[103] = 3, 16, 1, 112
+	for _, tc := range []struct {
+		length, bit, codec byte
+		valid              bool
+	}{
+		{104, 0, 1, true}, {104, 8, 1, false}, {112, 8, 1, true}, {112, 0, 0, true}, {112, 8, 0, false}, {112, 0, 1, false}, {112, 8, 2, false}, {105, 8, 1, false},
+	} {
+		b[103], b[79], b[104] = tc.length, tc.bit, tc.codec
+		if err := os.WriteFile(path, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := FindDiskBase(dir); (err == nil) != tc.valid {
+			t.Fatal(tc, err)
+		}
+	}
+}
+
+func TestQEMUCompressedSharedUnmap(t *testing.T) {
+	img, qio := os.Getenv("SINAPIS_TEST_QEMU_IMG"), os.Getenv("SINAPIS_TEST_QEMU_IO")
+	if img == "" || qio == "" {
+		t.Skip("requires qemu-img and qemu-io")
+	}
+	for _, codec := range []string{"zlib", "zstd"} {
+		t.Run(codec, func(t *testing.T) {
+			src, parent := t.TempDir(), t.TempDir()
+			run := func(dir, tool string, args ...string) {
+				t.Helper()
+				if _, err := imageCommand(t.Context(), dir, tool, args...); err != nil {
+					t.Fatal(args, err)
+				}
+			}
+			run(src, img, "create", "-f", "raw", "source", "2G")
+			run(src, qio, "-f", "raw", "-c", "write -P 0x56 0 2M", "source")
+			run(src, img, "convert", "-c", "-f", "raw", "-O", "qcow2", "-o", "compression_type="+codec, "source", PackedBase)
+			base := filepath.Join(src, PackedBase)
+			if err := os.Chmod(base, 0400); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := PlanSharedDisk(t.Context(), src, parent, filepath.Dir(img), 2<<30, 8<<20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, cleanA, err := plan.NewStage(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cleanA()
+			b, cleanB, err := plan.NewStage(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cleanB()
+			footprint := func() int64 {
+				usage := MeasureDiskUsage(a)
+				if usage.PrivateLayerBytes == nil || usage.SharedBaseBytes == nil || *usage.SharedBaseBytes >= 2<<20 {
+					t.Fatal(usage)
+				}
+				return *usage.PrivateLayerBytes
+			}
+			initial := footprint()
+			const options = "driver=qcow2,file.driver=file,file.filename=Disk.qcow2,discard=unmap,detect-zeroes=unmap"
+			run(a, qio, "--image-opts", "-c", "write -P 0x42 0 8M", options)
+			filled := footprint()
+			run(a, qio, "--image-opts", "-c", "write -P 0 0 4M", "-c", "discard 4M 4M", options)
+			after := footprint()
+			t.Logf("virtual=2GiB private=%d filled=%d unmapped=%d", initial, filled, after)
+			if filled < initial+(7<<20) || after >= filled {
+				t.Fatal("unmap failed to reclaim private clusters")
+			}
+			run(a, qio, "-r", "-f", "qcow2", "-c", "read -P 0 0 8M", overlayName)
+			run(b, qio, "-r", "-f", "qcow2", "-c", "read -P 0x56 0 2M", overlayName)
+			run(src, img, "compare", "-q", "-f", "raw", "-F", "qcow2", "source", PackedBase)
+			run(a, img, "check", "-f", "qcow2", overlayName)
+		})
+	}
+}

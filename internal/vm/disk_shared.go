@@ -114,6 +114,9 @@ func checkBackingHeader(path string, parent DiskBase) error {
 		be.Uint32(h[32:]) != 0 || be.Uint64(h[72:])&^uint64(1<<3) != 0 {
 		return errors.New("共享磁盘链的 qcow2 格式、容量或特性异常")
 	}
+	if err := checkCompression(f, h[:]); err != nil {
+		return err
+	}
 	data := make([]byte, off-start+uint64(len(parent.Name)))
 	if _, err := f.ReadAt(data, int64(start)); err != nil {
 		return err
