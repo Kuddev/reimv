@@ -38,6 +38,7 @@ OS before sending any RPC. The handshake supplies the agent version.
 | `system.shutdown` | empty | empty or literal `ok` acknowledges the request |
 | `system.version` | empty | JSON `{"version":"26.0","build":"25A354"}` with optional build |
 | `display.info` | empty | JSON `{"width":1920,"height":1080}` in pixels |
+| `display.screenshot` | JSON `{"max_dimension":4096}` (1–4096) | JSON `mime_type` (PNG or JPEG), `width`, `height`, `bytes` (up to 32 MiB), and either base64 `data` or a session-local `path` under `captures/` for `files.read` |
 | `apps.launch` | JSON `{"id":"org.example.Editor"}` | JSON `{"pid":42}` for a started process |
 
 `files.write` and `files.read` use JSON blocks. Each request carries a random

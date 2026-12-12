@@ -35,7 +35,7 @@ func (c *AgentClient) beginTransfer(ctx context.Context, method, name string, li
 	if err := ctx.Err(); err != nil {
 		return fileBlock{}, err
 	}
-	if !fs.ValidPath(name) || name == "." || len(name) > 4096 || strings.ContainsAny(name, "\\:\x00\r\n") || limit < 0 {
+	if !validExchange(name) || limit < 0 {
 		return fileBlock{}, errors.New("无效的客体交换目录相对路径或文件大小")
 	}
 	if !slices.Contains(c.Handshake().Capabilities, method) {
@@ -124,4 +124,8 @@ func (c *AgentClient) Download(ctx context.Context, name string, dst io.Writer, 
 		}
 		block.Offset += int64(n)
 	}
+}
+
+func validExchange(name string) bool {
+	return fs.ValidPath(name) && name != "." && len(name) <= 4096 && !strings.ContainsAny(name, "\\:\x00\r\n")
 }
