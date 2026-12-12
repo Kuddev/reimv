@@ -144,6 +144,14 @@ func (c controller) Create(ctx context.Context, s vm.Spec) (vm.Spec, error) {
 	}
 	return c.manager.Create(s)
 }
+func (c controller) CreatePrepared(ctx context.Context, s vm.Spec, publish vm.PublishBundle) (vm.Spec, error) {
+	return c.manager.CreatePrepared(s, func() (func() error, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return publish()
+	})
+}
 func (c controller) Action(ctx context.Context, action, id string) (vm.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return vm.Record{}, err

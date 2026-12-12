@@ -58,6 +58,19 @@ func (m *Manager) Create(spec vm.Spec) (vm.Spec, error) {
 	return m.library.Create(spec)
 }
 
+func (m *Manager) CreatePrepared(spec vm.Spec, publish vm.PublishBundle) (vm.Spec, error) {
+	return m.library.CreatePrepared(spec, func() (func() error, error) {
+		undo, err := publish()
+		if err != nil {
+			return nil, err
+		}
+		if err := engine.Validate(spec); err != nil {
+			return nil, errors.Join(err, undo())
+		}
+		return undo, nil
+	})
+}
+
 func (m *Manager) List() ([]vm.Record, error) {
 	records, err := m.listStates()
 	// Filesystem allocation queries must not hold the process control mutex.
