@@ -38,10 +38,10 @@ func (rz *RemoteZIP) storedPrefix(root *os.Root, entry *zip.File) (*storedPrefix
 	}
 	src := rz.source
 	size := int64(entry.UncompressedSize64)
-	if offset < 0 || offset > src.size-size {
+	if offset < 0 || offset > src.Size()-size {
 		return nil, zip.ErrFormat
 	}
-	key := fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%d\x00%08x\x00%s", src.url, src.etag, src.size, offset, size, entry.CRC32, entry.Name)
+	key := fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%d\x00%08x\x00%s", src.URL(), src.ETag(), src.Size(), offset, size, entry.CRC32, entry.Name)
 	name := fmt.Sprintf("%x.part", sha256.Sum256([]byte(key)))
 	st, err := root.Lstat(name)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -92,7 +92,7 @@ func (rz *RemoteZIP) resumeStored(ctx context.Context, root *os.Root, entry *zip
 		}
 	}
 	if done < size {
-		err := rz.source.fetchToWriter(ctx, prefix.offset+done, size-done, io.MultiWriter(f, hash), func(n int64) {
+		err := rz.source.FetchToWriter(ctx, prefix.offset+done, size-done, io.MultiWriter(f, hash), func(n int64) {
 			if progress != nil {
 				progress(entry.Name, n)
 			}

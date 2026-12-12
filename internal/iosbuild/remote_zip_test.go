@@ -8,14 +8,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -282,35 +280,6 @@ func TestRemoteZIPCancelsActiveStream(t *testing.T) {
 	_, err = rz.ExtractSelected(ctx, t.TempDir(), func(string) bool { return true }, RemoteExtractOptions{Concurrency: 1})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation returned %v", err)
-	}
-}
-
-func TestRemoteZIPWindowBoundaries(t *testing.T) {
-	// The same slot must survive replacement while another worker reads it.
-	data := make([]byte, remoteZIPWindowBytes*3+45)
-	for i := range data {
-		data[i] = byte(i*7 + i/remoteZIPWindowBytes)
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.ServeContent(w, r, "firmware", time.Time{}, bytes.NewReader(data))
-	}))
-	defer srv.Close()
-	src := &remoteRangeReaderAt{client: srv.Client(), ctx: context.Background(), url: srv.URL, size: int64(len(data)),
-		windows: make([]rangeWindow, 1), requests: new(atomic.Int64)}
-	var wg sync.WaitGroup
-	for i := range 3 {
-		wg.Go(func() {
-			off := (i+1)*remoteZIPWindowBytes - 15
-			dst := make([]byte, 60)
-			n, err := src.ReadAt(dst, int64(off))
-			if err != nil || n != len(dst) || !bytes.Equal(dst, data[off:off+60]) {
-				t.Error("incorrect range across cache eviction", err)
-			}
-		})
-	}
-	wg.Wait()
-	if n, err := src.ReadAt(make([]byte, 64), int64(len(data)-20)); n != 20 || !errors.Is(err, io.EOF) {
-		t.Fatalf("end of file: %d %v", n, err)
 	}
 }
 
