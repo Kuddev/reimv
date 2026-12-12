@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
 
 type Options struct {
 	Device            Device
+	RequiredBundles   []string // Bundle identifiers which must survive filtering.
 	StripIncompatible bool
 	StripWatch        bool
 	Signer            string // Absolute path to a local rcodesign executable.
@@ -42,8 +44,11 @@ func (a *archive) omit(target string, opts Options, issue error) bool {
 		return false
 	}
 	root := a.root + parts[0] + "/" + parts[1] + "/"
-	if parts[0] == "Watch" && strings.HasSuffix(parts[1], ".app") && opts.StripWatch {
+	if parts[0] == "Watch" && strings.HasSuffix(parts[1], ".app") && (opts.StripWatch || opts.StripIncompatible && issue != nil) {
 		a.remove[root] = "WatchKit"
+		if issue != nil {
+			a.remove[root] = target + ": " + issue.Error()
+		}
 		return true
 	}
 	if opts.StripIncompatible && issue != nil && (parts[0] == "PlugIns" || parts[0] == "Extensions") && strings.HasSuffix(parts[1], ".appex") {
@@ -85,6 +90,21 @@ func Prepare(ctx context.Context, input, output string, opts Options) (Prepared,
 	before, err := a.scan(ctx, opts)
 	if err != nil {
 		return result, err
+	}
+	for _, id := range opts.RequiredBundles {
+		if !ValidBundleID(id) {
+			return result, fmt.Errorf("必需组件标识无效 %q", id)
+		}
+		found := false
+		for _, b := range before.Binaries {
+			if b.BundleID == id && path.Dir(b.Path)+"/" != a.root {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return result, fmt.Errorf("必需组件 %s 缺失或与目标设备不兼容，已停止裁剪", id)
+		}
 	}
 	var signed *signedTree
 	if opts.Signer != "" {

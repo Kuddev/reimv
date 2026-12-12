@@ -170,3 +170,42 @@ func TestPrepareFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestRequiredPluginAndNestedFramework(t *testing.T) {
+	const plug = "PlugIns/Camera.appex/"
+	files := bundle(t, "", testfixture.MachO(false), nil)
+	entries := bundle(t, plug, testfixture.MachO(false), nil)
+	m := testfixture.Metadata()
+	m["CFBundleIdentifier"] = "dev.example.Camera"
+	entries[0].Data = testfixture.Plist(t, m, plist.XMLFormat)
+	files = append(files, entries...)
+	files = append(files, bundle(t, plug+"Frameworks/Outer.framework/", library(), nil)...)
+	files = append(files, bundle(t, plug+"Frameworks/Outer.framework/Frameworks/Inner.framework/", testfixture.FatARM64(library(), library()), nil)...)
+	files = append(files, testfixture.Entry{Name: appRoot + plug + "Frameworks/libswiftTest.dylib", Data: library()})
+	files = append(files, bundle(t, "Watch/Unsupported.app/", testfixture.SimulatorMachO(), nil)...)
+	opts := Options{StripIncompatible: true, RequiredBundles: []string{"dev.example.Camera"}}
+	out := filepath.Join(t.TempDir(), "clean.ipa")
+	result, err := Prepare(t.Context(), testfixture.File(t, testfixture.Archive(t, files...)), out, opts)
+	if err != nil || len(result.Removed) != 1 {
+		t.Fatal(result, err)
+	}
+	if info, err := Inspect(out); err != nil || len(info.Binaries) != 5 {
+		t.Fatal(info, err)
+	}
+	for _, cmd := range []uint32{lcReexportDylib, lcUpwardDylib, lcLazyDylib} {
+		lib := library("load @loader_path/missing.dylib")
+		binary.LittleEndian.PutUint32(lib[96:], cmd)
+		files[7].Data = lib
+		src := testfixture.File(t, testfixture.Archive(t, files...))
+		dst := filepath.Join(t.TempDir(), "out.ipa")
+		if _, err := Prepare(t.Context(), src, dst, opts); err == nil || !strings.Contains(err.Error(), "dev.example.Camera") {
+			t.Fatal(cmd, err)
+		}
+		if _, err := os.Stat(dst); !os.IsNotExist(err) {
+			t.Fatal("published despite missing required plugin")
+		}
+		if p, err := Prepare(t.Context(), src, dst, Options{StripIncompatible: true}); err != nil || len(p.Removed) != 2 {
+			t.Fatal(p, err)
+		}
+	}
+}

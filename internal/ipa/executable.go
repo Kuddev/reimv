@@ -27,6 +27,9 @@ const (
 	mhExecute           = 2
 	mhDylib             = 6
 	lcLoadDylib         = 0xc
+	lcReexportDylib     = 0x8000001f
+	lcUpwardDylib       = 0x80000023
+	lcLazyDylib         = 0x20
 	lcLoadWeakDylib     = 0x80000018
 	lcRpath             = 0x8000001c
 	lcCodeSignature     = 0x1d
@@ -289,7 +292,7 @@ func inspectThin(r io.Reader, size uint64, kind uint32) (thinMeta, error) {
 			return thinMeta{}, errors.New("Mach-O 加载命令越界")
 		}
 		switch command {
-		case lcLoadDylib, lcLoadWeakDylib, lcRpath:
+		case lcLoadDylib, lcLoadWeakDylib, lcReexportDylib, lcUpwardDylib, lcLazyDylib, lcRpath:
 			name, err := commandPath(command, data[:length], order)
 			if err != nil {
 				return thinMeta{}, err
