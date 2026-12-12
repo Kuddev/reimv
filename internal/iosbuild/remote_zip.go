@@ -77,6 +77,9 @@ type RemoteExtractOptions struct {
 	// ResumeDir is a private, caller-locked sibling of the output tree.
 	// With a strong ETag, retain contiguous Store prefixes across retries.
 	ResumeDir string
+	// CheckSpace receives the additional bytes needed before starting workers.
+	// Only existing prefixes bound to this archive and strong ETag count.
+	CheckSpace func(uint64) error
 	// Progress is serialized. Counts are cumulative uncompressed bytes
 	// across the selection, including concurrently written entries.
 	Progress func(entry string, done, total int64)
@@ -235,6 +238,29 @@ func (rz *RemoteZIP) ExtractSelected(ctx context.Context, destDir string, match 
 		})
 	}
 
+	var prefixes map[*zip.File]*storedPrefix
+	if opts.CheckSpace != nil {
+		remaining := expanded
+		if resume != nil {
+			prefixes = make(map[*zip.File]*storedPrefix)
+			for _, entry := range selected {
+				if entry.Method != zip.Store || entry.UncompressedSize64 <= uint64(chunkBytes) {
+					continue
+				}
+				prefix, err := rz.storedPrefix(resume, entry)
+				if err != nil {
+					return nil, err
+				}
+				prefixes[entry] = prefix
+				if prefix.info != nil {
+					remaining -= uint64(prefix.info.Size())
+				}
+			}
+		}
+		if err := opts.CheckSpace(remaining); err != nil {
+			return nil, err
+		}
+	}
 	results := make([]RemoteExtractedFile, len(selected))
 	var progress func(string, int64)
 	if opts.Progress != nil {
@@ -287,7 +313,7 @@ func (rz *RemoteZIP) ExtractSelected(ctx context.Context, destDir string, match 
 				var rec RemoteExtractedFile
 				var err error
 				if resume != nil && j.entry.Method == zip.Store && j.entry.UncompressedSize64 > uint64(chunkBytes) {
-					rec, err = rz.resumeStored(ctx, resume, j.entry, progress)
+					rec, err = rz.resumeStored(ctx, resume, j.entry, prefixes[j.entry], progress)
 				} else {
 					rec, err = rz.extractOne(ctx, destDir, j.entry, workers/workerCount, chunkBytes, progress)
 				}

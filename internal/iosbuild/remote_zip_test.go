@@ -338,6 +338,7 @@ func TestRemoteZIPResumesOnlyMatchingStoredPrefix(t *testing.T) {
 			}))
 			defer srv.Close()
 			dir, resume := t.TempDir(), t.TempDir()
+			var required uint64
 			run := func() ([]RemoteExtractedFile, error) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
@@ -349,7 +350,10 @@ func TestRemoteZIPResumesOnlyMatchingStoredPrefix(t *testing.T) {
 					t.Fatalf("wrong resume policy for %s", rz.ETag)
 				}
 				return rz.ExtractSelected(ctx, dir, func(name string) bool { return strings.HasSuffix(name, ".dmg.aea") },
-					RemoteExtractOptions{ResumeDir: resume, Concurrency: 1, ChunkBytes: 64 << 10, Progress: func(_ string, n, _ int64) {
+					RemoteExtractOptions{ResumeDir: resume, Concurrency: 1, ChunkBytes: 64 << 10, CheckSpace: func(n uint64) error {
+						required = n
+						return nil
+					}, Progress: func(_ string, n, _ int64) {
 						if !retry.Load() && n >= 256<<10 {
 							cancel()
 						}
@@ -357,6 +361,9 @@ func TestRemoteZIPResumesOnlyMatchingStoredPrefix(t *testing.T) {
 			}
 			if _, err := run(); !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
+			}
+			if required != uint64(len(payload)) {
+				t.Fatal("wrong fresh allocation", required)
 			}
 			parts, err := os.ReadDir(resume)
 			if err != nil {
@@ -383,10 +390,14 @@ func TestRemoteZIPResumesOnlyMatchingStoredPrefix(t *testing.T) {
 				}
 			}
 			retry.Store(true)
+			required = 0
 			files, err := run()
 			offset := start + len(prefix)
 			if mode == "changed" {
 				offset = start
+			}
+			if required != uint64(end-offset+1) {
+				t.Fatalf("retry allocation %d, want %d", required, end-offset+1)
 			}
 			if want := fmt.Sprintf("bytes=%d-%d", offset, end); got.Load() != want {
 				t.Fatalf("retry requested %v, want %s", got.Load(), want)
@@ -407,6 +418,39 @@ func TestRemoteZIPResumesOnlyMatchingStoredPrefix(t *testing.T) {
 				t.Fatal("resumed file differs", err)
 			}
 		})
+	}
+}
+
+func TestRemoteZIPRejectsLowSpaceBeforePayload(t *testing.T) {
+	archive := buildTestRemoteIPSW(t, make([]byte, 1<<20), make([]byte, 2<<20))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"fresh"`)
+		http.ServeContent(w, r, "test.ipsw", time.Time{}, bytes.NewReader(archive))
+	}))
+	defer srv.Close()
+	z, err := OpenRemoteZIP(t.Context(), srv.Client(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sentinel := errors.New("low space")
+	for _, resume := range []string{"", t.TempDir()} {
+		dir := t.TempDir()
+		files, err := z.ExtractSelected(t.Context(), dir, func(s string) bool { return s != "UnusedLargeBlob.bin" }, RemoteExtractOptions{
+			ChunkBytes: 64 << 10, ResumeDir: resume,
+			CheckSpace: func(n uint64) error {
+				if n != 1<<20+z.Reader.File[0].UncompressedSize64 {
+					t.Fatal("counted excluded or compressed entries", n)
+				}
+				return sentinel
+			},
+			Progress: func(string, int64, int64) { t.Error("unexpected payload") },
+		})
+		if !errors.Is(err, sentinel) || len(files) != 0 {
+			t.Fatal(files, err)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Fatal("published despite insufficient space", entries, err)
+		}
 	}
 }
 

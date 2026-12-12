@@ -25,30 +25,50 @@ func openResumeDir(dir string) (*os.Root, error) {
 	return os.OpenRoot(dir)
 }
 
-// A Store entry is byte-identical to its range. Keep a contiguous prefix
-// even on cancellation; replay it into both digests before appending.
-func (rz *RemoteZIP) resumeStored(ctx context.Context, root *os.Root, entry *zip.File, progress func(string, int64)) (RemoteExtractedFile, error) {
-	var result RemoteExtractedFile
+type storedPrefix struct {
+	offset int64
+	name   string
+	info   os.FileInfo
+}
+
+func (rz *RemoteZIP) storedPrefix(root *os.Root, entry *zip.File) (*storedPrefix, error) {
 	offset, err := entry.DataOffset()
 	if err != nil {
-		return result, err
+		return nil, err
 	}
 	src := rz.source
 	size := int64(entry.UncompressedSize64)
 	if offset < 0 || offset > src.size-size {
-		return result, zip.ErrFormat
+		return nil, zip.ErrFormat
 	}
 	key := fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%d\x00%08x\x00%s", src.url, src.etag, src.size, offset, size, entry.CRC32, entry.Name)
 	name := fmt.Sprintf("%x.part", sha256.Sum256([]byte(key)))
 	st, err := root.Lstat(name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if st != nil && (!st.Mode().IsRegular() || st.Size() > size) {
+		return nil, errors.New("固件续传文件无效")
+	}
+	return &storedPrefix{offset: offset, name: name, info: st}, nil
+}
+
+// A Store entry is byte-identical to its range. Replay its entire prefix
+// into both digests before appending, even when it counted toward free space.
+func (rz *RemoteZIP) resumeStored(ctx context.Context, root *os.Root, entry *zip.File, prefix *storedPrefix, progress func(string, int64)) (RemoteExtractedFile, error) {
+	var result RemoteExtractedFile
+	if prefix == nil {
+		var err error
+		prefix, err = rz.storedPrefix(root, entry)
+		if err != nil {
+			return result, err
+		}
+	}
+	name, st := prefix.name, prefix.info
+	size := int64(entry.UncompressedSize64)
 	flags := os.O_RDWR
-	switch {
-	case errors.Is(err, os.ErrNotExist):
+	if st == nil {
 		flags |= os.O_CREATE | os.O_EXCL
-	case err != nil:
-		return result, err
-	case !st.Mode().IsRegular() || st.Size() > size:
-		return result, errors.New("固件续传文件无效")
 	}
 	f, err := root.OpenFile(name, flags, 0600)
 	if err != nil {
@@ -72,7 +92,7 @@ func (rz *RemoteZIP) resumeStored(ctx context.Context, root *os.Root, entry *zip
 		}
 	}
 	if done < size {
-		err := src.fetchToWriter(ctx, offset+done, size-done, io.MultiWriter(f, hash), func(n int64) {
+		err := rz.source.fetchToWriter(ctx, prefix.offset+done, size-done, io.MultiWriter(f, hash), func(n int64) {
 			if progress != nil {
 				progress(entry.Name, n)
 			}
