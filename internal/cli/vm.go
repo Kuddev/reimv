@@ -20,9 +20,12 @@ import (
 
 func runVM(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("用法：sinapis vm create|provision|start|stop|list|status|log|display-scale|display-stats|snapshot|compact")
+		return errors.New("用法：sinapis vm create|provision|start|stop|list|status|log|display-scale|display-stats|snapshot|compact|guest")
 	}
 	command := args[0]
+	if command == "guest" {
+		return runVMGuest(ctx, args[1:], out, errOut)
+	}
 	if command == "compact" {
 		return runVMCompact(ctx, args[1:], out, errOut)
 	}
