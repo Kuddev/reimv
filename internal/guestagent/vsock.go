@@ -18,15 +18,18 @@ func (a vmAddr) String() string  { return fmt.Sprintf("%d:%d", a.cid, a.port) }
 
 type socket struct {
 	*os.File
-	remote vmAddr
+	local, remote vmAddr
 }
 
-func (s *socket) LocalAddr() net.Addr  { return vmAddr{unix.VMADDR_CID_ANY, agentproto.Port} }
+func (s *socket) LocalAddr() net.Addr  { return s.local }
 func (s *socket) RemoteAddr() net.Addr { return s.remote }
 
-type listener struct{ *os.File }
+type listener struct {
+	*os.File
+	addr vmAddr
+}
 
-func (l listener) Addr() net.Addr { return vmAddr{unix.VMADDR_CID_ANY, agentproto.Port} }
+func (l listener) Addr() net.Addr { return l.addr }
 
 func pollable(fd int) (*os.File, error) {
 	unix.CloseOnExec(fd)
@@ -40,6 +43,10 @@ func pollable(fd int) (*os.File, error) {
 // ListenVSock accepts only connections from the host. os.File preserves
 // the runtime poller for AF_VSOCK, which net.FileListener cannot wrap.
 func ListenVSock() (net.Listener, error) {
+	return listenVSock(unix.VMADDR_CID_ANY)
+}
+
+func listenVSock(cid uint32) (net.Listener, error) {
 	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM, 0)
 	if err != nil {
 		return nil, err
@@ -48,14 +55,14 @@ func ListenVSock() (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = unix.Bind(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_ANY, Port: agentproto.Port}); err == nil {
+	if err = unix.Bind(fd, &unix.SockaddrVM{CID: cid, Port: agentproto.Port}); err == nil {
 		err = unix.Listen(fd, 16)
 	}
 	if err != nil {
 		f.Close()
 		return nil, err
 	}
-	return listener{f}, nil
+	return listener{f, vmAddr{cid, agentproto.Port}}, nil
 }
 
 func (l listener) Accept() (net.Conn, error) {
@@ -94,6 +101,6 @@ func (l listener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &socket{f, vmAddr{addr.CID, addr.Port}}, nil
+		return &socket{f, l.addr, vmAddr{addr.CID, addr.Port}}, nil
 	}
 }

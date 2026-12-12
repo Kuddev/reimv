@@ -41,7 +41,7 @@ type Server struct {
 const protocol = agentproto.Protocol
 
 func (s Server) hello() *pb.Handshake {
-	caps := []string{"health"}
+	caps := []string{"health", "health.detail"}
 	if s.Exchange != "" {
 		caps = append(caps, "files.read", "files.write")
 	}
@@ -172,13 +172,16 @@ func (s Server) serve(ctx context.Context, c net.Conn, root *os.Root, web bool) 
 		if r == nil || r.Id == 0 || subtle.ConstantTimeCompare([]byte(r.Token), []byte(token)) != 1 {
 			return
 		}
-		op, done := context.WithTimeout(ctx, 30*time.Second)
+		op, done := context.WithTimeout(ctx, operationTimeout(r.Method))
 		data, err := sess.call(op, r.Method, r.Payload)
+		if op.Err() != nil {
+			err = op.Err()
+		}
 		done()
 		reply := &pb.Response{Id: r.Id, Payload: data}
 		if err != nil {
 			reply.Payload = nil
-			reply.Error = err.Error()
+			reply.Error = responseCode(r.Method, err)
 		}
 		if c.SetWriteDeadline(time.Now().Add(15*time.Second)) != nil || agentproto.Write(c, &pb.Envelope{Message: &pb.Envelope_Response{Response: reply}}) != nil {
 			return
@@ -201,6 +204,20 @@ func (s *session) call(ctx context.Context, method string, data []byte) ([]byte,
 		if len(data) == 0 {
 			return []byte("ok"), nil
 		}
+	case "health.detail":
+		if len(data) == 0 {
+			status := map[string]any{"ready": true, "protocol": protocol, "exchange": s.root != nil, "desktop": false}
+			if s.hooks.Resolution != nil {
+				res, err := s.hooks.Resolution(ctx)
+				if err == nil && validResolution(res) {
+					status["desktop"] = true
+					status["resolution"] = res
+				} else {
+					status["desktop_error"] = "display_unavailable"
+				}
+			}
+			return json.Marshal(status)
+		}
 	case "system.version":
 		if len(data) == 0 && s.hooks.Version != nil {
 			v, err := s.hooks.Version(ctx)
@@ -219,6 +236,9 @@ func (s *session) call(ctx context.Context, method string, data []byte) ([]byte,
 			if err != nil {
 				return nil, err
 			}
+			if !validResolution(v) {
+				return nil, errors.New("invalid desktop dimensions")
+			}
 			return json.Marshal(v)
 		}
 	case "display.screenshot":
@@ -236,7 +256,7 @@ func (s *session) call(ctx context.Context, method string, data []byte) ([]byte,
 		var req struct {
 			ID string `json:"id"`
 		}
-		if s.hooks.Launch != nil && decode(data, &req) && validApp(req.ID) {
+		if s.hooks.Launch != nil && decode(data, &req) && ValidAppID(req.ID) {
 			pid, err := s.hooks.Launch(ctx, req.ID)
 			if err != nil {
 				return nil, err
@@ -254,7 +274,7 @@ func (s *session) call(ctx context.Context, method string, data []byte) ([]byte,
 	return nil, invalid
 }
 
-func validApp(id string) bool {
+func ValidAppID(id string) bool {
 	if id == "" || len(id) > 256 || id[0] == '-' || id[0] == '.' || strings.Contains(id, "..") {
 		return false
 	}

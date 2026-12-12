@@ -183,3 +183,38 @@ func TestGuestAgentNativeStream(t *testing.T) {
 	c.Close()
 	<-done
 }
+
+func TestGuestAgentDesktopDiagnostics(t *testing.T) {
+	c, _, _ := serveTest(t, Hooks{
+		Resolution: func(ctx context.Context) (guest.Resolution, error) {
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) > 5*time.Second {
+				t.Error("missing probe deadline")
+			}
+			return guest.Resolution{Width: 65537, Height: 720}, nil
+		},
+		Screenshot: func(context.Context, int) (guest.Screenshot, error) {
+			return guest.Screenshot{}, errors.New("private file path")
+		},
+		Launch: func(context.Context, string) (int64, error) { return 0, context.DeadlineExceeded },
+	})
+	if err := c.Health(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := c.Call(t.Context(), "health.detail", nil)
+	var health struct{ Ready, Desktop, Exchange bool }
+	if err != nil || json.Unmarshal(data, &health) != nil || !health.Ready || health.Desktop || !health.Exchange {
+		t.Fatal(string(data), err)
+	}
+	for _, tc := range []struct{ method, body, code string }{
+		{"display.info", "", "display_unavailable"},
+		{"display.screenshot", `{"max_dimension":128}`, "capture_failed"},
+		{"apps.launch", `{"id":"org.example.App"}`, "deadline_exceeded"},
+		{"apps.launch", `{"id":"../App"}`, "invalid_request"},
+		{"apps.launch", `{"id":"-a"}`, "invalid_request"},
+	} {
+		if _, err := c.Call(t.Context(), tc.method, []byte(tc.body)); err == nil || err.Error() != tc.code {
+			t.Fatal(tc, err)
+		}
+	}
+}
