@@ -27,6 +27,10 @@ func TestARM64MemoryBudgets(t *testing.T) {
 		t.Errorf("no host reading: tb-size=%d", n)
 	}
 	t.Setenv("SINAPIS_TCG_TB_SIZE", "8192")
+	if n := resolveTBSizeMB(opts, noProbe); n != 384 {
+		t.Fatalf("low-memory tier bypassed by environment: %d", n)
+	}
+	opts.MemoryGiB = 6
 	want := 4096
 	if runtime.GOARCH == "amd64" || runtime.GOOS == "windows" {
 		want = 2048

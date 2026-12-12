@@ -110,8 +110,12 @@ func resolveTBSizeMB(opts ARM64TCGOptions, available func() (uint64, error)) int
 			option = n
 		}
 	}
+	budget, low := lowMemoryBudget(opts.MemoryGiB)
 	if option > 0 {
 		limit := 4096
+		if low {
+			return min(budget.tbMiB, max(256, option))
+		}
 		if runtime.GOARCH == "amd64" || runtime.GOOS == "windows" {
 			limit = 2048
 		}
@@ -129,8 +133,8 @@ func resolveTBSizeMB(opts ARM64TCGOptions, available func() (uint64, error)) int
 		spareMB := (free - reserved) >> 20
 		limit = min(RecommendedTBSizeMB(int(free>>30)), max(256, int(spareMB/128)*128))
 	}
-	if opts.MemoryGiB > 0 && opts.MemoryGiB <= 4 {
-		limit = min(limit, max(256, opts.MemoryGiB*128))
+	if low {
+		limit = min(limit, budget.tbMiB)
 	}
 	return limit
 }

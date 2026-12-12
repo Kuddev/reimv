@@ -89,8 +89,8 @@ func rootImageOptions(format, goos string, memoryGiB int) string {
 	}
 	// At 64 KiB per cluster, even the smallest 8 MiB L2 cache covers 64 GiB.
 	l2MB, interval := 64, 300
-	if memoryGiB > 0 && memoryGiB <= 4 {
-		l2MB = 8 << max(0, memoryGiB-2)
+	if budget, ok := lowMemoryBudget(memoryGiB); ok {
+		l2MB = budget.l2MiB
 		interval = 60
 	}
 	// QEMU rejects nonzero cleanup intervals without Linux madvise support.
