@@ -4,6 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,7 +14,160 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Kuddev/sinapis/internal/store"
 )
+
+func TestObtainIPhoneStreamsFullTreeAndResumes(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "base.ipsw")
+	fixtureIPSW(t, base, false)
+	reader, err := zip.OpenReader(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, f := range reader.File {
+		if err := w.Copy(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"OS.dmg.aea", "Cryptex.dmg.aea", "CryptexApp.dmg", "Firmware0.im4p"} {
+		f, err := w.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := []byte(name)
+		if name == "OS.dmg.aea" {
+			body = bytes.Repeat(body, 600000)
+		}
+		if _, err := f.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"restore"`)
+		if r.Method == http.MethodGet && r.Header.Get("Range") == "" {
+			t.Error("unexpected full IPSW fetch")
+		}
+		requests.Add(1)
+		http.ServeContent(w, r, "phone.ipsw", time.Time{}, bytes.NewReader(raw))
+	}))
+	defer srv.Close()
+	d := Driver{Root: dir, CacheDir: filepath.Join(dir, "cache"), HTTPClient: srv.Client(), DownloadOptions: &store.Options{Connections: 3}}
+	dest := filepath.Join(dir, "downloads", "iphone.ipsw")
+	legacy := filepath.Join(dir, "downloads", "iphone.tree", "keep")
+	write(t, legacy, []byte("checkpoint"))
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err = d.obtain(ctx, Image{URL: srv.URL}, dest, func(_ string, done, _ int64) {
+		if done >= 1<<20 {
+			cancel()
+		}
+	})
+	cancel()
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	parts, err := os.ReadDir(dest + ".ranges")
+	if err != nil || len(parts) != 1 {
+		t.Fatalf("missing retained prefix: %v %v", parts, err)
+	}
+	var previous, size int64
+	rec, err := d.obtain(context.Background(), Image{URL: srv.URL}, dest, func(_ string, done, total int64) {
+		if done < previous || done > total || size != 0 && total != size {
+			t.Errorf("unexpected progress: %d/%d after %d/%d", done, total, previous, size)
+		}
+		previous, size = done, total
+	})
+	if err != nil || !rec.Directory || rec.ChecksumVerified || previous != rec.Bytes || previous != size || requests.Load() == 0 {
+		t.Fatalf("unexpected receipt: %+v %v", rec, err)
+	}
+	if _, err := inspectImage(rec, "iPhone17,3", "d47ap"); err != nil {
+		t.Fatal(err)
+	}
+	if n, hash, err := treeDigest(context.Background(), rec.Path); err != nil || n != rec.Bytes || hash != rec.ObservedSHA256 {
+		t.Fatalf("digest mismatch: %d %s %v vs %+v", n, hash, err, rec)
+	}
+	for _, name := range []string{"OS.dmg.aea", "Cryptex.dmg.aea", "CryptexApp.dmg"} {
+		if _, err := os.Stat(filepath.Join(rec.Path, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("duplicate IPSW")
+	}
+	if b, err := os.ReadFile(legacy); err != nil || string(b) != "checkpoint" {
+		t.Fatal("deleted old checkpoint")
+	}
+}
+
+func TestObtainPreservesArchiveContracts(t *testing.T) {
+	tmp := t.TempDir()
+	base := filepath.Join(tmp, "base.ipsw")
+	fixtureIPSW(t, base, false)
+	raw, err := os.ReadFile(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"limit", "pinned", "partial", "reuse", "wrong-product"} {
+		t.Run(mode, func(t *testing.T) {
+			var heads, gets atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodHead {
+					heads.Add(1)
+				} else {
+					gets.Add(1)
+				}
+				w.Header().Set("ETag", `"archive"`)
+				http.ServeContent(w, r, "phone.ipsw", time.Time{}, bytes.NewReader(raw))
+			}))
+			defer srv.Close()
+			root := t.TempDir()
+			d := Driver{Root: root, CacheDir: filepath.Join(root, "cache"), HTTPClient: srv.Client(), DownloadOptions: &store.Options{Connections: 1}}
+			src, dest := Image{URL: srv.URL}, filepath.Join(root, "iphone.ipsw")
+			switch mode {
+			case "limit", "reuse":
+				d.DownloadOptions.LimitMBps = 1
+			case "pinned":
+				src.SHA256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+			case "partial":
+				write(t, dest+".part", []byte("untracked"))
+			case "wrong-product":
+				dest = filepath.Join(root, "cloudos.ipsw")
+			}
+			obtain := func() (imageReceipt, error) {
+				return d.obtain(context.Background(), src, dest, func(string, int64, int64) {})
+			}
+			rec, err := obtain()
+			if mode == "wrong-product" {
+				if err == nil || gets.Load() != 1 {
+					t.Fatalf("mismatched identity fetched or accepted: %v %d", err, gets.Load())
+				}
+				return
+			}
+			if mode == "partial" {
+				if b, _ := os.ReadFile(dest + ".part"); err == nil || string(b) != "untracked" || heads.Load()+gets.Load() != 0 {
+					t.Fatal("bypassed preexisting partial archive")
+				}
+				return
+			}
+			if mode == "reuse" && err == nil {
+				d.DownloadOptions.LimitMBps = 0
+				rec, err = obtain()
+			}
+			if err != nil || rec.Directory || rec.ChecksumVerified != (mode == "pinned") || heads.Load() != 0 || gets.Load() != 1 {
+				t.Fatalf("receipt=%+v err=%v requests=%d/%d", rec, err, heads.Load(), gets.Load())
+			}
+		})
+	}
+}
 
 func TestObtainUsesRemoteRangeSelectiveExtractionForCloudOS(t *testing.T) {
 	tmp := t.TempDir()

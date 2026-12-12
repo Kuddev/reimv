@@ -73,7 +73,7 @@ func treeDigest(ctx context.Context, directory string) (int64, string, error) {
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return 0, "", errors.New("extracted firmware must be an ordinary directory")
 	}
-	var names []string
+	var files []iosbuild.RemoteExtractedFile
 	err = filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -96,8 +96,8 @@ func treeDigest(ctx context.Context, directory string) (int64, string, error) {
 				return errors.New("unsafe extracted firmware name")
 			}
 		}
-		names = append(names, rel)
-		if len(names) > 65536 {
+		files = append(files, iosbuild.RemoteExtractedFile{Name: rel, Path: path})
+		if len(files) > 65536 {
 			return errors.New("too many extracted firmware entries")
 		}
 		return nil
@@ -105,18 +105,33 @@ func treeDigest(ctx context.Context, directory string) (int64, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	sort.Strings(names)
-	h := sha256.New()
 	var total int64
-	for _, name := range names {
-		n, hash, err := digestFile(ctx, filepath.Join(directory, name))
+	for i, file := range files {
+		n, hash, err := digestFile(ctx, file.Path)
 		if err != nil {
 			return total, "", err
 		}
 		total += n
-		fmt.Fprintf(h, "%s\x00%d\x00%s\n", filepath.ToSlash(name), n, hash)
+		files[i].Bytes, files[i].SHA256 = n, hash
 	}
-	return total, hex.EncodeToString(h.Sum(nil)), nil
+	n, hash := digestTreeFiles(files)
+	return n, hash, nil
+}
+
+func digestTreeFiles(files []iosbuild.RemoteExtractedFile) (int64, string) {
+	// Preserve the existing checkpoint order: sort native paths first,
+	// then convert to slashes in the digest, including on Windows.
+	for i := range files {
+		files[i].Name = filepath.FromSlash(files[i].Name)
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+	h := sha256.New()
+	var total int64
+	for _, f := range files {
+		total += f.Bytes
+		fmt.Fprintf(h, "%s\x00%d\x00%s\n", filepath.ToSlash(f.Name), f.Bytes, f.SHA256)
+	}
+	return total, hex.EncodeToString(h.Sum(nil))
 }
 
 func copyComponent(ctx context.Context, source, destination string) error {

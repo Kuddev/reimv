@@ -422,14 +422,24 @@ func TestLiveAppleDownloadCancellationAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("archive", func(t *testing.T) { liveResume(t, versions[0].URL, true) })
+	t.Run("direct", func(t *testing.T) { liveResume(t, versions[0].URL, false) })
+}
+
+func liveResume(t *testing.T, source string, archive bool) {
 	root := t.TempDir()
-	d := Driver{Root: root, CacheDir: filepath.Join(root, "store")}
+	// One connection makes the first component's prefix deterministic.
+	options := &store.Options{Connections: 1}
+	if archive {
+		options.LimitMBps = 8
+	}
+	d := Driver{Root: root, CacheDir: filepath.Join(root, "store"), DownloadOptions: options}
 	path := filepath.Join(root, "downloads", "iphone.ipsw")
 	var previous int64
 	for attempt := 0; attempt < 2; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		start := int64(-1)
-		_, err := d.obtain(ctx, Image{URL: versions[0].URL}, path, func(_ string, n, total int64) {
+		_, err := d.obtain(ctx, Image{URL: source}, path, func(_ string, n, total int64) {
 			if start < 0 {
 				start = n
 			}
@@ -441,7 +451,15 @@ func TestLiveAppleDownloadCancellationAndResume(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("attempt %d: %v", attempt, err)
 		}
-		part, err := os.Stat(path + ".part")
+		prefix := path + ".part"
+		if !archive {
+			parts, err := os.ReadDir(path + ".ranges")
+			if err != nil || len(parts) != 1 {
+				t.Fatalf("expected one stored system image: %v %v", parts, err)
+			}
+			prefix = filepath.Join(path+".ranges", parts[0].Name())
+		}
+		part, err := os.Stat(prefix)
 		if err != nil || part.Size() <= previous {
 			t.Fatal(part, err)
 		}
