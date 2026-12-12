@@ -228,6 +228,9 @@ func runVMDisplayScale(ctx context.Context, args []string, out, errOut io.Writer
 		if matched == nil {
 			return errors.New("未找到匹配的设备 ID")
 		}
+		if matched.System != "ios" {
+			return errors.New("显示倍率仅适用于 iOS 设备")
+		}
 		if matched.State != "stopped" && matched.State != "failed" {
 			if !*stopFirst {
 				return fmt.Errorf("设备当前状态为 %s，请先停止虚拟机，或追加 --stop 自动备份客体显示缓存并关机后再切换", matched.State)
@@ -274,8 +277,9 @@ func runVMDisplayScale(ctx context.Context, args []string, out, errOut io.Writer
 func vmRecord(d uiapi.Device) vm.Record {
 	shared, private := d.DiskUsage()
 	return vm.Record{
-		Spec:      vm.Spec{ID: d.ID, Name: d.Name, Engine: d.Engine, System: d.System, Version: d.Version, Model: d.Model, Directory: d.Directory, Runtime: d.RuntimePath, CID: d.GuestCID, Endpoint: d.Endpoint, CPUs: d.Resources.CPUs, MemoryGiB: d.Resources.MemoryGiB, DiskGiB: d.Resources.DiskGiB},
-		DiskUsage: vm.DiskUsage{SharedBaseBytes: shared, PrivateLayerBytes: private},
-		State:     d.State, Detail: d.Detail, Log: d.LogPath,
+		Spec:       vm.Spec{ID: d.ID, Name: d.Name, Engine: d.Engine, System: d.System, Version: d.Version, Model: d.Model, Directory: d.Directory, Runtime: d.RuntimePath, CID: d.GuestCID, Endpoint: d.Endpoint, CPUs: d.Resources.CPUs, MemoryGiB: d.Resources.MemoryGiB, DiskGiB: d.Resources.DiskGiB, DisplayHz: d.DisplayHz},
+		GuestReady: d.Capabilities[uiapi.GuestReady].Available,
+		DiskUsage:  vm.DiskUsage{SharedBaseBytes: shared, PrivateLayerBytes: private},
+		State:      d.State, Detail: d.Detail, Log: d.LogPath,
 	}
 }

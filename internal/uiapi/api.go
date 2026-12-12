@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// GuestReady is confirmed by a successful probe of this running process.
+const GuestReady = "guest.ready"
+
 type Capability struct {
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`

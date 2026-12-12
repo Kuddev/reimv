@@ -193,7 +193,9 @@ func device(record vm.Record, confirmed bool) uiapi.Device {
 		capabilities[action] = capability
 	}
 	capabilities["logs"] = uiapi.Capability{Available: confirmed, Reason: "刷新资料库后读取后台日志。"}
-	capabilities["app.install"] = uiapi.Capability{Available: confirmed && record.NativeGuestID() == vm.IOSARM64 && record.GuestReady && state == "running", Reason: "iOS 客体代理就绪后可以安装 IPA"}
+	ready := confirmed && record.GuestReady && state == "running"
+	capabilities[uiapi.GuestReady] = uiapi.Capability{Available: ready}
+	capabilities["app.install"] = uiapi.Capability{Available: ready && record.NativeGuestID() == vm.IOSARM64, Reason: "iOS 客体代理就绪后可以安装 IPA"}
 	capabilities["console"] = capabilities["console.embed"]
 	capabilities["snapshot"] = uiapi.Capability{Reason: "刷新资料库后读取快照。"}
 
