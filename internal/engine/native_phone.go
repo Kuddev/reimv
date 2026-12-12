@@ -201,6 +201,23 @@ func localChardev(id, address string, server bool) (string, error) {
 	return value, nil
 }
 
+func nativeRootDrive(path, format, goos string) string {
+	drive := "file=" + path + ",if=none,id=root-pci,format=" + format + ",file.locking=off,cache=writeback,aio=threads"
+	if format == "qcow2" && (goos == "linux" || goos == "windows") {
+		// A 64 KiB cluster needs 8 bytes of L2 metadata. Cover up to 512 GiB
+		// without forcing smaller disks to allocate more than their L2 tables.
+		drive += ",l2-cache-size=64M"
+		// Reclaim cold metadata after the boot burst. QEMU rejects nonzero
+		// cleanup intervals on hosts without Linux madvise support.
+		if goos == "linux" {
+			drive += ",cache-clean-interval=300"
+		} else {
+			drive += ",cache-clean-interval=0"
+		}
+	}
+	return drive
+}
+
 // NativeCommand uses argv directly and never launches a shell or WSL. Graphic
 // startup requires a runtime declaring the Apple guest display implementation.
 func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
@@ -288,7 +305,7 @@ func NativeCommand(spec vm.Spec, options NativeOptions) (*exec.Cmd, error) {
 	if err := checkWritableDisk(rootDisk); err != nil {
 		return nil, err
 	}
-	args = append(args, "-drive", "file="+disk+",if=pflash,format=raw,file.locking=off"+readOnly, "-drive", "file="+rootDisk+",if=none,id=root-pci,format="+format+",file.locking=off,cache=writeback,aio=threads")
+	args = append(args, "-drive", "file="+disk+",if=pflash,format=raw,file.locking=off"+readOnly, "-drive", nativeRootDrive(rootDisk, format, runtime.GOOS))
 	if sep := filepath.Join(spec.Directory, "SEPStorage"); regular(sep) == nil {
 		args = append(args, "-drive", "file="+sep+",if=none,id=sep-storage,format=raw,file.locking=off")
 	}

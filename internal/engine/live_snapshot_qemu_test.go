@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestQEMULiveSnapshotRoundTrip(t *testing.T) {
 	l.Close()
 	args := []string{"-machine", "virt", "-cpu", "cortex-a57", "-accel", "tcg",
 		"-m", "64M", "-display", "none", "-serial", "stdio", "-monitor", "none", "-nic", "none",
-		"-kernel", kernel, "-drive", "if=none,id=root,format=qcow2,file=" + disk,
+		"-kernel", kernel, "-drive", nativeRootDrive(disk, "qcow2", runtime.GOOS),
 		"-qmp", "tcp:" + addr + ",server=on,wait=off"}
 	cmd := exec.CommandContext(ctx, qemu, args...)
 	in, err := cmd.StdinPipe()
