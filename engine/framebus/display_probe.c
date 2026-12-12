@@ -147,6 +147,17 @@ static uint8_t *published(Mapping *m)
     return sinapis_frame_pixels(m->frames, atomic_load(&m->frames->published));
 }
 
+static void verify_damage(Mapping *m, unsigned x, unsigned y, unsigned width, unsigned height)
+{
+    unsigned slot = atomic_load(&m->frames->published);
+    struct sinapis_dirty_rect r = m->frames->slots[slot].dirty[0];
+    g_assert_cmpuint(m->frames->slots[slot].dirty_count, ==, 1);
+    g_assert_cmpuint(r.x, ==, x);
+    g_assert_cmpuint(r.y, ==, y);
+    g_assert_cmpuint(r.width, ==, width);
+    g_assert_cmpuint(r.height, ==, height);
+}
+
 static void publish(int id, const uint8_t *pixels, unsigned stride, unsigned width, unsigned height)
 {
     SinapisFrameWrite *write = sinapis_display_begin(id, width, height);
@@ -240,6 +251,7 @@ static void verify_direct_readback(void)
     g_assert_null(err);
     now_ns += 10000000;
     readback(id, pixels, STRIDE, WIDTH, HEIGHT, NULL);
+    verify_damage(&m, 0, 0, WIDTH, HEIGHT);
     unsigned before = frame_events;
     for (unsigned i = 0; i < WIDTH * 3; i++) {
         pixels[STRIDE + 4 * (i / 3) + i % 3]++;
@@ -247,9 +259,7 @@ static void verify_direct_readback(void)
         now_ns += 10000000;
         readback(id, pixels, STRIDE, WIDTH, HEIGHT, NULL);
         verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
-        unsigned slot = atomic_load(&m.frames->published);
-        g_assert_cmpuint(m.frames->slots[slot].dirty[0].y, ==, 1);
-        g_assert_cmpuint(m.frames->slots[slot].dirty[0].height, ==, 1);
+        verify_damage(&m, i / 3, 1, 1, 1);
     }
     pixels[3] ^= 255;
     now_ns += 10000000;
@@ -275,6 +285,20 @@ static void verify_direct_readback(void)
     pixels[STRIDE]++;
     publish(id, pixels, STRIDE, WIDTH, HEIGHT);
     verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
+    verify_damage(&m, 0, 1, 1, 1);
+
+    /* The outer columns change on interior rows, separated by unchanged rows.
+     * Alpha at either side is not damage. */
+    pixels[STRIDE + 4 * 19]++;
+    pixels[2 * STRIDE + 4 * 2]++;
+    pixels[4 * STRIDE + 4 * 32]++;
+    pixels[6 * STRIDE + 4 * 18]++;
+    pixels[3 * STRIDE + 3]++;
+    pixels[3 * STRIDE + 4 * (WIDTH - 1) + 3]++;
+    now_ns += 10000000;
+    readback(id, pixels, STRIDE, WIDTH, HEIGHT, NULL);
+    verify_damage(&m, 2, 1, 31, 6);
+    verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
 
     now_ns += 10000000;
     write = sinapis_display_begin(id, WIDTH, HEIGHT);
@@ -285,7 +309,7 @@ static void verify_direct_readback(void)
     memset(dst, 42, stride * HEIGHT);
     sinapis_display_convert(write, dst, stride);
     sinapis_display_finish(id, write, true);
-    g_assert_cmpuint(frame_events - before, ==, WIDTH * 3 + 1);
+    g_assert_cmpuint(frame_events - before, ==, WIDTH * 3 + 2);
     verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, 1);
     sinapis_display_unregister(id);
     drop_mapping(&m);
@@ -322,10 +346,7 @@ static void verify_sparse_updates(void)
             p[1] ^= 127;
             now_ns += 10000000;
             publish(id, pixels, STRIDE, WIDTH, HEIGHT);
-            unsigned slot = atomic_load(&m.frames->published);
-            struct sinapis_dirty_rect dirty = m.frames->slots[slot].dirty[0];
-            g_assert_cmpuint(dirty.y, ==, y / scale);
-            g_assert_cmpuint(dirty.height, ==, 1);
+            verify_damage(&m, columns[i] / scale, y / scale, 1, 1);
             verify_pixels(&m, pixels, STRIDE, WIDTH, HEIGHT, scale);
             unsigned before = frame_events;
             p[3] ^= 255;
@@ -455,6 +476,31 @@ static void benchmark_readback(int id, Mapping *m, uint8_t *src[2], unsigned pit
     g_free(scratch);
 }
 
+static void benchmark_local_update(int id, Mapping *m, uint8_t *src, unsigned pitch)
+{
+    unsigned width = m->frames->width, height = m->frames->height;
+    unsigned before = frame_events;
+    uint64_t bytes = 0;
+    gint64 start = g_get_monotonic_time();
+    for (unsigned i = 0; i < 60; i++) {
+        for (unsigned y = height / 2; y < height / 2 + 32; y++) {
+            for (unsigned x = width / 2; x < width / 2 + 32; x++) {
+                src[y * pitch + x * 4] ^= 255;
+            }
+        }
+        now_ns += 17000000;
+        readback(id, src, pitch, width, height, NULL);
+        unsigned slot = atomic_load(&m->frames->published);
+        struct sinapis_dirty_rect r = m->frames->slots[slot].dirty[0];
+        bytes += (uint64_t)r.width * r.height * 4;
+    }
+    double ms = (g_get_monotonic_time() - start) / 60000.;
+    printf("%ux%u readback=direct 32x32 %.3f ms/frame; %" PRIu64 " dirty BGRA bytes/frame\n",
+           width, height, ms, bytes / 60);
+    g_assert_cmpuint(frame_events - before, ==, 60);
+    verify_pixels(m, src, pitch, width, height, 1);
+}
+
 static void benchmark(void)
 {
     const unsigned width = 1179, height = 2556, stride = width * 4 + 12;
@@ -481,6 +527,7 @@ static void benchmark(void)
         }
         if (scale == 1) {
             benchmark_readback(id, &m, src, stride);
+            benchmark_local_update(id, &m, src[1], stride);
         }
         for (unsigned moving = 0; moving < 2; moving++) {
             unsigned before = frame_events;
@@ -604,6 +651,7 @@ int main(int argc, char **argv)
     sinapis_display_invalidate(id);
     publish(id, pixels, 20, 5, 3);
     g_assert_cmpuint(last_seq, ==, 4);
+    verify_damage(&m, 0, 0, 3, 2);
     now_ns += 10000000;
     SinapisFrameWrite *stale = sinapis_display_begin(id, 5, 3);
     g_assert_nonnull(stale);

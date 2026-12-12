@@ -44,7 +44,7 @@ struct SinapisFrameWrite {
     size_t bytes, slot_bytes;
     uint32_t width, height, scale, out_width, out_height, stride;
     int refs, slot, previous;
-    unsigned first, end;
+    unsigned first, end, left, right;
     uint64_t generation;
     uint64_t *row_versions;
     uint8_t *scratch;
@@ -328,11 +328,50 @@ static void convert_bgra(SinapisFrameWrite *w, const uint8_t *pixels, size_t str
     }
 }
 
+/* Both images now have opaque alpha. Only compare columns outside the
+ * current bounds; a full-width change stops the search immediately. */
+static void bound_columns(SinapisFrameWrite *w)
+{
+    unsigned width = w->out_width;
+    if (w->previous < 0) {
+        w->left = 0;
+        w->right = width;
+        return;
+    }
+    const uint8_t *out = slot_pixels(w, w->slot);
+    const uint8_t *last = slot_pixels(w, w->previous);
+    unsigned left = width, right = 0;
+    for (unsigned y = w->first; y < w->end && (left || right < width); y++) {
+        const uint8_t *a = out + (size_t)y * w->stride;
+        const uint8_t *b = last + (size_t)y * w->stride;
+        if (left && memcmp(a, b, 4 * left)) {
+            unsigned x = 0;
+            while (x < left && load_pixel(a + x * 4) == load_pixel(b + x * 4)) {
+                x++;
+            }
+            left = x;
+        }
+        if (right < width && memcmp(a + 4 * right, b + 4 * right, 4 * (width - right))) {
+            unsigned x = width;
+            while (x > right && load_pixel(a + (x - 1) * 4) == load_pixel(b + (x - 1) * 4)) {
+                x--;
+            }
+            right = x;
+        }
+    }
+    w->left = left;
+    w->right = right;
+}
+
 void sinapis_display_convert(SinapisFrameWrite *w, const uint8_t *pixels, size_t stride)
 {
     convert_bgra(w, pixels, stride);
+    if (!w || !w->end) {
+        return;
+    }
+    bound_columns(w);
 #ifdef _WIN32
-    if (!w || !w->end || !w->shared) {
+    if (!w->shared) {
         return;
     }
     SinapisD3D11 *d = w->shared;
@@ -361,7 +400,7 @@ void sinapis_display_finish(int id, SinapisFrameWrite *w, bool present)
         uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
         f->slots[slot].dirty_count = 1;
         f->slots[slot].dirty[0] = (struct sinapis_dirty_rect){
-            0, w->first, w->out_width, w->end - w->first
+            w->left, w->first, w->right - w->left, w->end - w->first
         };
         sinapis_frame_commit(f, slot, now);
         w->previous = slot;
