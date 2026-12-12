@@ -20,6 +20,7 @@ type deviceView struct {
 	frame                                             *uiapi.DisplayFrame
 	retired                                           []*uiapi.DisplayFrame
 	bitmap                                            gfx.Bitmap
+	textures                                          deviceTextures
 	bitmapStream                                      *displayStream
 	sequence                                          uint64
 	version                                           uint32
@@ -149,6 +150,7 @@ func (v *deviceView) releaseRetired() {
 	clear(v.retired)
 	v.retired = v.retired[:0]
 	if v.bitmap.Pix == nil {
+		v.textures.close()
 		v.bitmapStream = nil
 	}
 }
@@ -331,6 +333,7 @@ func (v *deviceView) paint(d *ui.DrawContext) {
 				ID: v.screenID.Bits(), Version: v.version,
 				Stream: f.Width*f.Height <= 16*1024*1024, Dirty: dirty, BaseVersion: base,
 			}
+			v.textures.bind(&v.bitmap, v.frame)
 			v.bitmapStream = v.stream
 		}
 		c.DrawBitmap(v.bitmap, g.screen)

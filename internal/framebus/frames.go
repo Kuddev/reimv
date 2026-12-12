@@ -24,6 +24,7 @@ var ErrBusy = errors.New("frame mapping has active readers")
 type Rect struct{ X, Y, Width, Height uint32 }
 type Buffer struct {
 	life                  sync.RWMutex
+	textures              [3]SharedTexture
 	data                  []byte
 	width, height, stride int
 	slotBytes             int
@@ -43,6 +44,7 @@ type Frame struct {
 	buffer                *Buffer
 	slot                  int
 	released              atomic.Bool
+	hasTexture            bool
 }
 
 func Name(id string, display uint32) (string, error) {
@@ -155,6 +157,8 @@ func (b *Buffer) leaseSlot(slot int, seq uint64, consecutive bool) (*Frame, erro
 		return nil, errors.New("too many dirty rectangles")
 	}
 	frame := &Frame{Sequence: seq, TimestampNS: binary.LittleEndian.Uint64(b.data[offset+16:]), Width: b.width, Height: b.height, Stride: b.stride, buffer: b, slot: slot}
+	// F7 v1 reserved2 is tagged only after a successful GPU upload.
+	frame.hasTexture = binary.LittleEndian.Uint32(b.data[offset+28:]) == 0x31443344 // D3D1
 	// Validate even discarded rectangles without allocating a list for a gap.
 	if !consecutive || count == 1 {
 		frame.Dirty = frame.firstDirty[:]

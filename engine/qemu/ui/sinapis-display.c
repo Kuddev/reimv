@@ -15,6 +15,7 @@
 #include "qemu/main-loop.h"
 #include <io.h>
 #include <windows.h>
+#include "sinapis-d3d11.h"
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x2
 #endif
@@ -47,6 +48,9 @@ struct SinapisFrameWrite {
     uint64_t generation;
     uint64_t *row_versions;
     uint8_t *scratch;
+#ifdef _WIN32
+    SinapisD3D11 *shared;
+#endif
 };
 
 static SinapisDisplay displays[DISPLAY_LIMIT];
@@ -73,6 +77,7 @@ static void binding_unref(SinapisFrameWrite *w)
 {
     if (w && --w->refs == 0) {
 #ifdef _WIN32
+        sinapis_d3d11_retire(w->shared);
         UnmapViewOfFile(w->frames);
 #else
         munmap(w->frames, w->bytes);
@@ -253,7 +258,7 @@ uint8_t *sinapis_display_readback(SinapisFrameWrite *w, size_t *stride)
     return slot_pixels(w, w->slot);
 }
 
-void sinapis_display_convert(SinapisFrameWrite *w, const uint8_t *pixels, size_t stride)
+static void convert_bgra(SinapisFrameWrite *w, const uint8_t *pixels, size_t stride)
 {
     if (!w || !pixels || stride < (size_t)w->width * 4) {
         return;
@@ -321,6 +326,27 @@ void sinapis_display_convert(SinapisFrameWrite *w, const uint8_t *pixels, size_t
             w->end = y + 1;
         }
     }
+}
+
+void sinapis_display_convert(SinapisFrameWrite *w, const uint8_t *pixels, size_t stride)
+{
+    convert_bgra(w, pixels, stride);
+#ifdef _WIN32
+    if (!w || !w->end || !w->shared) {
+        return;
+    }
+    SinapisD3D11 *d = w->shared;
+    if (!d->initialized) {
+        sinapis_d3d11_init(d, w->out_width, w->out_height);
+    }
+    /* F7 is single-producer. Unchanged and cancelled jobs advance generation
+     * but not seq. Predict exactly the value sinapis_frame_commit will use. */
+    uint64_t seq = atomic_load_explicit(&w->frames->seq, memory_order_relaxed) + 1;
+    uint8_t *out = slot_pixels(w, w->slot);
+    if (sinapis_d3d11_upload(d, w->slot, seq, out, w->stride)) {
+        w->frames->slots[w->slot].reserved2 = SINAPIS_FRAME_D3D11;
+    }
+#endif
 }
 
 void sinapis_display_finish(int id, SinapisFrameWrite *w, bool present)
@@ -463,6 +489,7 @@ void qmp_x_sinapis_display_bind(uint32_t display, const char *path,
     d->fps = fps;
     d->binding = w;
 #ifdef _WIN32
+    w->shared = sinapis_d3d11_new(path);
     d->wake_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                            TIMER_MODIFY_STATE | SYNCHRONIZE);
     if (d->wake_timer && qemu_add_wait_object(d->wake_timer, wake_main_loop, d) < 0) {

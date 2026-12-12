@@ -7,6 +7,8 @@
 #define SINAPIS_FRAME_VERSION 1u
 #define SINAPIS_FRAME_HEADER_BYTES 4096u
 #define SINAPIS_FRAME_BGRA8 1u
+/* Optional slot.reserved2 tag ("D3D1"). BGRA remains complete for v1 readers. */
+#define SINAPIS_FRAME_D3D11 UINT32_C(0x31443344)
 #define SINAPIS_FRAME_SLOTS 3u
 #define SINAPIS_FRAME_WRITING (1u << 31)
 #define SINAPIS_FRAME_MAGIC UINT64_C(0x31304d5246504e53)
@@ -44,7 +46,10 @@ static inline int sinapis_frame_begin(struct sinapis_frames *frames) {
         if (slot == published && atomic_load_explicit(&frames->seq, memory_order_acquire)) continue;
         uint32_t expected = 0;
         if (atomic_compare_exchange_strong_explicit(&frames->slots[slot].state, &expected,
-                SINAPIS_FRAME_WRITING, memory_order_acquire, memory_order_relaxed)) return (int)slot;
+                SINAPIS_FRAME_WRITING, memory_order_acquire, memory_order_relaxed)) {
+            frames->slots[slot].reserved2 = 0;
+            return (int)slot;
+        }
     }
     return -1;
 }

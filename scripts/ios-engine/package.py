@@ -25,6 +25,7 @@ def load_display_report(repo, path):
             report.get('platform') != 'win32'):
         raise SystemExit('Native Windows frame publisher gate did not pass.')
     inputs = ['engine/framebus/display_probe.c', 'engine/qemu/ui/sinapis-display.c',
+              'engine/qemu/ui/sinapis-d3d11.h',
               'engine/qemu/ui/sinapis-pixels.h', 'engine/qemu/include/ui/sinapis-display.h', 'engine/include/sinapis_frames.h',
               'scripts/ios-engine/display-test.py']
     expected = {name: digest(repo / name) for name in inputs}

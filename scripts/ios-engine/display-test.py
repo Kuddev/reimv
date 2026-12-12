@@ -42,6 +42,7 @@ if not binary.exists() and binary.with_suffix('.exe').exists():
     binary = binary.with_suffix('.exe')
 subprocess.run([str(binary)], cwd=build, check=True)
 sources = ['engine/framebus/display_probe.c', 'engine/qemu/ui/sinapis-display.c',
+           'engine/qemu/ui/sinapis-d3d11.h',
            'engine/qemu/ui/sinapis-pixels.h', 'engine/qemu/include/ui/sinapis-display.h', 'engine/include/sinapis_frames.h',
            'scripts/ios-engine/display-test.py']
 result = {
