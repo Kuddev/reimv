@@ -102,6 +102,42 @@ func TestDisplayStatsIdleTimeoutAndErrors(t *testing.T) {
 	}
 }
 
+func TestDisplayStatsUsesPublicationClockBeforeRelease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &statsSession{updates: make(chan uiapi.DisplayUpdate)}
+		start := time.Now()
+		clock := func() uint64 { return uint64(time.Second + time.Since(start)) }
+		go func() {
+			for _, f := range []struct{ generation, sequence, age int }{
+				{1, 5, 400}, {1, 6, 1}, {1, 8, 3}, {1, 9, -2}, {1, 10, 500},
+				{2, 1, 9}, {2, 2, 2},
+			} {
+				time.Sleep(10 * time.Millisecond)
+				u := statsFrame(uint64(f.generation), uint64(f.sequence), func() { time.Sleep(4 * time.Millisecond) })
+				u.Frame.Descriptor.TimestampNS = uint64(int64(clock()) - int64(f.age)*int64(time.Millisecond))
+				s.updates <- u
+			}
+		}()
+		got, err := sampleDisplay(t.Context(), s, "test-vm", time.Second, clock)
+		if err != nil || got.Delivery == nil || *got.Delivery != (deliveryLatency{Samples: 3, P50MS: 2, P95MS: 3, P99MS: 3}) ||
+			got.SequenceGaps != 1 || got.Rebinds != 1 || got.Frames != 7 {
+			t.Fatalf("unexpected delivery: %+v stats=%+v err=%v", got.Delivery, got, err)
+		}
+	})
+}
+
+func TestDisplayStatsOmitsUnmeasurableLatency(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &statsSession{updates: make(chan uiapi.DisplayUpdate, 2)}
+		s.updates <- statsFrame(1, 1, nil)
+		s.updates <- statsFrame(1, 2, nil)
+		got, err := sampleDisplay(t.Context(), s, "test-vm", time.Second, func() uint64 { return 0 })
+		if err != nil || got.Delivery != nil || got.Frames != 2 {
+			t.Fatal(got, err)
+		}
+	})
+}
+
 func TestDisplayStatsRejectsInvalidRequest(t *testing.T) {
 	const id = "019acfa1-65a0-7000-8000-000000000001"
 	for _, args := range [][]string{{}, {"invalid"}, {"--seconds", "0", id}, {"--seconds", "301", id}, {id, id}} {
