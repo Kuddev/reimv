@@ -17,7 +17,7 @@ func TestInstallMissingLibraries(t *testing.T) {
 		if weak {
 			kind = "weak"
 		}
-		image := testfixture.WithLoads(testfixture.MachO(false), kind+" @executable_path/Frameworks/libTest.dylib")
+		image := testfixture.WithLoads(testfixture.MachO(false), kind+" @executable_path/Frameworks/libTest.dylib", "weak @loader_path/libExtra.dylib")
 		const root = "Payload/Example.app/"
 		input := testfixture.File(t, testfixture.Archive(t,
 			testfixture.Entry{Name: root + "Info.plist", Data: testfixture.Plist(t, testfixture.Metadata(), plist.XMLFormat)},
@@ -25,7 +25,7 @@ func TestInstallMissingLibraries(t *testing.T) {
 		g := &scriptedGuest{install: installAcknowledgement("dev.sinapis.example")}
 		result, err := Install(t.Context(), g, input, false, nil)
 		if weak {
-			if err != nil || !result.Installed || !strings.Contains(result.Warning, "libTest.dylib") {
+			if err != nil || !result.Installed || !strings.Contains(result.Warning, "libTest.dylib") || !strings.Contains(result.Warning, "libExtra.dylib") {
 				t.Fatal(result, err)
 			}
 		} else if !errors.Is(err, ipa.ErrMissingDependency) || !strings.Contains(err.Error(), root+"Frameworks/libTest.dylib") || len(g.calls) > 0 {

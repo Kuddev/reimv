@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -95,7 +96,7 @@ func InstallWithProgress(ctx context.Context, client Guest, path string, launch 
 		return result, err
 	}
 	if weak := result.App.MissingWeakLibraries; len(weak) != 0 {
-		result.warn("缺少可选动态库：" + weak[0])
+		result.warn("缺少可选动态库：" + strings.Join(weak, "\n"))
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err

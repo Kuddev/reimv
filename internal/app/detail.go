@@ -216,6 +216,9 @@ func (m *Model) ipaPanel(c ui.C, device uiapi.Device) {
 			ui.Text(c, ipaPath).FontSize(design.FontSmall).Grow(1).Ellipsis()
 			ui.Text(c, statusText).FontSize(design.FontCaption)
 		})
+		if i := m.installation; i.deviceID == device.ID && !i.active && i.detail != "" {
+			ui.Wrap(c, i.detail).FillWidth().FontSize(design.FontSmall).Color(m.palette.Secondary)
+		}
 	}
 	ui.Grid(c, design.AppCellWidth).FillWidth().Gap(design.S12).Children(func() {
 		for _, app := range device.Apps {

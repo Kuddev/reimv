@@ -212,6 +212,16 @@ func TestGuestInspectionInstallationAndForegroundWarning(t *testing.T) {
 	if err != nil || !event.Launched || event.Frontmost {
 		t.Fatalf("launch=%+v %v", event, err)
 	}
+	// The daemon must preserve a successful installation and both diagnostics.
+	const root = "Payload/Example.app/"
+	weak := testfixture.File(t, testfixture.Archive(t,
+		testfixture.Entry{Name: root + "Info.plist", Data: testfixture.Plist(t, testfixture.Metadata(), plist.BinaryFormat)},
+		testfixture.Entry{Name: root + "Example", Data: testfixture.WithLoads(testfixture.MachO(false), "weak @loader_path/Optional.dylib")}))
+	event, err = s.Run(t.Context(), uiapi.Request{Action: "ipa.install", Endpoint: srv.URL, Path: weak, Launch: true}, nil)
+	if err != nil || !event.Installed || !event.Launched || event.Frontmost || !strings.Contains(event.Detail, "Optional.dylib") || !strings.Contains(event.Detail, "foreground unconfirmed") {
+		t.Fatal(event, err)
+	}
+
 }
 
 func TestGuestEndpointByDeviceID(t *testing.T) {
