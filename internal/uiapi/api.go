@@ -184,6 +184,10 @@ type Environment struct {
 	Acceleration                    string
 }
 
+// TranslationThreadPresets is shared by the settings editor and persistence layer.
+// Zero delegates CPU selection to the guest profile.
+func TranslationThreadPresets() []int { return []int{0, 2, 4, 6, 8, 12, 16} }
+
 type Settings struct {
 	Appearance                                                     string `json:"appearance"`
 	Language                                                       string `json:"language"`

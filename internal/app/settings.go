@@ -252,7 +252,7 @@ func (m *Model) settingsEngine(c ui.C) {
 	m.settingsGroup(c, "引擎", func() {
 		m.settingSwitch(c, "自动更新引擎", "", &m.settings.AutoUpdateEngines)
 		m.settingRow(c, "转译线程", "仅影响需要 ARM64 转译的设备", func() {
-			if ui.Select(c, &m.settings.TranslationThreads, []int{0, 4, 8, 16}, func(v int) string {
+			if ui.Select(c, &m.settings.TranslationThreads, uiapi.TranslationThreadPresets(), func(v int) string {
 				if v == 0 {
 					return m.tr("自动")
 				}
