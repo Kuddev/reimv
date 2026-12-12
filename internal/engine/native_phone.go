@@ -21,6 +21,9 @@ const (
 )
 
 type NativeOptions struct {
+	// HostCPUs enables daemon scheduling. Leave direct tool commands explicit.
+	HostCPUs                          int
+	FirstBoot                         bool
 	QMP, GuestTransport, USBTransport string
 	SharedMemory                      string
 	Headless                          bool
@@ -164,6 +167,10 @@ func (p GuestProfile) command(spec vm.Spec, options NativeOptions) (*exec.Cmd, e
 	if memory == 0 {
 		memory = p.DefaultMemoryGiB
 	}
+	workers := 0
+	if options.HostCPUs > 0 && spec.NativeGuestID() == vm.IOSARM64 && !options.Headless {
+		options.TranslationThreads, workers = iosThreads(options.HostCPUs, spec.CPUs, options.TranslationThreads, options.FirstBoot, os.Getenv("LP_NUM_THREADS"))
+	}
 	tcg, err := p.CPU.TCG(ARM64TCGOptions{
 		CPUs: spec.CPUs, MemoryGiB: memory,
 		TranslationThreads: options.TranslationThreads, TBSizeMB: options.TBSizeMB,
@@ -263,6 +270,9 @@ func (p GuestProfile) command(spec vm.Spec, options NativeOptions) (*exec.Cmd, e
 			cmd.Env = append(cmd.Env, budget.displayEnv()...)
 		}
 		cmd.Env = append(cmd.Env, boot.displayEnv...)
+		if workers > 0 {
+			cmd.Env = append(cmd.Env, "LP_NUM_THREADS="+strconv.Itoa(workers))
+		}
 	}
 	cmd.Env = append(cmd.Env, tcg.Env...)
 	return cmd, nil
