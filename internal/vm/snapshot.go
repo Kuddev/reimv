@@ -128,7 +128,7 @@ func CreateSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 
 	overlayPath := filepath.Join(absDir, "Disk.qcow2")
 	if info, err := os.Lstat(overlayPath); errors.Is(err, os.ErrNotExist) {
-		if _, parentErr := os.Lstat(filepath.Join(absDir, CloneBase)); base.Format != "raw" || !errors.Is(parentErr, os.ErrNotExist) {
+		if base.Format != "raw" || CheckRawLayout(absDir) != nil {
 			return rec, errors.New("克隆设备缺少写层，请从已保存快照恢复")
 		}
 		qemuImg, err := FindQEMUImg(opts.RuntimeDir, opts.QEMUImg, runtime.GOOS)

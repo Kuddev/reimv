@@ -152,7 +152,7 @@ func TestBindInstallPreservesRestoreAndResumesAtInstallation(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if _, err := d.completedRestore(ctx, r, work, p); err != nil {
+		if _, _, err := d.completedRestore(ctx, r, work, p); err != nil {
 			return err
 		}
 		if _, _, _, _, err := loadInstall(ctx, work, p); err != nil {

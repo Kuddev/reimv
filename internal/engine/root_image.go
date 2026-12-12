@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -17,8 +18,8 @@ func writableRoot(dir string, base vm.DiskBase) (string, string, error) {
 		path, format = leaf, "qcow2"
 	} else if !errors.Is(err, os.ErrNotExist) || base.Format != "raw" {
 		return "", "", errors.New("磁盘独立写层缺失或不可用")
-	} else if _, err := os.Lstat(filepath.Join(dir, vm.CloneBase)); !errors.Is(err, os.ErrNotExist) {
-		return "", "", errors.New("克隆设备缺少独立写层，拒绝写入共享基线")
+	} else if err := vm.CheckRawLayout(dir); err != nil {
+		return "", "", err
 	}
 	if err := vm.CheckPrivateDisk(path); err != nil {
 		return "", "", err
@@ -26,30 +27,36 @@ func writableRoot(dir string, base vm.DiskBase) (string, string, error) {
 	return path, format, nil
 }
 
-// CheckRawInstallStorage protects the raw-only offline installer. Repeat the
-// check under the device lock before each writable phase, including retries.
-func CheckRawInstallStorage(dir string, diskBytes int64) error {
+// InstallStorage resolves the same writable disk as NativeCommand. A restored
+// raw disk can be shared only behind a verified, private qcow2 layer.
+func InstallStorage(ctx context.Context, dir, runtimeDir string, diskBytes int64) (overlay bool, err error) {
 	base, err := vm.FindDiskBase(dir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	_, format, err := writableRoot(dir, base)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if format != "raw" || base.VirtualBytes != diskBytes {
-		return errors.New("安装需要与恢复任务一致的独立 Disk.img，不能直接写入分层磁盘的基盘")
+	if base.Format != "raw" || base.VirtualBytes != diskBytes {
+		return false, errors.New("安装需要与恢复任务一致的 Disk.img 基盘")
 	}
 	for _, name := range []string{"nvram.bin", "SEPStorage"} {
 		path := filepath.Join(dir, name)
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("安装需要独立的常规文件：%s", name)
+			return false, fmt.Errorf("安装需要独立的常规文件：%s", name)
 		}
 		if err := vm.CheckPrivateDisk(path); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return false, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	return nil
+	if format == "qcow2" {
+		if _, err := vm.CheckRawBackedOverlay(ctx, dir, runtimeDir, diskBytes); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // rootImageOptions applies to the active disk only. Firmware and raw recovery

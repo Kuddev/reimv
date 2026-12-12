@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -56,6 +57,11 @@ func (d Driver) boot(ctx context.Context, r provision.Record, work string, input
 		}
 		if installed.TaskID != r.Task.ID || installed.ECID != bundle.ECID || !installed.GuestFilesVerified || !installed.BootPrepared {
 			return errors.New("normal boot requires verified guest installation and completed disk preparation")
+		}
+		if installed.Overlay {
+			if info, err := os.Lstat(filepath.Join(bundle.Directory, "Disk.qcow2")); err != nil || !info.Mode().IsRegular() {
+				return errors.New("normal boot requires the installed Disk.qcow2")
+			}
 		}
 	}
 	records, err := d.Controller.List(ctx)

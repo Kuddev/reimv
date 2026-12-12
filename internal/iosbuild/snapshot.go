@@ -71,8 +71,8 @@ func FlipRootSnapshotsWithRuntime(ctx context.Context, disk, journalPath, runtim
 		reader, nextData = overlay, overlay.NextData
 	} else {
 		if strings.EqualFold(filepath.Base(disk), "Disk.img") {
-			if _, err := os.Lstat(filepath.Join(dir, "Disk.qcow2")); !errors.Is(err, os.ErrNotExist) {
-				return result, errors.New("refusing to patch a backing Disk.img")
+			if err := vm.CheckRawLayout(dir); err != nil {
+				return result, err
 			}
 		}
 		stat, err := os.Lstat(disk)

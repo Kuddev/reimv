@@ -3,10 +3,12 @@ package nativeios
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Kuddev/sinapis/internal/daemon"
@@ -15,8 +17,8 @@ import (
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
-func TestInstallationRequiresPrivateRawStorage(t *testing.T) {
-	for _, tc := range []string{"overlay", "backed overlay", "clone", "packed", "Disk.img", "nvram.bin", "SEPStorage"} {
+func TestInstallationRequiresPrivateStorage(t *testing.T) {
+	for _, tc := range []string{"overlay", "wrong capacity", "wrong parent", "shared layer", "clone", "packed", "Disk.img", "nvram.bin", "SEPStorage"} {
 		t.Run(tc, func(t *testing.T) {
 			ctx := t.Context()
 			d, store, r, input := bindInstallFixture(t)
@@ -29,15 +31,30 @@ func TestInstallationRequiresPrivateRawStorage(t *testing.T) {
 			switch tc {
 			case "overlay":
 				write(t, filepath.Join(dir, "Disk.qcow2"), []byte("existing layer"))
-			case "backed overlay":
+			case "wrong capacity", "wrong parent", "shared layer":
 				img, err := exec.LookPath("qemu-img")
 				if err != nil {
 					t.Skip("qemu-img unavailable")
 				}
-				cmd := exec.CommandContext(ctx, img, "create", "-f", "qcow2", "-F", "raw", "-b", "Disk.img", "Disk.qcow2")
+				parent := "Disk.img"
+				if tc == "wrong parent" {
+					parent = "Else.img"
+					if err := os.Link(filepath.Join(dir, "Disk.img"), filepath.Join(dir, parent)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				cmd := exec.CommandContext(ctx, img, "create", "-f", "qcow2", "-F", "raw", "-b", parent, "Disk.qcow2")
 				cmd.Dir = dir
+				if tc == "wrong capacity" {
+					cmd.Args = append(cmd.Args, "512M")
+				}
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("create backed layer: %v %s", err, out)
+				}
+				if tc == "shared layer" {
+					if err := os.Link(filepath.Join(dir, "Disk.qcow2"), filepath.Join(dir, "shared")); err != nil {
+						t.Fatal(err)
+					}
 				}
 			case "clone":
 				write(t, filepath.Join(dir, vm.CloneBase), []byte("clone base"))
@@ -80,6 +97,101 @@ func TestInstallationRequiresPrivateRawStorage(t *testing.T) {
 				t.Fatal("changed restore receipt")
 			}
 		})
+	}
+}
+
+func TestInstallationUsesOverlayThroughOfflineRetry(t *testing.T) {
+	img, err := exec.LookPath("qemu-img")
+	if err != nil {
+		t.Skip("qemu-img unavailable")
+	}
+	ctx := t.Context()
+	d, store, r, input := bindInstallFixture(t)
+	dir := r.Request.Directory
+	work := filepath.Join(d.Root, "preparation", r.Task.ID)
+	writeStart := func(name string, b []byte) {
+		t.Helper()
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteAt(b, 0)
+		if err := errors.Join(err, f.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	block := make([]byte, 4096)
+	copy(block[100:], "com.apple.os.update-"+strings.Repeat("a", 64))
+	binary.LittleEndian.PutUint64(block, 0xce5ad33f7b6c1ef0)
+	writeStart("Disk.img", block)
+	writeStart("nvram.bin", bootNVRAMFixture())
+	cmd := exec.CommandContext(ctx, img, "create", "-f", "qcow2", "-F", "raw", "-b", "Disk.img", "Disk.qcow2")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	if _, err := store.BindInputs(ctx, r.Task.ID, input, installBinder{d}); err != nil {
+		t.Fatal(err)
+	}
+	d.OfflineAPFS = func(context.Context, string, bool, iosbuild.GPTPartition, uint32) (OfflineAPFSVolume, error) {
+		t.Fatal("raw APFS helper reached the backing disk")
+		return nil, nil
+	}
+	interrupted := errors.New("synthetic shutdown after preparation")
+	d.Recovery = func(ctx context.Context, opts daemon.RecoveryOptions, _ func(context.Context, string) error) error {
+		owner, err := filelock.Acquire(filepath.Join(dir, ".sinapis-owner.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer owner.Close()
+		if err := opts.Prepare(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return interrupted
+	}
+	if err := d.RunStep(ctx, r, "install", nil); !errors.Is(err, interrupted) {
+		t.Fatal(err)
+	}
+	var receipt installReceipt
+	name := filepath.Join(work, "install.json")
+	if err := readJSON(name, &receipt); err != nil || !receipt.Overlay || receipt.GuestFilesVerified {
+		t.Fatal(receipt, err)
+	}
+	// Supply a clean shutdown checkpoint, not a simulated SSH session.
+	receipt.GuestFilesVerified, receipt.RamdiskStopped = true, true
+	if err := writeJSON(name, receipt); err != nil {
+		t.Fatal(err)
+	}
+	leaf := filepath.Join(dir, "Disk.qcow2")
+	if err := os.Rename(leaf, leaf+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := vm.CheckRawLayout(dir); err == nil {
+		t.Fatal("ordinary start could write the original disk after layer removal")
+	}
+	if _, err := vm.CreateSnapshot(ctx, dir, "missing", vm.SnapshotOptions{}); err == nil {
+		t.Fatal("cold snapshot replaced the missing installation layer")
+	}
+	if err := d.RunStep(ctx, r, "install", nil); err == nil {
+		t.Fatal("missing overlay fell back to raw")
+	}
+	if err := os.Rename(leaf+".saved", leaf); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RunStep(ctx, r, "install", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := readJSON(name, &receipt); err != nil || !receipt.BootPrepared {
+		t.Fatal(receipt, err)
+	}
+	f, err := os.Open(filepath.Join(dir, "Disk.img"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	got := make([]byte, len(block))
+	if _, err := f.ReadAt(got, 0); err != nil || !bytes.Equal(got, block) {
+		t.Fatal("backing disk changed", err)
 	}
 }
 
@@ -141,7 +253,7 @@ func TestInstallationRechecksStorageBeforeOfflineFinish(t *testing.T) {
 	}
 	defer owner.Close()
 	receipt := installReceipt{GuestFilesVerified: true}
-	if err := finishGuestInstall(t.Context(), bundle, work, &receipt); err == nil || receipt.RamdiskStopped {
+	if err := finishGuestInstall(t.Context(), bundle, work, "", &receipt); err == nil || receipt.RamdiskStopped {
 		t.Fatal("offline finish accepted a changed disk layout", err)
 	}
 	if _, err := os.Stat(filepath.Join(work, "install.json")); !os.IsNotExist(err) {

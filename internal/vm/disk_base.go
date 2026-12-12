@@ -13,6 +13,35 @@ import (
 )
 
 const PackedBase = "Base.qcow2"
+const overlayRequired = ".sinapis-overlay-required"
+
+// RequireOverlay records the write policy in the bundle, so ordinary starts
+// also fail closed if the private layer disappears after installation.
+// The caller holds the device lock and has checked the backing chain.
+func RequireOverlay(dir string) error {
+	if err := regularCloneFile(filepath.Join(dir, overlayName)); err != nil {
+		return err
+	}
+	name := filepath.Join(dir, overlayRequired)
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return regularCloneFile(name)
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close(), syncDirectory(dir))
+}
+
+// CheckRawLayout excludes both present layers and missing required layers.
+func CheckRawLayout(dir string) error {
+	for _, name := range []string{overlayName, overlayRequired, CloneBase, PackedBase} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("设备已有或需要独立写层，拒绝回退到原始磁盘")
+		}
+	}
+	return nil
+}
 
 type DiskBase struct {
 	Name, Format string
