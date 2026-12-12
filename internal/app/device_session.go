@@ -43,6 +43,9 @@ func (s *displayStream) publish(update uiapi.DisplayUpdate, wake func()) {
 			update.Frame = previous.Frame
 		} else {
 			dropped = previous.Frame
+			if dropped != nil {
+				update.Frame.Dirty = nil
+			}
 		}
 		if !update.HealthKnown {
 			update.HealthKnown, update.Healthy = previous.HealthKnown, previous.Healthy
@@ -257,6 +260,18 @@ func (m *Model) stopDisplay() {
 	v.focused = false
 }
 
+func (v *deviceView) staleFrame(next *uiapi.DisplayFrame) bool {
+	if next.Frame.Revision <= v.sequence {
+		return true
+	}
+	if v.sequence == 0 || v.frame == nil || v.frame.Descriptor == nil || next.Descriptor == nil {
+		return false
+	}
+	old, d := v.frame.Descriptor, next.Descriptor
+	return d.Generation < old.Generation || d.Generation == old.Generation && (d.Path != old.Path || d.Sequence <= old.Sequence ||
+		next.Frame.Width != v.frame.Frame.Width || next.Frame.Height != v.frame.Frame.Height || next.Frame.Stride != v.frame.Frame.Stride)
+}
+
 func (m *Model) drainDisplay() {
 	v := &m.deviceView
 	if v.stream == nil {
@@ -277,11 +292,20 @@ func (m *Model) drainDisplay() {
 		if !validDisplayFrame(f) {
 			releaseDisplayFrame(u.Frame)
 			u.Err = errors.New("设备返回了无效的画面")
-		} else if f.Revision <= v.sequence {
+		} else if v.staleFrame(u.Frame) {
 			releaseDisplayFrame(u.Frame)
 		} else {
 			if v.frame == nil {
 				v.revealAt = -1
+			} else if prev, next := v.frame.Descriptor, u.Frame.Descriptor; v.frame.Frame.Width != f.Width || v.frame.Frame.Height != f.Height || (prev != nil && next != nil && prev.Generation != next.Generation) {
+				v.input.cancelTouch()
+				v.pointerInside = false
+				v.pixelsPerPoint = u.PixelsPerPoint
+				u.Frame.Dirty = nil
+				if v.stream == nil {
+					releaseDisplayFrame(u.Frame)
+					return
+				}
 			}
 			v.retireFrame()
 			v.frame, v.sequence = u.Frame, f.Revision

@@ -128,14 +128,16 @@ func (s *displaySession) forward() {
 	s.forwardUpdates(s.native.Updates())
 }
 
-func (s *displaySession) releasePendingFrame() {
+func (s *displaySession) releasePendingFrame() bool {
 	select {
 	case old := <-s.updates:
 		if old.Frame != nil {
 			old.Frame.Release()
+			return true
 		}
 	default:
 	}
+	return false
 }
 
 func (s *displaySession) forwardUpdates(source <-chan engine.NativeDisplayUpdate) {
@@ -147,7 +149,7 @@ func (s *displaySession) forwardUpdates(source <-chan engine.NativeDisplayUpdate
 		case update, ok := <-source:
 			// Source closure can win the select during cancellation. Only
 			// the unread lease still belongs to this session.
-			s.releasePendingFrame()
+			dropped := s.releasePendingFrame()
 			if !ok {
 				return
 			}
@@ -160,6 +162,9 @@ func (s *displaySession) forwardUpdates(source <-chan engine.NativeDisplayUpdate
 			}
 			var out uiapi.DisplayUpdate
 			if f := update.Frame; f != nil {
+				if dropped {
+					f.Dirty = nil
+				}
 				out.Frame = &uiapi.DisplayFrame{
 					Dirty: f.Dirty, Texture: f.SharedTexture(),
 					Frame: &uiapi.Frame{Revision: update.Revision, Width: f.Width, Height: f.Height, Stride: f.Stride, BGRA: f.Pixels},
