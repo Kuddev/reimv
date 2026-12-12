@@ -20,6 +20,7 @@ type Info struct {
 	File       string `json:"file"`
 	BundleID   string `json:"bundle_id"`
 	Name       string `json:"name"`
+	Executable string `json:"executable"`
 	Version    string `json:"version"`
 	Build      string `json:"build"`
 	MinimumOS  string `json:"minimum_ios"`
@@ -128,6 +129,7 @@ func Read(reader io.ReaderAt, size int64) (Info, error) {
 		return result, err
 	}
 	result.Arch = meta.arch
+	result.Executable = metadata.Executable
 	result.CodeSigned = meta.codeSigned
 	return result, nil
 }
