@@ -191,3 +191,16 @@ func TestGuestProfileMacOSRejectsInvalidFlash(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestProfileMacOSRejectsStaleBootstrap(t *testing.T) {
+	s := macOSFixture(t)
+	if err := os.WriteFile(filepath.Join(s.Directory, vm.BootManifestFile), []byte(`{"agent":{"cid":7}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NativeCommand(s, NativeOptions{Headless: true, GuestTransport: "127.0.0.1:6234"}); err == nil || !strings.Contains(err.Error(), "manifest") {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(s.Directory, vm.ARM64EFIVars)); !os.IsNotExist(err) {
+		t.Fatal("prepared stale device", err)
+	}
+}

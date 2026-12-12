@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Kuddev/sinapis/internal/agentproto"
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
@@ -38,10 +37,14 @@ func macOSGuestProfile(spec vm.Spec) (GuestProfile, error) {
 			if !headless && (!c.Graphics || !c.FrameBus) {
 				return guestBoot{}, errors.New("macos-arm64 图形模式需要引擎声明 graphics 和 frames_shm")
 			}
+			binding, err := spec.AgentBootstrap()
+			if err != nil {
+				return guestBoot{}, err
+			}
 			if err := vm.PrepareARM64UEFI(spec.Directory); err != nil {
 				return guestBoot{}, err
 			}
-			agent, err := json.Marshal(agentproto.VSockBootstrap(spec.CID))
+			agent, err := json.Marshal(binding)
 			if err != nil {
 				return guestBoot{}, err
 			}
