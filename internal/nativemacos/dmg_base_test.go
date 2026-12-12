@@ -23,7 +23,7 @@ func TestDMGToRegisteredBundle(t *testing.T) {
 	in.SharedBaseDir = filepath.Join(root, "shared")
 	raw := make([]byte, 1<<20)
 	copy(raw[512:], "EFI PART")
-	copy(raw[65536:], "test partition sectors")
+	copy(raw[65536:], bytes.Repeat([]byte{0x3d}, 4096))
 	path := filepath.Join(root, "unpacked.dmg")
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
@@ -47,6 +47,9 @@ func TestDMGToRegisteredBundle(t *testing.T) {
 	list, err := reg.mgr.List()
 	if err != nil || len(list) != 1 || list[0].ID != done.Task.DeviceID {
 		t.Fatal(list, err)
+	}
+	if list[0].SharedBaseBytes == nil || list[0].PrivateLayerBytes == nil {
+		t.Fatal("missing physical usage for shared base or private layer")
 	}
 	spec := list[0].Spec
 	source, err := os.Stat(filepath.Join(in.SharedBaseDir, "Disk.img"))
@@ -77,7 +80,12 @@ func TestDMGToRegisteredBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if qio := os.Getenv("SINAPIS_TEST_QEMU_IO"); qio != "" {
-		if out, err := exec.CommandContext(t.Context(), qio, "-f", "qcow2", "-c", "write -P 0xa5 65536 4096", layer).CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(t.Context(), qio, "-f", "qcow2",
+			"-c", "read -P 0x3d 65536 4096", "-c", "write -P 0xa5 65536 4096", layer).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+		// Reopen the leaf to check persistence independently of the write.
+		if out, err := exec.CommandContext(t.Context(), qio, "-r", "-f", "qcow2", "-c", "read -P 0xa5 65536 4096", layer).CombinedOutput(); err != nil {
 			t.Fatal(err, string(out))
 		}
 	}
@@ -123,8 +131,9 @@ func TestDMGFromAEA(t *testing.T) {
 	}
 	root := t.TempDir()
 	dest := filepath.Join(root, "shared")
-	for _, fail := range []string{"cipher", "plain", "expanded", "unpack", "ok"} {
-		copy := b
+	for _, fail := range []string{"cipher", "plain", "expanded", "unpack", "cancel", "ok"} {
+		candidate := b
+		ctx, cancel := context.WithCancel(t.Context())
 		c, p := pinBytes(data), pinBytes(dmg)
 		unpack := expand
 		switch fail {
@@ -133,11 +142,27 @@ func TestDMGFromAEA(t *testing.T) {
 		case "plain":
 			p.SHA256 = b.Expanded.SHA256
 		case "expanded":
-			copy.Expanded.SHA256 = p.SHA256
+			candidate.Expanded.SHA256 = p.SHA256
+		case "cancel":
+			unpack = func(_ context.Context, r io.Reader, w io.Writer) error {
+				if _, err := io.CopyN(io.Discard, r, 8); err != nil {
+					return err
+				}
+				if _, err := io.CopyN(w, r, 192<<10); err != nil {
+					return err
+				}
+				cancel()
+				_, err := io.Copy(w, r)
+				return err
+			}
 		case "unpack":
 			unpack = func(context.Context, io.Reader, io.Writer) error { return errors.New("bad DMG") }
 		}
-		err := copy.ImportAEA(t.Context(), img, dest, c, p, helper, unpack)
+		err := candidate.ImportAEA(ctx, img, dest, c, p, helper, unpack)
+		cancel()
+		if fail == "cancel" && !errors.Is(err, context.Canceled) {
+			t.Fatal("lost cancellation", err)
+		}
 		if (err == nil) != (fail == "ok") {
 			t.Fatal(fail, err)
 		}
