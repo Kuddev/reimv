@@ -37,6 +37,7 @@ const Help = `Sinapis / 芥子 v0.1 开发预览
   sinapis cache list|remove [--cache DIR] [SHA256]
   sinapis ipa inspect FILE.ipa
   sinapis ios fetch-cryptex --version 26.6.2 --directory DIR
+  sinapis ios capture-originals --vm DIR --apfs-helper EXE --directory DIR
   sinapis ios extract-cryptex --kind app|system --image APFS --apfs-helper EXE --output BULK.json [--stream] [--sha256 HEX] [--payload BASE.json]
   sinapis ios prepare-guest --payload BULK.json --originals DIR --firmware-helper EXE --donor IM4P --output PAYLOAD.json [--apfs-helper EXE]
   sinapis ios health [--endpoint vsock://3:1339] [--timeout 15s]
@@ -117,6 +118,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	}
 	if command == "prepare-guest" {
 		return runPrepareGuest(ctx, args[2:], out, errOut)
+	}
+	if command == "capture-originals" {
+		return runCaptureOriginals(ctx, args[2:], out, errOut)
 	}
 	if command == "fetch-cryptex" {
 		return runFetchCryptex(ctx, args[2:], out, errOut)

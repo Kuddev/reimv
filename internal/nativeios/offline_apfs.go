@@ -113,38 +113,48 @@ func DiscoverOfflineVolumes(
 	}
 	prebootProbes := prebootProbePaths(payload)
 	for vol := uint32(0); vol < maxVols; vol++ {
+		if err := ctx.Err(); err != nil {
+			return OfflineVolumeMap{}, err
+		}
 		img, err := opener(ctx, diskPath, false, part, vol)
 		if err != nil {
 			continue
 		}
-		// Identify /mnt1 (System) by SystemVersion.plist matching payload.
+		// Never guess which installed system or Preboot to use on a multi-boot disk.
+		mount := ""
 		var buf bytes.Buffer
 		if _, err := img.ReadFile(ctx, "/System/Library/CoreServices/SystemVersion.plist", &buf, 1<<20); err == nil {
 			var version struct{ ProductVersion, ProductBuildVersion string }
 			if _, err := plist.Unmarshal(buf.Bytes(), &version); err == nil &&
 				version.ProductVersion == payload.Version && version.ProductBuildVersion == payload.Build {
-				found.Volumes["/mnt1"] = vol
+				mount = "/mnt1"
 			}
 		} else {
-			matchedPreboot := false
 			for _, probe := range prebootProbes {
 				if _, err := img.Stat(ctx, probe); err == nil {
-					if _, taken := found.Volumes["/mnt6"]; !taken {
-						found.Volumes["/mnt6"] = vol
-					}
-					matchedPreboot = true
+					mount = "/mnt6"
 					break
 				}
 			}
-			if !matchedPreboot {
+			if mount == "" {
 				if _, err := img.Stat(ctx, "/mobile"); err == nil {
-					if _, taken := found.Volumes["/mnt2"]; !taken {
-						found.Volumes["/mnt2"] = vol
-					}
+					mount = "/mnt2"
 				}
 			}
 		}
-		_ = img.Close()
+		closeErr := img.Close()
+		if mount != "" {
+			if closeErr != nil {
+				return OfflineVolumeMap{}, fmt.Errorf("close APFS probe for %s: %w", mount, closeErr)
+			}
+			if _, taken := found.Volumes[mount]; taken {
+				return OfflineVolumeMap{}, fmt.Errorf("%w: ambiguous APFS volume for %s", errOfflineAPFSUnavailable, mount)
+			}
+			found.Volumes[mount] = vol
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return OfflineVolumeMap{}, err
 	}
 	// Every mount prefix referenced by payload must be discovered.
 	needed := requiredMounts(payload)

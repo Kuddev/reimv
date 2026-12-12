@@ -66,6 +66,20 @@ new member pins. The manifest's SystemOS Digest does not match the SHA-384
 of the full AEA file. A selective download verifies member pins, not the
 whole archive or any restore ticket.
 
+## Capturing restored inputs
+
+`ios capture-originals --vm VM --directory PARENT --apfs-helper EXE`
+holds the VM owner lock and opens the raw GPT disk read-only. Volume indices
+are discovered rather than inferred from device numbers. For 23G90 the active
+Preboot identifier selects the DeviceTree; the System volume supplies six
+files and the original Cryptex link targets. Each successful invocation returns
+a separate `originals` directory for `ios prepare-guest`. The hashes in
+`capture.json` describe the captured bytes, not a signing receipt.
+
+Read access does not imply offline write support. The pinned LKL driver can
+read a sealed System volume, but guest installation on that volume requires
+the SSH recovery path.
+
 ## Extracting raw Cryptex volumes
 
 `ios extract-cryptex` reads one unmounted 23G90 APFS image with the native

@@ -33,6 +33,29 @@ func TestFetchCryptexCLIValidatesBeforeNetwork(t *testing.T) {
 	}
 }
 
+func TestCaptureOriginalsCLI(t *testing.T) {
+	var out, logs bytes.Buffer
+	run := func(args ...string) error {
+		return Run(t.Context(), append([]string{"ios", "capture-originals"}, args...), &out, &logs)
+	}
+	if err := run("--help"); err != nil || !strings.Contains(logs.String(), "-apfs-helper") {
+		t.Fatal(logs.String(), err)
+	}
+	for _, args := range [][]string{{}, {"--vm", "vm", "--directory", "."}, {"--vm", "vm", "--directory", ".", "--apfs-helper", "test", "--timeout", "0"}} {
+		if err := run(args...); err == nil {
+			t.Fatal("accepted invalid arguments", args)
+		}
+	}
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("vm", 0700); err != nil {
+		t.Fatal(err)
+	}
+	err := run("--vm", "vm", "--directory", ".", "--apfs-helper", "test")
+	if err == nil || !strings.Contains(err.Error(), "Disk.img") || out.Len() != 0 {
+		t.Fatal(out.String(), err)
+	}
+}
+
 func TestExtractCryptexCLIValidatesBeforeHelper(t *testing.T) {
 	var out, logs bytes.Buffer
 	run := func(args ...string) error {

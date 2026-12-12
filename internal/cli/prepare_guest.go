@@ -47,6 +47,38 @@ func runFetchCryptex(ctx context.Context, args []string, out, errOut io.Writer) 
 	return encode(out, result)
 }
 
+func runCaptureOriginals(ctx context.Context, args []string, out, errOut io.Writer) error {
+	f := flag.NewFlagSet("ios capture-originals", flag.ContinueOnError)
+	f.SetOutput(errOut)
+	vm := f.String("vm", "", "已停止的 23G90 设备目录")
+	dir := f.String("directory", "", "存放原件的已有父目录")
+	helper := f.String("apfs-helper", "", "原生 sinapis-apfs 助手")
+	timeout := f.Duration("timeout", 2*time.Minute, "只读采集总超时")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 || *timeout <= 0 || *vm == "" || *dir == "" || *helper == "" {
+		return errors.New("capture-originals 需要 --vm、--directory、--apfs-helper 和正数超时，不接受位置参数")
+	}
+	for _, value := range []*string{vm, dir, helper} {
+		name, err := filepath.Abs(*value)
+		if err != nil {
+			return err
+		}
+		*value = name
+	}
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	result, err := nativeios.CaptureGuestOriginals(ctx, *vm, *dir, *helper)
+	if err != nil {
+		return err
+	}
+	return encode(out, result)
+}
+
 func runExtractCryptex(ctx context.Context, args []string, out, errOut io.Writer) error {
 	f := flag.NewFlagSet("ios extract-cryptex", flag.ContinueOnError)
 	f.SetOutput(errOut)

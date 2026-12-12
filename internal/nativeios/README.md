@@ -187,6 +187,22 @@ sinapis ios fetch-cryptex --version 26.6.2 --directory /data/work/23G90-cryptex
 构建基础清单使用。不要将其作为 `prepared_restore` 或 `guest_install` 输入。
 版本和摘要来源见[客体准备](../../docs/arch/native-guest-preparation.md#recovering-cryptex-inputs)。
 
+### 只读采集 23G90 客体原件
+
+停止已完成恢复的设备，指定含原始 `Disk.img` 的设备目录和设备外的已有输出父目录：
+
+```sh
+sinapis ios capture-originals --vm /data/vms/iphone16 --directory /data/work \
+  --apfs-helper /opt/sinapis/sinapis-apfs
+```
+
+命令取得设备锁，只读查找 26.6.2 / 23G90 的 System 和 Preboot 卷，按 Preboot
+的 `active` 选择设备树。新建的 `guest-originals-*` 子目录含设备树、SystemVersion.plist、
+launchd、launchd.plist 和三个系统服务。输出的 `originals` 可直接传给下文
+`ios prepare-guest --originals`；`capture.json` 记录七份原件的 SHA-256 和
+两条实际链接，可按 `cryptex_links.App`、`cryptex_links.OS` 传入 `--replace-link`。
+原件采集无需启动 SSH ramdisk。密封 System 卷仍需通过恢复环境安装。
+
 ### 提取 23G90 的 Cryptex 文件
 
 使用支持目录读取的 `sinapis-apfs`。输出所在目录须已存在并支持硬链接。
