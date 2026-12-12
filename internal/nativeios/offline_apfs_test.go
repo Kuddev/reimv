@@ -225,6 +225,43 @@ func writeMinimalAPFSGPTDisk(t *testing.T, dir string) string {
 	return p
 }
 
+type countedAPFSVolume struct {
+	*memAPFSVolume
+	mkdirs map[string]int
+}
+
+func (v countedAPFSVolume) Mkdir(ctx context.Context, name string, mode uint32) error {
+	v.mkdirs[name]++
+	if _, linked := v.symlinks[name]; linked {
+		return os.ErrInvalid
+	}
+	return v.memAPFSVolume.Mkdir(ctx, name, mode)
+}
+
+func TestOfflineDirectoriesVerifiedOncePerVolumeSession(t *testing.T) {
+	v := countedAPFSVolume{newMemAPFSVolume(), map[string]int{}}
+	work := &volumeWork{
+		dirs:    []GuestDirectory{{Path: "/mnt1/usr/lib"}, {Path: "/mnt1/usr/lib/a"}, {Path: "/mnt1/usr/lib/b"}},
+		aliases: []GuestAlias{{Path: "/mnt1/usr/lib/b/link", Target: "../a"}},
+	}
+	run := func() error {
+		_, err := applyOfflineVolumeWork(t.Context(), v, "", work, 0, 0, nil)
+		return err
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"/usr", "/usr/lib", "/usr/lib/a", "/usr/lib/b"} {
+		if v.mkdirs[dir] != 1 {
+			t.Fatal(v.mkdirs)
+		}
+	}
+	v.symlinks["/usr"] = "/another"
+	if err := run(); !errors.Is(err, os.ErrInvalid) || v.mkdirs["/usr"] != 2 || v.mkdirs["/usr/lib"] != 1 {
+		t.Fatal("reused a verified path across sessions", v.mkdirs, err)
+	}
+}
+
 func TestOfflineAPFSDiscoveryInstallAndDigestVerification(t *testing.T) {
 	dir := t.TempDir()
 	diskPath := writeMinimalAPFSGPTDisk(t, dir)

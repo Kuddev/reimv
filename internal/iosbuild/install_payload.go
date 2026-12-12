@@ -67,7 +67,8 @@ func CheckGuestFiles(ctx context.Context, directory string, files []GuestFile) e
 		return err
 	}
 	defer root.Close()
-	targets := map[string]bool{}
+	targets := make(map[string]bool, len(files))
+	buf := make([]byte, 64<<10)
 	for _, file := range files {
 		if !ValidGuestTarget(file.Target) || safeArchiveName(file.Source) != nil || file.Bytes < 0 || file.Bytes > 8<<30 || file.Mode&^uint32(07777) != 0 || file.Mode == 0 || !validHash(file.SHA256) || (file.PreviousSHA256 != "" && !validHash(file.PreviousSHA256)) || targets[file.Target] {
 			return fmt.Errorf("invalid CFW payload file: %s", file.Target)
@@ -82,7 +83,7 @@ func CheckGuestFiles(ctx context.Context, directory string, files []GuestFile) e
 			return err
 		}
 		h := sha256.New()
-		n, copyErr := io.CopyBuffer(h, &contextReader{ctx: ctx, r: f}, make([]byte, 64<<10))
+		n, copyErr := io.CopyBuffer(h, &contextReader{ctx: ctx, r: f}, buf)
 		closeErr := f.Close()
 		if err := errors.Join(copyErr, closeErr); err != nil {
 			return err

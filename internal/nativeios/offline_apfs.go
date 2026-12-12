@@ -177,17 +177,23 @@ func requiredMounts(payload InstallPayload) map[string]struct{} {
 	return needed
 }
 
-func ensureOfflineDir(ctx context.Context, vol OfflineAPFSVolume, dir string) error {
+func ensureOfflineDir(ctx context.Context, vol OfflineAPFSVolume, dir string, verified map[string]bool) error {
 	dir = path.Clean(dir)
-	if dir == "/" || dir == "." {
+	if dir == "/" || dir == "." || verified[dir] {
 		return nil
 	}
 	parts := strings.Split(strings.TrimPrefix(dir, "/"), "/")
 	cur := ""
 	for _, p := range parts {
 		cur += "/" + p
+		if verified[cur] {
+			continue
+		}
 		if err := vol.Mkdir(ctx, cur, 0o755); err != nil {
 			return err
+		}
+		if len(verified) < 16384 {
+			verified[cur] = true
 		}
 	}
 	return nil
@@ -289,8 +295,14 @@ func applyOfflineVolumeWork(
 	writtenBytes, totalBytes int64,
 	progress func(string, int64, int64),
 ) (int64, error) {
+	// A single worker holds the volume exclusively. Mkdir also checks that
+	// existing paths are directories, never symlinks. Forget them on close.
+	verified := make(map[string]bool)
 	for _, d := range work.dirs {
 		_, rel, _ := splitMountPrefix(d.Path)
+		if err := ensureOfflineDir(ctx, v, path.Dir(rel), verified); err != nil {
+			return writtenBytes, err
+		}
 		if info, err := v.Stat(ctx, rel); err == nil && info.Mode&0o170000 == 0o120000 {
 			if d.ReplaceSymlinkTarget == "" {
 				return writtenBytes, fmt.Errorf("unexpected symlink at %s", d.Path)
@@ -306,13 +318,16 @@ func applyOfflineVolumeWork(
 				return writtenBytes, err
 			}
 		}
-		if err := ensureOfflineDir(ctx, v, rel); err != nil {
+		if err := ensureOfflineDir(ctx, v, rel, verified); err != nil {
 			return writtenBytes, err
 		}
 	}
 
 	for _, f := range work.files {
 		_, rel, _ := splitMountPrefix(f.Target)
+		if err := ensureOfflineDir(ctx, v, path.Dir(rel), verified); err != nil {
+			return writtenBytes, err
+		}
 		skipWrite, err := checkOfflineExistingFile(ctx, v, rel, f)
 		if err != nil {
 			return writtenBytes, err
@@ -323,9 +338,6 @@ func applyOfflineVolumeWork(
 				progress("离线 APFS 直写客体文件", writtenBytes, totalBytes)
 			}
 			continue
-		}
-		if err := ensureOfflineDir(ctx, v, path.Dir(rel)); err != nil {
-			return writtenBytes, err
 		}
 		srcPath := filepath.Join(payloadDir, filepath.FromSlash(f.Source))
 		src, err := os.Open(srcPath)
@@ -376,6 +388,9 @@ func applyOfflineVolumeWork(
 
 	for _, alias := range work.aliases {
 		_, rel, _ := splitMountPrefix(alias.Path)
+		if err := ensureOfflineDir(ctx, v, path.Dir(rel), verified); err != nil {
+			return writtenBytes, err
+		}
 		if info, err := v.Stat(ctx, rel); err == nil {
 			if info.Mode&0o170000 != 0o120000 {
 				return writtenBytes, fmt.Errorf("offline APFS alias target %s is not a symlink", alias.Path)
@@ -392,9 +407,6 @@ func applyOfflineVolumeWork(
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return writtenBytes, fmt.Errorf("offline APFS stat alias %s: %w", alias.Path, err)
-		}
-		if err := ensureOfflineDir(ctx, v, path.Dir(rel)); err != nil {
-			return writtenBytes, err
 		}
 		if err := v.Symlink(ctx, rel, alias.Target); err != nil {
 			return writtenBytes, fmt.Errorf("offline APFS symlink %s: %w", alias.Path, err)
