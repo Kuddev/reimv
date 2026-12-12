@@ -33,7 +33,14 @@ type Client struct {
 // NewWithDialer uses a daemon-owned local transport, such as a native userspace
 // vsock stream. Callers must bind it to one VM before exposing the bridge.
 func NewWithDialer(dial func(context.Context, string, string) (net.Conn, error)) *Client {
-	t := &http.Transport{Proxy: nil, DisableKeepAlives: true, ResponseHeaderTimeout: 30 * time.Second, MaxResponseHeaderBytes: 64 << 10, MaxConnsPerHost: 1, ForceAttemptHTTP2: false, DialContext: dial}
+	t := &http.Transport{Proxy: nil, DisableKeepAlives: true, ResponseHeaderTimeout: 30 * time.Second, MaxResponseHeaderBytes: 64 << 10, MaxConnsPerHost: 1, ForceAttemptHTTP2: false}
+	// net/http detaches dials from request deadlines. Bound the vsock
+	// handshake separately from the much longer guest operation.
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return dial(ctx, network, addr)
+	}
 	h := &http.Client{Transport: t, Timeout: maxOperationTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &Client{http: h, transport: t, base: "http://localhost"}
 }
@@ -122,6 +129,11 @@ func (c *Client) request(ctx context.Context, method, path, contentType string, 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			// Discard detached dials with no waiter before the next request
+			// queues behind the single per-guest connection slot.
+			c.http.CloseIdleConnections()
+		}
 		return nil, fmt.Errorf("客体请求失败：%w", err)
 	}
 	defer resp.Body.Close()
