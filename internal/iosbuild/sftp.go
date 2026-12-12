@@ -143,9 +143,14 @@ func (s *SFTP) exchange(ctx context.Context, kind byte, body []byte) ([]byte, er
 
 func (s *SFTP) writePacket(kind byte, body []byte) error {
 	packet := make([]byte, 5+len(body))
-	binary.BigEndian.PutUint32(packet, uint32(1+len(body)))
-	packet[4] = kind
 	copy(packet[5:], body)
+	return s.sendPacket(kind, packet)
+}
+
+// sendPacket fills the reserved length and type, then drains the whole frame.
+func (s *SFTP) sendPacket(kind byte, packet []byte) error {
+	binary.BigEndian.PutUint32(packet, uint32(len(packet)-4))
+	packet[4] = kind
 	for len(packet) > 0 {
 		n, err := s.conn.Write(packet)
 		if err != nil {
@@ -263,7 +268,11 @@ func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader,
 	}()
 
 	var sendErr error
-	buffer := make([]byte, sftpWriteChunk)
+	// Read straight into the wire frame. Once Write returns, only the ID
+	// remains in flight; even a partial final chunk can reuse this storage.
+	const fixed = 5 + 4 // packet header and request ID
+	capacity := fixed + 4 + len(handle) + 8 + 4 + int(min(size, sftpWriteChunk))
+	prefix := putString(make([]byte, fixed, capacity), handle)
 	var offset int64
 	var sentCount int
 	for offset < size {
@@ -279,8 +288,10 @@ func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader,
 			s.conn.Close()
 			return errors.Join(ctx.Err(), <-recvErr)
 		}
-		chunk := min(int64(len(buffer)), size-offset)
-		n, readErr := io.ReadFull(source, buffer[:chunk])
+		chunk := int(min(int64(sftpWriteChunk), size-offset))
+		header := put32(put64(prefix, uint64(offset)), uint32(chunk))
+		packet := header[:len(header)+chunk]
+		_, readErr := io.ReadFull(source, packet[len(header):])
 		if readErr != nil {
 			sendErr = readErr
 			break
@@ -297,16 +308,12 @@ func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader,
 		pending[id] = struct{}{}
 		pendingMu.Unlock()
 
-		body := make([]byte, 0, 4+4+len(handle)+8+4+n)
-		body = put32(body, id)
-		body = putString(body, handle)
-		body = put64(body, uint64(offset))
-		body = putString(body, buffer[:n])
-		if e := s.writePacket(sftpWrite, body); e != nil {
+		binary.BigEndian.PutUint32(packet[5:fixed], id)
+		if e := s.sendPacket(sftpWrite, packet); e != nil {
 			sendErr = e
 			break
 		}
-		offset += int64(n)
+		offset += int64(chunk)
 		sentCount++
 	}
 
