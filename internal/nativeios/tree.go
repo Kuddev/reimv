@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/Kuddev/sinapis/internal/iosbuild"
 	"howett.net/plist"
@@ -105,17 +107,38 @@ func treeDigest(ctx context.Context, directory string) (int64, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	var total int64
-	for i, file := range files {
-		n, hash, err := digestFile(ctx, file.Path)
-		if err != nil {
-			return total, "", err
-		}
-		total += n
-		files[i].Bytes, files[i].SHA256 = n, hash
+	if err := hashTreeFiles(ctx, files); err != nil {
+		return 0, "", err
 	}
 	n, hash := digestTreeFiles(files)
 	return n, hash, nil
+}
+
+// Overlap long OS and Cryptex reads without opening the entire tree at once.
+// A worker owns its file until the digest is complete; only then can we sort.
+func hashTreeFiles(ctx context.Context, files []iosbuild.RemoteExtractedFile) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var next atomic.Uint32
+	var wg sync.WaitGroup
+	for range min(2, len(files)) {
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(files) {
+					return
+				}
+				n, hash, err := digestFile(ctx, files[i].Path)
+				if err != nil {
+					cancel(err)
+					return
+				}
+				files[i].Bytes, files[i].SHA256 = n, hash
+			}
+		})
+	}
+	wg.Wait()
+	return context.Cause(ctx)
 }
 
 func digestTreeFiles(files []iosbuild.RemoteExtractedFile) (int64, string) {
