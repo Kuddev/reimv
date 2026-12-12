@@ -1,6 +1,7 @@
 package nativemacos
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/xml"
 	"errors"
@@ -11,7 +12,20 @@ var errManifest = errors.New("BuildManifest.plist 结构无效或字段超限")
 
 // 按路径读取身份字段，跳过各身份下的大型 Manifest 组件树。
 // Ap,ProductType 等键含逗号，无法直接用 plist 结构体标签表示。
-func readManifest(r io.Reader) (manifest, error) {
+func readManifest(src io.Reader, size int) (manifest, error) {
+	r := bufio.NewReader(src)
+	if magic, _ := r.Peek(8); string(magic) == "bplist00" {
+		// 二进制对象偏移表位于文档尾部。整段读到 EOF 核对 ZIP 的 CRC。
+		var b bytes.Buffer
+		b.Grow(size + bytes.MinRead)
+		if _, err := b.ReadFrom(r); err != nil {
+			return manifest{}, err
+		}
+		if b.Len() != size {
+			return manifest{}, errManifest
+		}
+		return binaryManifest(b.Bytes())
+	}
 	d := xml.NewDecoder(r)
 	var m manifest
 	if err := expectTag(d, "plist"); err != nil {

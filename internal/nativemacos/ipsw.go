@@ -78,7 +78,7 @@ func inspectIPSW(ctx context.Context, filename, expectedProduct, expectedBoard s
 		return info, err
 	}
 	defer r.Close()
-	m, err := readManifest(io.LimitReader(r, maxManifestBytes+1))
+	m, err := readManifest(io.LimitReader(r, maxManifestBytes+1), int(entry.UncompressedSize64))
 	if err != nil {
 		return info, fmt.Errorf("读取 BuildManifest.plist 失败 %w", err)
 	}
