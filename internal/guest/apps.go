@@ -157,7 +157,7 @@ func (c *Client) Launch(ctx context.Context, bundleID string) (LaunchResult, err
 	if err != nil {
 		return LaunchResult{}, err
 	}
-	return DecodeLaunch(data)
+	return ConfirmLaunch(ctx, c.RPC, bundleID, data)
 }
 
 // DecodeInstall validates the result contract exposed by vphoned's
@@ -178,18 +178,59 @@ func DecodeInstall(data json.RawMessage) (InstallResult, error) {
 	return result, nil
 }
 
+var errLaunchPending = errors.New("客体尚未确认应用进程或前台状态")
+
+// ConfirmLaunch allows one read-only observation after a valid but inconclusive
+// launch reply. SpringBoard may publish a new scene after the installer returns.
+func ConfirmLaunch(ctx context.Context, rpc func(context.Context, string, any) (json.RawMessage, error), bundleID string, data json.RawMessage) (LaunchResult, error) {
+	result, err := DecodeLaunch(data)
+	if !errors.Is(err, errLaunchPending) {
+		return result, err
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	reply, err := rpc(ctx, "apps.foreground", map[string]any{})
+	if err != nil {
+		return result, fmt.Errorf("%w，读取前台状态失败：%w", errLaunchPending, err)
+	}
+	var front struct {
+		BundleID string `json:"bundle_id"`
+		PID      int
+		Verified bool
+		Source   string
+		Error    json.RawMessage
+	}
+	if err := decodeAppResult("apps.foreground", reply, &front, "bundle_id", "pid", "verified", "source"); err != nil {
+		return result, fmt.Errorf("%w，%w", errLaunchPending, err)
+	}
+	if front.BundleID != bundleID || !front.Verified || front.PID <= 0 || strings.TrimSpace(front.Source) == "" ||
+		len(front.Error) != 0 && string(front.Error) != "null" {
+		return result, fmt.Errorf("%w，请确认设备已解锁后单独启动应用", errLaunchPending)
+	}
+	result.PID, result.FrontmostVerified = front.PID, true
+	return result, nil
+}
+
 // DecodeLaunch preserves the distinction between a running process and verified
 // foreground state, including the guest's warning when only the process started.
 func DecodeLaunch(data json.RawMessage) (LaunchResult, error) {
-	var result LaunchResult
-	if err := decodeAppResult("apps.launch", data, &result, "pid", "frontmost_verified"); err != nil {
+	var reply struct {
+		LaunchResult
+		Error json.RawMessage
+	}
+	if err := decodeAppResult("apps.launch", data, &reply, "pid", "frontmost_verified"); err != nil {
 		return LaunchResult{}, err
 	}
+	if len(reply.Error) != 0 && string(reply.Error) != "null" {
+		return LaunchResult{}, errors.New("客体报告启动失败")
+	}
+	result := reply.LaunchResult
 	if result.PID < 0 {
 		return LaunchResult{}, errors.New("apps.launch 返回了无效的进程编号")
 	}
 	if !result.Started() {
-		return result, errors.New("客体尚未确认应用进程或前台状态；请在设备中检查后重试")
+		return result, errLaunchPending
 	}
 	if !result.FrontmostVerified && result.Warning == "" {
 		result.Warning = "应用进程已启动，前台状态尚未确认"

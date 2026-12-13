@@ -47,6 +47,7 @@ func TestInstallProtocolAndFailures(t *testing.T) {
 		installed, launched, wantErr bool
 	}{
 		{"success", "", []string{"device.info", "upload", "apps.install", "apps.launch"}, true, true, false},
+		{"late foreground", "pending", []string{"device.info", "upload", "apps.install", "apps.launch", "apps.foreground"}, true, true, false},
 		{"version failure", "device.info", []string{"device.info"}, false, false, true},
 		{"upload failure", "upload", []string{"device.info", "upload"}, false, false, true},
 		{"install failure", "apps.install", []string{"device.info", "upload", "apps.install"}, false, false, true},
@@ -109,6 +110,12 @@ func TestInstallProtocolAndFailures(t *testing.T) {
 				}
 				if request.Method == "apps.launch" {
 					result = json.RawMessage(`{"pid":42,"frontmost_verified":true}`)
+					if tc.fail == "pending" {
+						result = json.RawMessage(`{"pid":0,"frontmost_verified":false}`)
+					}
+				}
+				if request.Method == "apps.foreground" {
+					result = json.RawMessage(`{"bundle_id":"dev.sinapis.example","verified":true,"pid":42,"source":"frontboard"}`)
 				}
 				json.NewEncoder(w).Encode(map[string]any{"id": request.ID, "result": result})
 			}))
@@ -119,6 +126,9 @@ func TestInstallProtocolAndFailures(t *testing.T) {
 			}
 			defer client.Close()
 			result, err := Install(context.Background(), client, path, true, nil)
+			if tc.fail == "pending" && (!result.FrontmostVerified || result.PID != 42) {
+				t.Fatalf("lost verified foreground observation: %+v", result)
+			}
 			if (err != nil) != tc.wantErr || result.Installed != tc.installed || result.Launched != tc.launched {
 				t.Fatalf("result=%+v, error=%v", result, err)
 			}
@@ -216,7 +226,7 @@ func TestInstallResultEvidence(t *testing.T) {
 		{"null install", json.RawMessage(`null`), nil, false, false, false, false, true, 3},
 		{"empty install", json.RawMessage(`{}`), nil, false, false, false, false, true, 3},
 		{"null launch", installAcknowledgement("dev.sinapis.example"), json.RawMessage(`null`), true, false, false, false, true, 4},
-		{"unconfirmed launch", installAcknowledgement("dev.sinapis.example"), json.RawMessage(`{"pid":0,"frontmost_verified":false}`), true, false, false, false, true, 4},
+		{"unconfirmed launch", installAcknowledgement("dev.sinapis.example"), json.RawMessage(`{"pid":0,"frontmost_verified":false}`), true, false, false, false, true, 5},
 		{"process started", installAcknowledgement("dev.sinapis.example"), json.RawMessage(`{"pid":22,"frontmost_verified":false,"warning":"foreground unavailable"}`), true, true, false, true, false, 4},
 		{"foreground verified", installAcknowledgement("dev.sinapis.example"), json.RawMessage(`{"pid":22,"frontmost_verified":true}`), true, true, true, false, false, 4},
 	} {

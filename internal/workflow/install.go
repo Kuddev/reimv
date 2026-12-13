@@ -155,7 +155,7 @@ func installFile(ctx context.Context, client Guest, device *ipa.Device, f *os.Fi
 	if err != nil {
 		return result, fmt.Errorf("应用已安装，但启动失败：%w", err)
 	}
-	launched, err := guest.DecodeLaunch(data)
+	launched, err := guest.ConfirmLaunch(ctx, client.RPC, result.App.BundleID, data)
 	result.GuestLaunch = launched
 	result.PID, result.FrontmostVerified = launched.PID, launched.FrontmostVerified
 	result.warn(launched.Warning)
