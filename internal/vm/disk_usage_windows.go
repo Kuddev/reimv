@@ -7,22 +7,32 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func diskAllocation(path string, _ os.FileInfo) (int64, bool, bool) {
+// Capture identity on the same shared handle as allocation and link count.
+// os.SameFile on Lstat results would reopen both paths with no sharing,
+// which can fail while QEMU is reading a backing file.
+type diskIdentity struct{ volume, high, low uint32 }
+
+func sameDisk(a, b diskFile) bool { return a.identity == b.identity }
+
+// Only clone and compact callers need the additional os.FileInfo checks.
+func inventoryDisk(path string) diskFile { return diskAllocation(path, nil) }
+
+func diskAllocation(path string, stat os.FileInfo) diskFile {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return 0, false, false
+		return diskFile{}
 	}
 	const share = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 	h, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES, share, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return 0, false, false
+		return diskFile{missing: err == windows.ERROR_FILE_NOT_FOUND || err == windows.ERROR_PATH_NOT_FOUND}
 	}
 	defer windows.CloseHandle(h)
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(h, &info); err != nil || info.NumberOfLinks == 0 ||
 		info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY) != 0 {
-		return 0, false, false
+		return diskFile{}
 	}
 	// FILE_STANDARD_INFO starts with AllocationSize. Sparse and compressed
 	// streams expose their physical allocation in FILE_COMPRESSION_INFO.
@@ -32,8 +42,12 @@ func diskAllocation(path string, _ os.FileInfo) (int64, bool, bool) {
 	}
 	var data [24]byte
 	if err := windows.GetFileInformationByHandleEx(h, class, &data[0], uint32(len(data))); err != nil {
-		return 0, false, false
+		return diskFile{}
 	}
 	n := int64(binary.LittleEndian.Uint64(data[:8]))
-	return n, info.NumberOfLinks > 1, n >= 0
+	if n < 0 {
+		return diskFile{}
+	}
+	return diskFile{info: stat, bytes: &n, linked: info.NumberOfLinks > 1,
+		identity: diskIdentity{info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow}}
 }
