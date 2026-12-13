@@ -62,16 +62,20 @@ func Open(path string) (*Buffer, error) {
 		info.FileSizeHigh != 0 || int64(info.FileSizeLow) != stat.Size() {
 		return nil, errors.New("shared frame file changed")
 	}
-	mapping, err := windows.CreateFileMapping(file, nil, windows.PAGE_READWRITE, 0, 0, nil)
+	return mapFrameFile(path, uintptr(file), int(info.FileSizeLow))
+}
+
+func mapFrameFile(path string, fd uintptr, size int) (*Buffer, error) {
+	mapping, err := windows.CreateFileMapping(windows.Handle(fd), nil, windows.PAGE_READWRITE, 0, 0, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer windows.CloseHandle(mapping)
-	view, err := windows.MapViewOfFile(mapping, windows.FILE_MAP_READ|windows.FILE_MAP_WRITE, 0, 0, uintptr(info.FileSizeLow))
+	view, err := windows.MapViewOfFile(mapping, windows.FILE_MAP_READ|windows.FILE_MAP_WRITE, 0, 0, uintptr(size))
 	if err != nil {
 		return nil, err
 	}
-	data := unsafe.Slice(*(**byte)(unsafe.Pointer(&view)), int(info.FileSizeLow))
+	data := unsafe.Slice(*(**byte)(unsafe.Pointer(&view)), size)
 	b, err := attach(data, func() error { return windows.UnmapViewOfFile(view) })
 	if err != nil {
 		windows.UnmapViewOfFile(view)
