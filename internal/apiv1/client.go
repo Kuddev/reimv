@@ -23,13 +23,15 @@ import (
 )
 
 type Client struct {
-	Root    string
-	NoStart bool
-	mu      sync.Mutex
-	conn    *grpc.ClientConn
-	token   string
-	closed  bool
-	cursor  uint64
+	Root       string
+	NoStart    bool
+	mu         sync.Mutex
+	conn       *grpc.ClientConn
+	token      string
+	opening    chan struct{}
+	cancelOpen context.CancelFunc
+	closed     bool
+	cursor     uint64
 }
 
 func NewClient(root string) *Client {
@@ -46,13 +48,53 @@ func (c *Client) root() (string, error) {
 }
 func (c *Client) connect(ctx context.Context) (*grpc.ClientConn, string, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	// Share one local handshake. A shorter-lived request can leave the
+	// queue without cancelling the opener or waiting out its deadline.
+	for c.opening != nil && !c.closed {
+		done := c.opening
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, "", ctx.Err()
+		case <-done:
+		}
+		c.mu.Lock()
+	}
 	if c.closed {
+		c.mu.Unlock()
 		return nil, "", errors.New("API client closed")
 	}
-	if c.conn != nil {
-		return c.conn, c.token, nil
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		return nil, "", err
 	}
+	if c.conn != nil {
+		conn, token := c.conn, c.token
+		c.mu.Unlock()
+		return conn, token, nil
+	}
+	openCtx, cancel := context.WithCancel(ctx)
+	c.opening, c.cancelOpen = make(chan struct{}), cancel
+	c.mu.Unlock()
+
+	conn, token, err := c.openSession(openCtx)
+	cancel()
+	c.mu.Lock()
+	close(c.opening)
+	c.opening, c.cancelOpen = nil, nil
+	closed := c.closed
+	if !closed && err == nil {
+		c.conn, c.token = conn, token
+	}
+	c.mu.Unlock()
+	if closed && conn != nil {
+		conn.Close()
+		return nil, "", errors.New("API client closed")
+	}
+	return conn, token, err
+}
+
+func (c *Client) openSession(ctx context.Context) (*grpc.ClientConn, string, error) {
 	root, err := c.root()
 	if err != nil {
 		return nil, "", err
@@ -98,8 +140,7 @@ func (c *Client) connect(ctx context.Context) (*grpc.ClientConn, string, error) 
 		conn.Close()
 		return nil, "", err
 	}
-	c.conn, c.token = conn, session.Token
-	return c.conn, c.token, nil
+	return conn, session.Token, nil
 }
 func startDaemon(root string) (*filelock.Lock, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
@@ -219,10 +260,15 @@ func (c *Client) Run(ctx context.Context, r uiapi.Request, emit func(uiapi.Event
 }
 func (c *Client) Close() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.closed = true
-	if c.conn != nil {
-		return c.conn.Close()
+	conn, cancel := c.conn, c.cancelOpen
+	c.conn, c.token = nil, ""
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if conn != nil {
+		return conn.Close()
 	}
 	return nil
 }
