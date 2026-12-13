@@ -422,7 +422,19 @@ func (s *Conn) ReadFrom(r io.Reader) (int64, error) {
 	var written int64
 	for empty := 0; src.N > 0; {
 		frame := outputPool.Get().(*wireFrame)
+		// HTTP headers and short reads can leave only part of a window
+		// free. Align the next read to avoid splitting every subsequent
+		// packet. This is just a hint: write rechecks live credits.
+		s.mux.mu.Lock()
+		hint := s.writeCredit()
+		if hint == 0 {
+			hint = s.peerAllocation
+		}
+		s.mux.mu.Unlock()
 		size := int(min(src.N, maxPayload))
+		if hint != 0 {
+			size = min(size, int(min(hint, maxPayload)))
+		}
 		n, err := src.Read(frame[headerSize : headerSize+size])
 		if n < 0 || n > size {
 			outputPool.Put(frame)
@@ -450,6 +462,15 @@ func (s *Conn) ReadFrom(r io.Reader) (int64, error) {
 		}
 	}
 	return written, nil
+}
+
+// Called under mux.mu. Counters may wrap, or the peer may shrink its window.
+func (s *Conn) writeCredit() uint32 {
+	outstanding := s.sent - s.peerForwarded
+	if outstanding >= s.peerAllocation {
+		return 0
+	}
+	return s.peerAllocation - outstanding
 }
 
 // A supplied frame belongs to this call until the entire read can be
@@ -483,11 +504,7 @@ func (s *Conn) write(b []byte, owned *wireFrame) (int, error) {
 			m.mu.Unlock()
 			return written, timeoutError{}
 		}
-		outstanding := s.sent - s.peerForwarded
-		available := uint32(0)
-		if outstanding < s.peerAllocation {
-			available = s.peerAllocation - outstanding
-		}
+		available := s.writeCredit()
 		if available > 0 {
 			n := min(len(b), int(min(available, maxPayload)))
 			p := s.packet(data)

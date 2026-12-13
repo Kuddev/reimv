@@ -492,3 +492,88 @@ func TestCreditBackoffWakesOnUpdateOrDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestUploadAlignsAfterHeader(t *testing.T) {
+	_, peer, c, reply := testPair(t, maxPayload)
+	header := []byte("headers")
+	if _, err := c.Write(header); err != nil {
+		t.Fatal(err)
+	}
+	f, err := readPacket(peer)
+	if err != nil || !bytes.Equal(f.payload, header) {
+		t.Fatal(f.op, err)
+	}
+	body := make([]byte, 2*maxPayload)
+	for i := range body {
+		body[i] = byte(i)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(c, io.LimitReader(bytes.NewReader(body), int64(len(body))))
+		done <- err
+	}()
+	offset := 0
+	for i, size := range []int{maxPayload - len(header), maxPayload, len(header)} {
+		if i > 0 {
+			p, err := readPacket(peer)
+			if err != nil || p.op != creditRequest {
+				t.Fatal(i, p.op, err)
+			}
+			reply.op, reply.forwarded = creditUpdate, uint32(offset+len(header))
+			if err := writePacket(peer, reply); err != nil {
+				t.Fatal(err)
+			}
+		}
+		frame, err := readPacket(peer)
+		if err != nil || frame.op != data || !bytes.Equal(frame.payload, body[offset:offset+size]) {
+			t.Fatal(i, err, frame.op, len(frame.payload), size)
+		}
+		offset += size
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+type uploadReadFunc func([]byte) (int, error)
+
+func (f uploadReadFunc) Read(buf []byte) (int, error) { return f(buf) }
+
+func TestUploadRechecksCreditAfterRead(t *testing.T) {
+	m, peer, c, p := testPair(t, maxPayload)
+	src := uploadReadFunc(func(buf []byte) (int, error) {
+		if len(buf) != maxPayload {
+			t.Errorf("initial window=%d", len(buf))
+		}
+		shrunk := p
+		shrunk.op, shrunk.alloc = creditUpdate, 3
+		if err := m.receive(shrunk); err != nil {
+			return 0, err
+		}
+		return copy(buf, "abcdef"), io.EOF
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(c, io.LimitReader(src, maxPayload))
+		done <- err
+	}()
+	for _, want := range []string{"abc", "def"} {
+		f, err := readPacket(peer)
+		if err != nil || f.op != data || string(f.payload) != want {
+			t.Fatal(err, f.op, len(f.payload))
+		}
+		if want == "abc" {
+			request, err := readPacket(peer)
+			if err != nil || request.op != creditRequest {
+				t.Fatal(err, request.op)
+			}
+			p.op, p.alloc, p.forwarded = creditUpdate, 3, 3
+			if err := writePacket(peer, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
