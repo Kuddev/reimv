@@ -86,7 +86,7 @@ type Model struct {
 	sortOrder                  string
 	menuDevice                 string
 
-	initial                                                *ui.EffectState[uiapi.Snapshot, int]
+	initial                                                <-chan uiapi.Event
 	loadStarted                                            bool
 	sidebarEntrance, workspaceEntrance, wizardEntrance     *entrance
 	tileEntrances                                          [4]*entrance
@@ -165,9 +165,6 @@ func New(backend uiapi.Backend) *Model {
 	m := &Model{backend: backend, ctx: ctx, close: cancel, inbox: make(chan message, 16),
 		page: "library", detailTab: "overview", grid: true, launchAfter: true, sortOrder: "recent",
 		logFollow: true, filter: "all", appearance: design.Light, status: "正在读取资料库", loading: true}
-	if backend != nil {
-		m.initial = ui.NewEffect[uiapi.Snapshot, int](backend.Load)
-	}
 	m.developer = os.Getenv("SINAPIS_DEV") == "1"
 	m.settingsSection = "通用"
 	m.settingsFields = make(map[string]*settingsField)
@@ -211,6 +208,20 @@ func New(backend uiapi.Backend) *Model {
 }
 
 func (m *Model) Config() native.Config {
+	// Overlap the first snapshot with native window and renderer setup. A
+	// result published before the invalidator binds is read on first paint.
+	if m.loading && m.backend != nil && m.initial == nil {
+		initial := make(chan uiapi.Event, 1)
+		m.initial = initial
+		backend := m.backend
+		go func() {
+			snapshot, err := backend.Load(m.ctx)
+			if m.ctx.Err() == nil {
+				initial <- uiapi.Event{Snapshot: &snapshot, Finished: true, Err: err}
+				m.invalidator.Invalidate()
+			}
+		}()
+	}
 	p := ui.NewPage(ui.PageConfig{View: m.view, Theme: &m.theme})
 	config := p.Config(native.Config{Title: "芥子", Icon: design.WindowIcon(), Width: design.WindowWidth, Height: design.WindowHeight, WindowMode: native.WindowCustomTitlebar, TitlebarHeight: design.TitlebarHeight,
 		MinWidth: design.MinWidth, MinHeight: design.MinHeight, Invalidator: &m.invalidator, OnWake: m.drain, OnClosed: m.Close, OnFileDrop: m.fileDrop, OnActivate: m.activate})
