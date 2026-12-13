@@ -484,7 +484,12 @@ func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) (vm.Rec
 	}
 	p.record.State = state.Status
 	if state.Status == "paused" && !state.Running {
+		if p.command != nil {
+			setEnginePowerPolicy(p.command.Process, false)
+		}
 		m.scheduleIdleTrim(p, engine.QueryState, trimWorkingSet)
+	} else if state.Running && p.command != nil {
+		setEnginePowerPolicy(p.command.Process, true)
 	}
 	if state.Running && p.channels != nil && !p.record.GuestReady {
 		p.record.State = "starting"
