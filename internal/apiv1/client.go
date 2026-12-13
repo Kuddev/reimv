@@ -165,6 +165,7 @@ func (c *Client) Execute(ctx context.Context, op *pb.Operation, emit func(*pb.Up
 		return nil, err
 	}
 	ctx = bearer(ctx, token)
+	ctx, consumeTiming := requestLaunchTiming(ctx, op)
 	var stream grpc.ServerStreamingClient[pb.Update]
 	switch p.service {
 	case "Vms":
@@ -196,6 +197,9 @@ func (c *Client) Execute(ctx context.Context, op *pb.Operation, emit func(*pb.Up
 				return value, errors.New(value.Error)
 			}
 			return value, nil
+		}
+		if consumeTiming != nil && consumeTiming(value) {
+			continue
 		}
 		if emit != nil {
 			emit(value)
