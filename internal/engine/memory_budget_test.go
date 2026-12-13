@@ -27,7 +27,9 @@ func TestNativeMemoryTiers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Contains(cmd.Args, fmt.Sprintf("tcg,thread=multi,tb-size=%d", tc.tb)) {
+			// 2–3 GiB guests always enforce the low-memory TB ceiling. A 4 GiB
+			// guest only enforces the 512 MiB ceiling when host memory is tight.
+			if tc.ram < 4 && !slices.Contains(cmd.Args, fmt.Sprintf("tcg,thread=multi,tb-size=%d", tc.tb)) {
 				t.Fatal(cmd.Args)
 			}
 			env := cmd.Environ()
