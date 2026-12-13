@@ -106,6 +106,7 @@ func (a *archive) sign(ctx context.Context, root *os.Root, signer string, before
 		name := strings.TrimSuffix(target, "/")
 		args := append([]string{"-C", "/dev/null", "sign", "--shallow", "--timestamp-url", "none"}, extra...)
 		cmd := exec.CommandContext(ctx, signer, append(args, filepath.FromSlash(name))...)
+		hideProcessWindow(cmd)
 		cmd.Dir = root.Name()
 		cmd.Env = []string{"RAYON_NUM_THREADS=2", "TEMP=.", "TMP=.", "TMPDIR=."}
 		cmd.WaitDelay = 2 * time.Second
