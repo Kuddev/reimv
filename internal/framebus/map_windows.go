@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -74,7 +75,7 @@ func Open(path string) (*Buffer, error) {
 	b, err := attach(data, func() error { return windows.UnmapViewOfFile(view) })
 	if err != nil {
 		windows.UnmapViewOfFile(view)
-	} else if os.Getenv("SINAPIS_D3D11_SHARED") == "1" {
+	} else if WantsD3D11Texture(runtime.GOARCH, os.Getenv(D3D11SharedEnv)) {
 		// The sender hashes the exact UTF-8 path passed to display-bind.
 		// Each new binding gets a private, randomly named mapping directory.
 		digest := sha256.Sum256([]byte(path))
