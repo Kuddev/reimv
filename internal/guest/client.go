@@ -143,6 +143,10 @@ func (c *Client) request(ctx context.Context, method, path, contentType string, 
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	launch, _ := ctx.Value(launchRequestKey{}).(*LaunchTiming)
+	if launch != nil {
+		req.Header.Set(bridgeTimingHeader, "1")
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -153,6 +157,9 @@ func (c *Client) request(ctx context.Context, method, path, contentType string, 
 		return nil, fmt.Errorf("客体请求失败：%w", err)
 	}
 	defer resp.Body.Close()
+	if launch != nil {
+		launch.Bridge = parseBridgeTiming(resp.Header.Get(bridgeTimingHeader))
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("读取客体响应：%w", err)

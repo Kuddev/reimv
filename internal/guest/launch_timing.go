@@ -12,13 +12,14 @@ import (
 // second apps.foreground call. Guest durations are nested in the round trip
 // and use the guest's own monotonic clock.
 type LaunchTiming struct {
-	RPCUS        int64              `json:"rpc_us"`
-	SendUS       *int64             `json:"send_us,omitempty"`
-	WaitUS       *int64             `json:"wait_first_byte_us,omitempty"`
-	ReceiveUS    *int64             `json:"receive_us,omitempty"`
-	Guest        *GuestLaunchTiming `json:"guest,omitempty"`
-	ForegroundUS *int64             `json:"foreground_rpc_us,omitempty"`
-	Verified     bool               `json:"frontmost_verified"`
+	RPCUS        int64               `json:"rpc_us"`
+	SendUS       *int64              `json:"send_us,omitempty"`
+	WaitUS       *int64              `json:"wait_first_byte_us,omitempty"`
+	ReceiveUS    *int64              `json:"receive_us,omitempty"`
+	Bridge       *BridgeLaunchTiming `json:"bridge,omitempty"`
+	Guest        *GuestLaunchTiming  `json:"guest,omitempty"`
+	ForegroundUS *int64              `json:"foreground_rpc_us,omitempty"`
+	Verified     bool                `json:"frontmost_verified"`
 }
 
 type GuestLaunchTiming struct {
@@ -60,6 +61,7 @@ func (t *LaunchTiming) trace(ctx context.Context) (context.Context, func(json.Ra
 	start := time.Now()
 	// net/http may call hooks from different goroutines, even after cancellation.
 	var wrote, first atomic.Int64
+	ctx = context.WithValue(ctx, launchRequestKey{}, t)
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
@@ -70,6 +72,9 @@ func (t *LaunchTiming) trace(ctx context.Context) (context.Context, func(json.Ra
 	})
 	return ctx, func(data json.RawMessage) {
 		t.RPCUS = time.Since(start).Microseconds()
+		if b := t.Bridge; b != nil && b.ConnectUS+b.SendUS+b.WaitUS > t.RPCUS {
+			t.Bridge = nil
+		}
 		w, f := wrote.Load(), first.Load()
 		if w > 0 && w/1000 <= t.RPCUS {
 			t.SendUS = new(w / 1000)
