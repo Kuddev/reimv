@@ -16,6 +16,7 @@ typedef struct { uint8_t *data; size_t length; } RvgBytes;
 typedef struct {
     bool root, fifo;
     uint8_t enabled, stamp;
+    unsigned resumes;
 } Device;
 typedef struct { uint32_t width, height; } DisplaySurface;
 typedef struct {
@@ -27,14 +28,18 @@ typedef struct {
 } AppleGFXDisplay;
 typedef struct {
     Device *pgdev;
-    bool quiescing;
+    bool quiescing, resume_pending;
     RvgBytes suspended;
     uint32_t blob_size, num_displays;
     uint8_t blob[64];
     AppleGFXDisplay displays[1];
 } AppleGFXState;
+typedef enum { RESET_TYPE_COLD, RESET_TYPE_SNAPSHOT_LOAD } ResetType;
+typedef struct { AppleGFXState common; } AppleGFXMMIOState, Object;
 
 #define RVG_OK 0
+#define APPLE_GFX_MMIO(obj) (obj)
+#define rvg_device_reset(d) rvg_device_stop(d)
 #define AIO_WAIT_WHILE(ctx, busy) assert(!(busy))
 #define surface_width(s) ((s)->width)
 #define surface_height(s) ((s)->height)
@@ -81,6 +86,7 @@ static void rvg_device_did_resume(Device *d)
     rvg_device_stop(d);
     d->root = true;
     d->fifo = d->enabled;
+    d->resumes++;
 }
 
 #include "callbacks.inc"
@@ -100,8 +106,35 @@ int main(void)
     assert(!apple_gfx_vm_changed(&s, false, RUN_STATE_PAUSED));
     assert(!apple_gfx_pre_load(&s));
     assert(!apple_gfx_post_load(&s, 1));
+    assert(s.quiescing && !gpu.fifo && gpu.resumes == 1);
+
+    /* A save before cont must preserve the accepted blob. A second load
+     * supersedes it, and only the last slot may start work. */
+    assert(!apple_gfx_pre_save(&s));
+    assert(!s.suspended.data && s.blob[1] == 7);
+    assert(!apple_gfx_pre_load(&s));
+    s.blob[1] = 11;
+    assert(!apple_gfx_post_load(&s, 1));
+    assert(!gpu.fifo && gpu.resumes == 1);
     assert(!apple_gfx_vm_changed(&s, true, RUN_STATE_RUNNING));
-    assert(gpu.fifo && gpu.stamp == 7);
+    assert(gpu.fifo && gpu.stamp == 11 && gpu.resumes == 2);
     assert(!s.quiescing && !s.suspended.data);
+
+    AppleGFXMMIOState mmio = { .common = s };
+    AppleGFXState *state = &mmio.common;
+    for (int i = 0; i < 2; i++) {
+        apple_gfx_mmio_reset(&mmio, RESET_TYPE_SNAPSHOT_LOAD);
+        assert(!apple_gfx_pre_load(state));
+        assert(!apple_gfx_post_load(state, 1));
+        assert(!gpu.fifo && gpu.resumes == 2);
+    }
+    apple_gfx_mmio_reset(&mmio, RESET_TYPE_COLD);
+    assert(!apple_gfx_vm_changed(state, true, RUN_STATE_RUNNING));
+    assert(!gpu.fifo && !state->resume_pending && gpu.resumes == 3);
+
+    assert(!apple_gfx_pre_load(state));
+    state->blob_size = 1;
+    assert(apple_gfx_post_load(state, 1) == -EINVAL);
+    assert(gpu.resumes == 3 && state->quiescing);
     return 0;
 }

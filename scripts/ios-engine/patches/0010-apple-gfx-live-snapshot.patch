@@ -1,5 +1,5 @@
 diff --git a/hw/display/apple-gfx-mmio.c b/hw/display/apple-gfx-mmio.c
-index 6de10f8..8a58083 100644
+index 6de10f8..2ac9bf5 100644
 --- a/hw/display/apple-gfx-mmio.c
 +++ b/hw/display/apple-gfx-mmio.c
 @@ -19,6 +19,7 @@
@@ -10,13 +10,19 @@ index 6de10f8..8a58083 100644
  #include "apple-gfx.h"
  #include "trace.h"
 
-@@ -189,9 +190,25 @@ static void apple_gfx_mmio_reset(Object *obj, ResetType type)
+@@ -189,9 +190,31 @@ static void apple_gfx_mmio_reset(Object *obj, ResetType type)
  {
      AppleGFXMMIOState *s = APPLE_GFX_MMIO(obj);
 
 +    apple_gfx_drain(&s->common);
 +    rvg_bytes_free(s->common.suspended);
 +    s->common.suspended = (RvgBytes) { 0 };
++    if (s->common.resume_pending && type != RESET_TYPE_SNAPSHOT_LOAD) {
++        /* A cold boot must leave reims' no-mapping phase before guest MMIO.
++         * Another snapshot replaces the staged registers in will_resume. */
++        rvg_device_did_resume(s->common.pgdev);
++    }
++    s->common.resume_pending = false;
      rvg_device_reset(s->common.pgdev);
 +    s->common.quiescing = false;
  }
@@ -36,7 +42,7 @@ index 6de10f8..8a58083 100644
  static const Property apple_gfx_mmio_properties[] = {
      DEFINE_PROP_ARRAY("display-modes", AppleGFXMMIOState,
                        common.num_display_modes, common.display_modes,
-@@ -231,6 +248,7 @@ static void apple_gfx_mmio_class_init(ObjectClass *klass, const void *data)
+@@ -231,6 +254,7 @@ static void apple_gfx_mmio_class_init(ObjectClass *klass, const void *data)
      rc->phases.hold = apple_gfx_mmio_reset;
      dc->hotpluggable = false;
      dc->realize = apple_gfx_mmio_realize;
@@ -45,7 +51,7 @@ index 6de10f8..8a58083 100644
      device_class_set_props(dc, apple_gfx_mmio_properties);
  }
 diff --git a/hw/display/apple-gfx.c b/hw/display/apple-gfx.c
-index e2a3425..4a63c94 100644
+index e2a3425..2f6dad7 100644
 --- a/hw/display/apple-gfx.c
 +++ b/hw/display/apple-gfx.c
 @@ -23,7 +23,8 @@
@@ -75,7 +81,7 @@ index e2a3425..4a63c94 100644
          return false;
      }
      if (!force && !apple_gfx_console_watched(d) &&
-@@ -321,6 +321,146 @@ static void set_mode(AppleGFXDisplay *d, uint32_t width, uint32_t height)
+@@ -321,6 +321,160 @@ static void set_mode(AppleGFXDisplay *d, uint32_t width, uint32_t height)
      sinapis_display_mode(d->sinapis_display, width, height);
  }
 
@@ -89,7 +95,7 @@ index e2a3425..4a63c94 100644
 +
 +static int apple_gfx_suspend(AppleGFXState *s)
 +{
-+    if (!s->suspended.data) {
++    if (!s->suspended.data && !s->resume_pending) {
 +        apple_gfx_drain(s);
 +        rvg_device_will_suspend(s->pgdev);
 +        if (rvg_device_finish_suspend(s->pgdev, &s->suspended) != RVG_OK) {
@@ -99,7 +105,8 @@ index e2a3425..4a63c94 100644
 +    return 0;
 +}
 +
-+static int apple_gfx_resume(AppleGFXState *s, const uint8_t *data, size_t len)
++static int apple_gfx_prepare_resume(AppleGFXState *s, const uint8_t *data,
++                                    size_t len)
 +{
 +    /* finish_suspend keeps the root mapped. Drop it before will_resume
 +     * restores FIFO enable and IRQs, or did_resume clears them on teardown. */
@@ -107,11 +114,7 @@ index e2a3425..4a63c94 100644
 +    if (rvg_device_will_resume(s->pgdev, data, len, NULL) != RVG_OK) {
 +        return -EINVAL;
 +    }
-+    rvg_device_did_resume(s->pgdev);
-+    s->quiescing = false;
-+    for (unsigned port = 0; port < s->num_displays; port++) {
-+        new_frame_handler_bh(&s->displays[port]);
-+    }
++    s->resume_pending = true;
 +    return 0;
 +}
 +
@@ -124,10 +127,23 @@ index e2a3425..4a63c94 100644
 +        return apple_gfx_suspend(s);
 +    }
 +    if (running && s->suspended.data) {
-+        int ret = apple_gfx_resume(s, s->suspended.data, s->suspended.length);
++        int ret = apple_gfx_prepare_resume(s, s->suspended.data,
++                                           s->suspended.length);
 +        rvg_bytes_free(s->suspended);
 +        s->suspended = (RvgBytes) { 0 };
-+        return ret;
++        if (ret < 0) {
++            return ret;
++        }
++    }
++    /* did_resume starts FIFOs and raises an IRQ. Wait for all VMState
++     * sections to load and for cont when the VM was paused. */
++    if (running && s->resume_pending) {
++        s->resume_pending = false;
++        rvg_device_did_resume(s->pgdev);
++        s->quiescing = false;
++        for (unsigned port = 0; port < s->num_displays; port++) {
++            new_frame_handler_bh(&s->displays[port]);
++        }
 +    }
 +    return 0;
 +}
@@ -136,6 +152,9 @@ index e2a3425..4a63c94 100644
 +{
 +    AppleGFXState *s = opaque;
 +
++    if (s->resume_pending) {
++        return 0; /* Still paused with the original blob and display modes. */
++    }
 +    if (apple_gfx_suspend(s) < 0 || !s->suspended.length ||
 +        s->suspended.length > sizeof(s->blob)) {
 +        return -EIO;
@@ -158,6 +177,7 @@ index e2a3425..4a63c94 100644
 +
 +    apple_gfx_drain(s);
 +    /* The incoming blob supersedes any local pause, even without a reset. */
++    s->resume_pending = false;
 +    rvg_bytes_free(s->suspended);
 +    s->suspended = (RvgBytes) { 0 };
 +    return 0;
@@ -188,7 +208,7 @@ index e2a3425..4a63c94 100644
 +        sinapis_display_mode(display->sinapis_display, width, height);
 +        sinapis_display_invalidate(display->sinapis_display);
 +    }
-+    return apple_gfx_resume(s, s->blob, s->blob_size);
++    return apple_gfx_prepare_resume(s, s->blob, s->blob_size);
 +}
 +
 +static const VMStateDescription vmstate_apple_display = {
@@ -222,7 +242,7 @@ index e2a3425..4a63c94 100644
  static void update_cursor(AppleGFXDisplay *d)
  {
      RvgDisplayCoord position;
-@@ -1093,14 +1233,6 @@ bool apple_gfx_common_realize(AppleGFXState *s, DeviceState *dev,
+@@ -1093,14 +1247,6 @@ bool apple_gfx_common_realize(AppleGFXState *s, DeviceState *dev,
          return false;
      }
 
@@ -237,7 +257,7 @@ index e2a3425..4a63c94 100644
      /* The library copies the ranges, and duplicates the files' descriptors. */
      memory_ranges = apple_gfx_new_memory_ranges(&memory_files);
      if (!apple_gfx_memory_files(memory_ranges, memory_files,
-@@ -1194,6 +1326,8 @@ bool apple_gfx_common_realize(AppleGFXState *s, DeviceState *dev,
+@@ -1194,6 +1340,8 @@ bool apple_gfx_common_realize(AppleGFXState *s, DeviceState *dev,
 
      /* App Nap would slow the VM while no window of QEMU's is seen. */
      apple_gfx_activity_begin();
@@ -246,7 +266,7 @@ index e2a3425..4a63c94 100644
      s->holds_activity = true;
      return true;
 
-@@ -1215,6 +1349,11 @@ fail:
+@@ -1215,6 +1363,11 @@ fail:
 
  void apple_gfx_common_finalize(AppleGFXState *s)
  {
@@ -259,7 +279,7 @@ index e2a3425..4a63c94 100644
          sinapis_display_unregister(s->displays[i].sinapis_display);
          s->displays[i].sinapis_display = -1;
 diff --git a/hw/display/apple-gfx.h b/hw/display/apple-gfx.h
-index caa7082..f11e3f6 100644
+index caa7082..6b4a783 100644
 --- a/hw/display/apple-gfx.h
 +++ b/hw/display/apple-gfx.h
 @@ -42,6 +42,7 @@ typedef struct AppleGFXDisplay {
@@ -270,19 +290,20 @@ index caa7082..f11e3f6 100644
      /*
       * The guest presented a frame, or the surface changed, since the last
       * render began
-@@ -67,6 +68,11 @@ struct AppleGFXState {
+@@ -67,6 +68,12 @@ struct AppleGFXState {
       * off the main loop.
       */
      ThreadPool *pool;
 +    VMChangeStateEntry *state_change;
 +    bool quiescing;
++    bool resume_pending;
 +    RvgBytes suspended;
 +    uint32_t blob_size;
 +    uint8_t blob[65536];
      AppleGFXDisplayMode *display_modes;
      uint32_t num_display_modes;
      uint32_t num_displays; /* 1 to RVG_MAX_DISPLAY_PORTS, on ports 0 up */
-@@ -100,6 +106,8 @@ struct AppleGFXState {
+@@ -100,6 +107,8 @@ struct AppleGFXState {
  };
 
  void apple_gfx_common_init(Object *obj, AppleGFXState *s, const char *obj_name);

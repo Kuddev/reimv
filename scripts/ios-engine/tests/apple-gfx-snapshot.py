@@ -15,6 +15,10 @@ def main():
     start = patch.index("+void apple_gfx_drain(")
     end = patch.index("+static const VMStateDescription vmstate_apple_display", start)
     callbacks = "".join(line[1:] for line in patch[start:end].splitlines(keepends=True))
+    start = patch.index("static void apple_gfx_mmio_reset(")
+    end = patch.index("+static const VMStateDescription vmstate_apple_gfx_mmio", start)
+    signature, *body = patch[start:end].splitlines(keepends=True)
+    callbacks += signature + "".join(line[1:] for line in body if not line.startswith("-"))
     with tempfile.TemporaryDirectory() as tmp:
         inc = Path(tmp) / "callbacks.inc"
         inc.write_text(callbacks, encoding="utf-8")
