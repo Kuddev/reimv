@@ -26,7 +26,7 @@ def checkout(path, repo, revision, folders):
 def prepare(root, frontend):
     icli, vphone = root / "icli", root / "vphone"
     checkout(icli, "owngoal-dev/icli", ICLI, ["Sources", "Resources", "scripts"])
-    checkout(vphone, "Lakr233/vphone-cli", VPHONE, ["VPhoneDaemon", "VPhoneExecutable/VPhoneCommand"])
+    checkout(vphone, "Lakr233/vphone-cli", VPHONE, ["VPhoneDaemon", "VPhoneExecutable/VPhoneCommand", "VPhoneGuestComponents"])
     if frontend:
         subprocess.run(["python3", HERE / "tests/check.py", icli, vphone, "--frontend", frontend], check=True)
     for path in (icli, vphone):
