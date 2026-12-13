@@ -35,6 +35,10 @@ func (m *Model) refreshPresentation() {
 	if running > 0 {
 		m.librarySubtitle = fmt.Sprintf(m.tr("%d 台运行中 · 共 %d 台"), running, total)
 	}
+	m.refreshHostValues()
+}
+
+func (m *Model) refreshHostValues() {
 	cpuText := m.tr("检测中…")
 	if m.state.Environment.CPUs > 0 {
 		cpuText = fmt.Sprintf(m.tr("%d 线程"), m.state.Environment.CPUs)
