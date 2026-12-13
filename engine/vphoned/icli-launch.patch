@@ -1,0 +1,64 @@
+--- a/Sources/IcliKit/Apps/Apps.swift
++++ b/Sources/IcliKit/Apps/Apps.swift
+@@ -13,4 +13,18 @@
+     }
+     return ["query": query, "apps": hits]
++}
++
++/// Query a live PID without loading the entire LaunchServices catalog.
++/// Fall back to the usual executable-path matching if RunningBoard is unavailable.
++public func runningAppPID(_ bundleID: String) throws -> Int? {
++    let rows: [[String: Any]]
++    if let result = try? decodeBridgeJSON(takeCString(icli_runningboard_apps_json()), "RunningBoard applications"),
++       let live = result["apps"] as? [[String: Any]]
++    {
++        rows = live
++    } else {
++        rows = try runningApps()["apps"] as? [[String: Any]] ?? []
++    }
++    return rows.first(where: { $0["bundle_id"] as? String == bundleID })?["pid"] as? Int
+ }
+
+--- a/Sources/IcliLaunch/Launch.swift
++++ b/Sources/IcliLaunch/Launch.swift
+@@ -27,4 +27,12 @@
+ /// `IcliError.failed`.
+ public func launchApp(_ bundleID: String) throws -> [String: Any] {
++    try launchAppObserving(bundleID, willRequest: {}, accepted: {}, matched: { _ in })
++}
++
++/// Synchronous hooks keep the launch and its focal observation in the same request.
++public func launchAppObserving(
++    _ bundleID: String, willRequest: () -> Void, accepted: () -> Void,
++    matched: ([String: Any]) -> Void
++) throws -> [String: Any] {
+     let apps = try listApps()["apps"] as? [[String: Any]] ?? []
+     guard !bundleID.isEmpty, apps.contains(where: { $0["bundle_id"] as? String == bundleID }) else {
+@@ -32,4 +40,5 @@
+     }
+     var refusal: UnsafeMutablePointer<CChar>?
++    willRequest()
+     let result = icli_launch_app(bundleID, &refusal)
+     let reason = refusal.map { String(cString: $0) }
+@@ -37,5 +46,5 @@
+     switch result {
+     case IcliLaunchAccepted:
+-        break
++        accepted()
+     case IcliLaunchLocked:
+         throw IcliError.locked
+@@ -45,8 +54,12 @@
+     let deadline = ProcessInfo.processInfo.systemUptime + 5
+     repeat {
+-        if frontmostApp()["bundle_id"] as? String == bundleID {
++        let front = frontmostApp()
++        if front["bundle_id"] as? String == bundleID {
++            matched(front)
+             return ["launched": bundleID, "frontmost": true]
+         }
+-        Thread.sleep(forTimeInterval: 0.1)
++        let remaining = deadline - ProcessInfo.processInfo.systemUptime
++        if remaining <= 0 { break }
++        Thread.sleep(forTimeInterval: min(remaining, 0.1))
+     } while ProcessInfo.processInfo.systemUptime < deadline
+     throw IcliError.failed("app did not become frontmost: \(bundleID)")

@@ -1,0 +1,118 @@
+--- a/VPhoneDaemon/Daemon/GuestAPI.swift
++++ b/VPhoneDaemon/Daemon/GuestAPI.swift
+@@ -180,4 +180,43 @@
+     }
+
++    private static func launchWithEvidence(_ id: String) throws -> [String: Any] {
++        let start = DispatchTime.now().uptimeNanoseconds
++        let wasRunning = try runningAppPID(id) != nil
++        var request = start
++        var accepted = start
++        var verified = false
++        var timeout: IcliError?
++        do {
++            _ = try launchAppObserving(
++                id,
++                willRequest: { request = DispatchTime.now().uptimeNanoseconds },
++                accepted: { accepted = DispatchTime.now().uptimeNanoseconds },
++                matched: { front in
++                    verified = front["verified"] as? Bool == true && front["bundle_id"] as? String == id
++                }
++            )
++        } catch let IcliError.failed(message) where message == "app did not become frontmost: \(id)" {
++            timeout = .failed(message)
++        }
++        let pid = (try? runningAppPID(id)) ?? 0
++        if let timeout, pid <= 0 { throw timeout }
++        // A weak match or a timeout can become verifiable during the PID lookup.
++        if !verified {
++            let front = frontmostApp()
++            verified = front["verified"] as? Bool == true && front["bundle_id"] as? String == id
++        }
++        var reply: [String: Any] = ["pid": pid, "frontmost_verified": verified]
++        if let timeout, !verified {
++            guard !wasRunning else { throw timeout }
++            reply["warning"] = "App process started, but foreground state could not be confirmed"
++        }
++        reply["sinapis_timing"] = [
++            "preflight_us": (request - start) / 1000,
++            "launch_app_us": (accepted - request) / 1000,
++            "foreground_us": (DispatchTime.now().uptimeNanoseconds - accepted) / 1000,
++        ]
++        return reply
++    }
++
+     static func executeCore(_ m: CoreMethod, _ params: [String: Any]) throws -> [String: Any] {
+         switch m {
+@@ -238,35 +277,8 @@
+             if let url = params["url"] as? String {
+                 _ = try openAppURL(url, bundleID: id)
+-            } else {
+-                let before = try runningApps()["apps"] as? [[String: Any]] ?? []
+-                let wasRunning = before.contains { $0["bundle_id"] as? String == id }
+-                do {
+-                    _ = try launchApp(id)
+-                } catch let IcliError.failed(message) where message == "app did not become frontmost: \(id)" {
+-                    let after = try runningApps()["apps"] as? [[String: Any]] ?? []
+-                    guard let pid = after.first(where: { $0["bundle_id"] as? String == id })?["pid"] as? Int
+-                    else { throw IcliError.failed(message) }
+-                    let front = frontmostApp()
+-                    if front["verified"] as? Bool == true,
+-                       front["bundle_id"] as? String == id
+-                    {
+-                        return ["pid": pid, "frontmost_verified": true]
+-                    }
+-                    guard !wasRunning else { throw IcliError.failed(message) }
+-                    return [
+-                        "pid": pid,
+-                        "frontmost_verified": false,
+-                        "warning": "App process started, but foreground state could not be confirmed",
+-                    ]
+-                }
+-            }
+-            let running = try? runningApps()["apps"] as? [[String: Any]]
+-            let front = frontmostApp()
+-            return [
+-                "pid": running?.first(where: { $0["bundle_id"] as? String == id })?["pid"] ?? 0,
+-                "frontmost_verified": params["url"] == nil
+-                    && front["verified"] as? Bool == true
+-                    && front["bundle_id"] as? String == id,
+-            ]
++                let pid = try? runningAppPID(id)
++                return ["pid": pid ?? 0, "frontmost_verified": false]
++            }
++            return try launchWithEvidence(id)
+         case .appsTerminate:
+             return try killApp(string(params, "bundle_id"), force: true)
+@@ -277,14 +289,17 @@
+             let front = frontmostApp()
+             let id = front["bundle_id"] as? String ?? ""
+-            let apps = try searchApps(id)["apps"] as? [[String: Any]] ?? []
+             let running = try runningApps()["apps"] as? [[String: Any]] ?? []
+-            let name =
+-                id == "com.apple.springboard"
+-                    ? "Home Screen"
+-                    : (apps.first(where: { $0["bundle_id"] as? String == id })?["name"] as? String ?? "")
++            let app = running.first { $0["bundle_id"] as? String == id }
++            var name = app?["name"] as? String ?? ""
++            if id == "com.apple.springboard" {
++                name = "Home Screen"
++            } else if name.isEmpty && !id.isEmpty {
++                let apps = try searchApps(id)["apps"] as? [[String: Any]] ?? []
++                name = apps.first(where: { $0["bundle_id"] as? String == id })?["name"] as? String ?? ""
++            }
+             return [
+                 "bundle_id": id,
+                 "name": name,
+-                "pid": running.first(where: { $0["bundle_id"] as? String == id })?["pid"] ?? 0,
++                "pid": app?["pid"] ?? 0,
+                 "verified": front["verified"] ?? false,
+                 "source": front["source"] ?? "",
+--- a/VPhoneDaemon/Daemon/GuestAPICoreMethods.swift
++++ b/VPhoneDaemon/Daemon/GuestAPICoreMethods.swift
+@@ -103,4 +103,5 @@
+                                          .required("frontmost_verified", .boolean),
+                                          .required("pid", .integer),
++                                         .optional("sinapis_timing", .object).open(),
+                                          .optional("warning", .string)])
+         case .appsTerminate: MethodSpec(.required("bundle_id", .string, "Bundle id of the app to stop"),
