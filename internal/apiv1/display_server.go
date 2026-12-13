@@ -240,7 +240,7 @@ func (s *Server) display(stream grpc.BidiStreamingServer[pb.DisplayClientMessage
 		frame := pending
 		pending = nil
 		leases[nextLease] = frame
-		return stream.Send(&pb.DisplayServerMessage{Message: &pb.DisplayServerMessage_Frame{Frame: &pb.DisplayFrame{LeaseId: nextLease, Descriptor_: frameDescriptor(frame.Descriptor)}}})
+		return stream.Send(displayFrameMessage(nextLease, frame.Descriptor))
 	}
 	finish := func(reason error) error {
 		if err := closeBackend(); reason == nil {
