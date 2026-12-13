@@ -43,15 +43,11 @@ func (m *Manager) OpenDisplay(ctx context.Context, r uiapi.DisplayRequest) (uiap
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !vm.ValidID(r.ID) {
-		// Only legacy aliases need a library lookup. The active native
-		// process owns the validated launch spec and the VM package lock.
-		spec, err := m.library.Read(r.ID)
-		if err != nil {
-			return nil, err
-		}
-		r.ID = spec.ID
+	id, err := m.activeID(r.ID)
+	if err != nil {
+		return nil, err
 	}
+	r.ID = id
 	target, _ := m.ActiveDisplayTarget(r.ID)
 	if target == nil {
 		return nil, errInactiveDisplay
