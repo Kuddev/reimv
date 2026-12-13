@@ -27,6 +27,18 @@ git -C "$VPHONE" apply "$patches/vphone-launch.patch"
 `foreground_us` 含等待前台与 PID 取证。用 `sinapisctl ios launch --timings` 查看结果。
 URL 启动不报告前台成功。原版发布包的哈希和安装准入保持不变，客体补丁只随重新构建和验证的版本生效。
 
+## 设备查询
+
+Sinapis 从当前 `/v1/health` 的 `sinapis_device` 读取系统版本和产品型号。
+原版 2.17.1 通过已锁定的可执行文件摘要识别，直接使用该次健康响应的 `ios`。
+其他版本若未提供扩展，安装预检仍查询 `device.info`，以保留设备族和能力约束。
+`device.screen` 每次查询当前方向下的屏幕尺寸。
+
+完整的 HTTP `device.info` 诊断仍按原格式返回。屏幕与方向共享同一次有效显示布局。
+无参数的并发调用只共享尚未结束的采集，各自保留 RPC ID。每次最多接纳 8 个请求，
+15 秒仍未返回时报告 `device_info_timeout`。底层服务仍阻塞时后续请求收到
+`device_info_busy`。常规健康检查有独立的执行队列和期限。
+
 ## 定向测试
 
 在应用补丁之前，用原始源码运行 Swift 用例。脚本在临时目录验证摘要并应用补丁，

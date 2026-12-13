@@ -53,6 +53,20 @@ def fixture(icli, vphone):
     return (HERE / "launch.swift").read_text().replace("// INSERT_GUEST_CODE", code)
 
 
+def device_fixture(vphone):
+    daemon = vphone / "VPhoneDaemon/Daemon"
+    wire = (daemon / "APIWire.swift").read_text()
+    handler = (daemon / "GuestHyperTextHandler.swift").read_text()
+    health = (daemon / "GuestHealthCheck.swift").read_text()
+    job = handler[handler.index("private final class HTTPJob:"):]
+    delay = "timeout: .seconds(15), maximumWaiters: 8"
+    if job.count(delay) != 1:
+        raise ValueError("review full snapshot budget")
+    job = job.replace(delay, "timeout: .milliseconds(250), maximumWaiters: 8")
+    code = health + "\n" + section(wire, "struct APIReply:", "final class APIEventHub:") + job
+    return (HERE / "device.swift").read_text().replace("// INSERT_DEVICE_CODE", code)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("icli", type=Path)
@@ -64,8 +78,9 @@ def main():
         apply("icli", opt.icli, work / "icli")
         apply("vphone", opt.vphone, work / "vphone")
         test = work / "main.swift"
-        test.write_text(fixture(work / "icli/Sources", work / "vphone"))
-        subprocess.run([opt.frontend, "-swift-version", "5", "-interpret", str(test)], check=True)
+        for program in (fixture(work / "icli/Sources", work / "vphone"), device_fixture(work / "vphone")):
+            test.write_text(program)
+            subprocess.run([opt.frontend, "-swift-version", "5", "-interpret", str(test)], check=True)
 
 
 if __name__ == "__main__":
