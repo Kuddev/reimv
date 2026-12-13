@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,21 +10,56 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
-// This is a UEFI/virt command scaffold for macos-arm64. A generic board
-// manifest describes QEMU devices only; it cannot attest to macOS boot.
-func macOSGuestProfile(spec vm.Spec) (GuestProfile, error) {
-	manifest, err := ReadManifest(spec.Runtime)
+// PrepareDesktopStorage is called only in a private provision stage or
+// under the device owner lock, before QEMU opens any disk. Legacy raw-only
+// bundles and engines without savevm keep the original firmware bank.
+func PrepareDesktopStorage(ctx context.Context, spec vm.Spec) error {
+	if spec.NativeGuestID() != vm.MacOSARM64 {
+		return nil
+	}
+	manifest, err := desktopManifest(spec.Runtime)
+	if err != nil || !manifest.Capabilities.MemorySnapshot {
+		return err
+	}
+	base, err := vm.FindDiskBase(spec.Directory)
 	if err != nil {
-		return GuestProfile{}, fmt.Errorf("macos-arm64 引擎清单: %w", err)
+		return err
+	}
+	_, format, err := writableRoot(spec.Directory, base)
+	if err != nil || format != "qcow2" {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := vm.PrepareLiveVars(ctx, spec.Directory, spec.Runtime); err != nil {
+		return fmt.Errorf("准备 macOS 热快照变量盘: %w", err)
+	}
+	return nil
+}
+
+func desktopManifest(dir string) (Manifest, error) {
+	manifest, err := ReadManifest(dir)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("macos-arm64 引擎清单: %w", err)
 	}
 	c := manifest.Capabilities
 	if manifest.Schema != 1 || c.Board != "virt" || c.CPU != string(ARM64Generic) || c.Accelerator != "tcg" {
-		return GuestProfile{}, errors.New("macos-arm64 需要版本 1 清单声明 virt 板卡、generic-arm64 CPU 和 tcg 加速器")
+		return Manifest{}, errors.New("macos-arm64 需要版本 1 清单声明 virt 板卡、generic-arm64 CPU 和 tcg 加速器")
 	}
+	return manifest, nil
+}
+
+func macOSGuestProfile(spec vm.Spec) (GuestProfile, error) {
+	manifest, err := desktopManifest(spec.Runtime)
+	if err != nil {
+		return GuestProfile{}, err
+	}
+	c := manifest.Capabilities
 	if spec.DisplayHz != 0 && spec.DisplayHz != 30 && spec.DisplayHz != 60 && spec.DisplayHz != 120 {
 		return GuestProfile{}, errors.New("macos-arm64 显示刷新率应为 30、60 或 120 Hz")
 	}

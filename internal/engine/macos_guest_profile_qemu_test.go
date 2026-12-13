@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,19 @@ import (
 
 	"github.com/Kuddev/sinapis/internal/vm"
 )
+
+func requireDesktopDevices(t *testing.T, ctx context.Context, qemu string) {
+	t.Helper()
+	help, err := exec.CommandContext(ctx, qemu, "-device", "help").CombinedOutput()
+	if err != nil {
+		t.Fatal(err, string(help))
+	}
+	for _, device := range []string{"virtio-blk-pci", "virtio-gpu-pci", "virtio-keyboard-pci", "virtio-tablet-pci"} {
+		if !bytes.Contains(help, []byte(`"`+device+`"`)) {
+			t.Skipf("QEMU lacks %s", device)
+		}
+	}
+}
 
 // The synthetic CODE bank must never execute. Query the realized devices at -S.
 func TestQEMUMacOSPrelaunch(t *testing.T) {
@@ -53,15 +67,7 @@ func TestQEMUMacOSPrelaunch(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("requires Linux inherited RAM")
 		}
-		help, err := exec.CommandContext(ctx, qemu, "-device", "help").CombinedOutput()
-		if err != nil {
-			t.Fatal(err, string(help))
-		}
-		for _, device := range []string{"virtio-blk-pci", "virtio-gpu-pci", "virtio-keyboard-pci", "virtio-tablet-pci"} {
-			if !bytes.Contains(help, []byte(`"`+device+`"`)) {
-				t.Skipf("QEMU lacks %s", device)
-			}
-		}
+		requireDesktopDevices(t, ctx, qemu)
 		if err := os.Truncate(filepath.Join(spec.Directory, "Disk.img"), 4<<20); err != nil {
 			t.Fatal(err)
 		}
@@ -153,6 +159,8 @@ func TestQEMUMacOSSnapshotDrives(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	requireDesktopDevices(t, ctx, qemu)
+	t.Setenv("PATH", filepath.Dir(img)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	spec := macOSFixture(t)
 	spec.CPUs, spec.MemoryGiB = 1, 1
 	dir := spec.Directory
@@ -164,7 +172,25 @@ func TestQEMUMacOSSnapshotDrives(t *testing.T) {
 	if data, err := create.CombinedOutput(); err != nil {
 		t.Fatal(err, string(data))
 	}
-	if err := vm.PrepareLiveVars(ctx, dir, filepath.Dir(img)); err != nil {
+	if err := vm.PrepareARM64UEFI(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareDesktopStorage(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if format, err := vm.ARM64VarsFormat(dir); err != nil || format != "raw" {
+		t.Fatal("unexpected conversion without snapshot capability", format, err)
+	}
+	manifest := strings.Replace(virtManifest, `"graphics":true`, `"graphics":true,"memory_snapshot":true`, 1)
+	if err := os.WriteFile(filepath.Join(spec.Runtime, "manifest.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, stop := context.WithCancel(ctx)
+	stop()
+	if err := PrepareDesktopStorage(cancelled, spec); !errors.Is(err, context.Canceled) {
+		t.Fatal("ignored cancellation", err)
+	}
+	if err := PrepareDesktopStorage(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
 	native, err := NativeCommand(spec, NativeOptions{Headless: true, TBSizeMB: 32})
