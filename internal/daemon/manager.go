@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"time"
 
@@ -193,8 +194,12 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 		prior.reclaim = nil
 	}
 	m.mu.Unlock()
-	err = start.prepare(ctx, &spec, dir, warmTag, first, force)
+	err = start.prepare(ctx, m.library, &spec, dir, warmTag, first, force)
 	m.mu.Lock()
+	if errors.Is(err, errStartSpecChanged) {
+		// Drop the old stopped record so List reads the new configuration.
+		prior = nil
+	}
 	if err != nil {
 		return vm.Record{}, err
 	}
@@ -312,7 +317,23 @@ type preparedStart struct {
 	qmp                string
 }
 
-func (s *preparedStart) prepare(ctx context.Context, spec *vm.Spec, dir, warmTag string, first, force bool) error {
+var errStartSpecChanged = errors.New("启动准备期间设备配置已变化，请刷新后重新启动")
+
+func (s *preparedStart) prepare(ctx context.Context, library vm.Library, spec *vm.Spec, dir, warmTag string, first, force bool) error {
+	// Another library client may have committed a configuration change
+	// between resolving the ID and joining an in-flight disk reclaim.
+	var err error
+	s.packageLock, err = filelock.Acquire(filepath.Join(dir, ".lock"))
+	if err != nil {
+		return err
+	}
+	current, err := library.Read(spec.ID)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(current, *spec) {
+		return errStartSpecChanged
+	}
 	// Validate before writing even the owner lock into the external bundle.
 	if err := engine.Validate(*spec); err != nil {
 		return err
@@ -329,11 +350,6 @@ func (s *preparedStart) prepare(ctx context.Context, spec *vm.Spec, dir, warmTag
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return err
-	}
-	var err error
-	s.packageLock, err = filelock.Acquire(filepath.Join(dir, ".lock"))
-	if err != nil {
 		return err
 	}
 	s.owner, err = filelock.Acquire(filepath.Join(spec.Directory, ".sinapis-owner.lock"))
