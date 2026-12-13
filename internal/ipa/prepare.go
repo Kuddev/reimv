@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -102,22 +101,18 @@ func PrepareFile(ctx context.Context, src *os.File, output string, opts Options)
 		return result, err
 	}
 	plan := before.buildPlan(opts.Device, a.remove, opts.Signer != "")
-	var signed *signedTree
+	var root *os.Root
 	if opts.Signer != "" {
 		dir, err := os.MkdirTemp(filepath.Dir(output), ".ipa-sign-*")
 		if err != nil {
 			return result, err
 		}
 		defer os.RemoveAll(dir)
-		root, err := os.OpenRoot(dir)
+		root, err = os.OpenRoot(dir)
 		if err != nil {
 			return result, err
 		}
 		defer root.Close()
-		signed, err = a.sign(ctx, root, opts.Signer, before)
-		if err != nil {
-			return result, err
-		}
 	} else if len(a.remove) == 0 {
 		return result, errors.New("没有符合条件的可移除扩展，源文件未改变")
 	}
@@ -128,24 +123,18 @@ func PrepareFile(ctx context.Context, src *os.File, output string, opts Options)
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 	zw := zip.NewWriter(tmp)
-	for _, f := range a.zip.File {
-		if err := ctx.Err(); err != nil {
+	var signed *signedTree
+	buf := make([]byte, 128<<10)
+	if root != nil {
+		signed, err = a.sign(ctx, root, opts.Signer, before, zw, buf)
+		if err != nil {
 			return result, err
 		}
-		if a.removed(f.Name) || strings.HasPrefix(f.Name, a.root+"_CodeSignature/") {
-			continue
-		}
-		if signed != nil && signed.replaces(f.Name) {
-			continue
-		}
-		if err := copyMember(ctx, zw, f); err != nil {
-			return result, fmt.Errorf("%s: %w", f.Name, err)
-		}
-	}
-	if signed != nil {
-		if err := signed.write(ctx, zw); err != nil {
+		if err := signed.write(ctx, zw, buf); err != nil {
 			return result, err
 		}
+	} else if err := a.copyMembers(ctx, zw, nil, buf); err != nil {
+		return result, err
 	}
 	if err := errors.Join(zw.Close(), tmp.Sync()); err != nil {
 		return result, err
@@ -189,28 +178,17 @@ func PrepareFile(ctx context.Context, src *os.File, output string, opts Options)
 }
 
 func (a *archive) removed(name string) bool {
-	parts := strings.SplitN(strings.TrimPrefix(name, a.root), "/", 3)
-	if len(parts) != 3 || !strings.HasPrefix(name, a.root) {
+	if len(a.remove) == 0 || !strings.HasPrefix(name, a.root) {
 		return false
 	}
-	_, ok := a.remove[a.root+parts[0]+"/"+parts[1]+"/"]
+	_, rest, ok := strings.Cut(name[len(a.root):], "/")
+	if !ok {
+		return false
+	}
+	_, tail, ok := strings.Cut(rest, "/")
+	if !ok {
+		return false
+	}
+	_, ok = a.remove[name[:len(name)-len(tail)]]
 	return ok
-}
-
-func copyMember(ctx context.Context, zw *zip.Writer, f *zip.File) error {
-	h := &zip.FileHeader{Name: f.Name, Method: f.Method, Modified: f.Modified}
-	h.SetMode(f.Mode())
-	w, err := zw.CreateHeader(h)
-	if err != nil {
-		return err
-	}
-	if f.FileInfo().IsDir() {
-		return nil
-	}
-	r, err := f.Open()
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(w, contextReader{ctx, r})
-	return errors.Join(copyErr, r.Close())
 }
