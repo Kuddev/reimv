@@ -55,7 +55,7 @@ const Help = `Sinapis / 芥子 v0.1 开发预览
   sinapis ios verify-artifacts --task-dir DIR --payload FILE --restore-directory DIR [--apfs-helper EXE]
   sinapis ios prepare-guest --payload BULK.json --originals DIR --firmware-helper EXE --donor IM4P --output PAYLOAD.json [--apfs-helper EXE]
   sinapis ios health [--endpoint vsock://3:1339] [--timeout 15s]
-  sinapis ios install [--endpoint ...] [--launch] [--timeout 10m] FILE.ipa
+  sinapis ios install [--endpoint ...] [--launch] [--timings] [--timeout 10m] FILE.ipa
   sinapis ios launch [--endpoint ...] [--timeout 5m] BUNDLE_ID
   sinapis ios apps [--endpoint ...] [--filter running] [--limit 100] [--cursor ...]
   sinapis ios foreground [--endpoint ...]
@@ -180,9 +180,10 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		defaultTimeout = 5 * time.Minute
 	}
 	timeout := flags.Duration("timeout", defaultTimeout, "操作总超时")
-	var launch bool
+	var launch, timings bool
 	if command == "install" {
 		flags.BoolVar(&launch, "launch", false, "安装成功后启动应用")
+		flags.BoolVar(&timings, "timings", false, "以 JSON Lines 向标准错误输出客户端观测的各阶段耗时和总耗时")
 	}
 	if err := flags.Parse(args[2:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -212,6 +213,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return fmt.Errorf("解析 IPA 路径: %w", err)
 		}
 		request.Path = path
+		if timings {
+			return timedInstall(ctx, request, out, errOut)
+		}
 	}
 	return apiRun(ctx, "", request, out, errOut)
 }
