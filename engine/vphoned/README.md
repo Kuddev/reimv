@@ -1,4 +1,4 @@
-# iOS 客体启动计时
+# iOS 客体单应用查询与启动计时
 
 补丁对应 [vphone-cli 2.17.1](https://github.com/Lakr233/vphone-cli/tree/1316940501398ea279f960ee7d838f93885730d4)
 和该版本锁定的 [icli](https://github.com/owngoal-dev/icli/tree/bd25a1d08ce951e10ac4ee572f432550525bd353)。
@@ -14,11 +14,36 @@ git -C "$ICLI" apply "$patches/icli-launch.patch"
 git -C "$VPHONE" apply "$patches/vphone-launch.patch"
 ```
 
-正常路径只在验证安装注册时扫描一次应用目录。前后两次 PID 采样使用 RunningBoard，
-无法取得列表时沿用原方法。前台回执复用同一次启动的已验证焦点，弱匹配或超时再查。
+`apps.launch` 和 `apps.terminate` 按 bundle ID 查询 `LSApplicationProxy` 和 RunningBoard。
+已经停止的应用直接返回 `already_stopped`。仅在 RunningBoard 单点查询不可用时查运行进程，
+必要时精确匹配应用的可执行路径。三个操作都跳过安装目录枚举与签名读取。
+
+`apps.foreground` 保留上游焦点判定，包括多窗口进程检查，随后按 ID 查询名称和 PID。
+前台回执复用同一次启动的已验证焦点，弱匹配或超时再查。
 超时时保留对启动前已运行进程的检查，设备锁定和系统拒绝仍沿原错误路径返回。
 
 `apps.launch` 普通启动回执增加可选 `sinapis_timing`。三个微秒字段按客体单调时钟划分。
 `preflight_us` 到提交系统请求为止，`launch_app_us` 计系统接受请求的耗时，
 `foreground_us` 含等待前台与 PID 取证。用 `sinapisctl ios launch --timings` 查看结果。
 URL 启动不报告前台成功。原版发布包的哈希和安装准入保持不变，客体补丁只随重新构建和验证的版本生效。
+
+## 定向测试
+
+在应用补丁之前，用原始源码运行 Swift 用例。脚本在临时目录验证摘要并应用补丁，
+从结果提取要测试的函数，使用模拟系统服务、信号和时钟。可用 `--frontend` 指定 Swift 前端。
+
+```sh
+python3 engine/vphoned/tests/check.py "$ICLI" "$VPHONE"
+```
+
+使用已打补丁的 icli 副本在 macOS 上执行 Objective-C 桥接测试。
+
+```sh
+src="$ICLI/Sources/IcliSystemPrivate"
+sandbox=$(mktemp -d)
+clang -fobjc-arc -framework Foundation -I "$src/include" -I "$src" \
+  engine/vphoned/tests/target-application.m -o "$sandbox/check"
+"$sandbox/check"
+rm "$sandbox/check"
+rmdir "$sandbox"
+```

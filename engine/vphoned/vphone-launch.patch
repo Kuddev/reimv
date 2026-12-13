@@ -1,11 +1,11 @@
 --- a/VPhoneDaemon/Daemon/GuestAPI.swift
 +++ b/VPhoneDaemon/Daemon/GuestAPI.swift
-@@ -180,4 +180,43 @@
+@@ -180,4 +180,46 @@
      }
 
 +    private static func launchWithEvidence(_ id: String) throws -> [String: Any] {
 +        let start = DispatchTime.now().uptimeNanoseconds
-+        let wasRunning = try runningAppPID(id) != nil
++        var wasRunning = false
 +        var request = start
 +        var accepted = start
 +        var verified = false
@@ -13,7 +13,10 @@
 +        do {
 +            _ = try launchAppObserving(
 +                id,
-+                willRequest: { request = DispatchTime.now().uptimeNanoseconds },
++                willRequest: {
++                    wasRunning = try runningAppPID(id) != nil
++                    request = DispatchTime.now().uptimeNanoseconds
++                },
 +                accepted: { accepted = DispatchTime.now().uptimeNanoseconds },
 +                matched: { front in
 +                    verified = front["verified"] as? Bool == true && front["bundle_id"] as? String == id
@@ -44,7 +47,7 @@
 +
      static func executeCore(_ m: CoreMethod, _ params: [String: Any]) throws -> [String: Any] {
          switch m {
-@@ -238,35 +277,8 @@
+@@ -238,35 +280,8 @@
              if let url = params["url"] as? String {
                  _ = try openAppURL(url, bundleID: id)
 -            } else {
@@ -84,28 +87,28 @@
 +            return try launchWithEvidence(id)
          case .appsTerminate:
              return try killApp(string(params, "bundle_id"), force: true)
-@@ -277,14 +289,17 @@
+@@ -277,14 +292,16 @@
              let front = frontmostApp()
              let id = front["bundle_id"] as? String ?? ""
 -            let apps = try searchApps(id)["apps"] as? [[String: Any]] ?? []
-             let running = try runningApps()["apps"] as? [[String: Any]] ?? []
+-            let running = try runningApps()["apps"] as? [[String: Any]] ?? []
 -            let name =
 -                id == "com.apple.springboard"
 -                    ? "Home Screen"
 -                    : (apps.first(where: { $0["bundle_id"] as? String == id })?["name"] as? String ?? "")
-+            let app = running.first { $0["bundle_id"] as? String == id }
-+            var name = app?["name"] as? String ?? ""
-+            if id == "com.apple.springboard" {
++            let name: String
++            if id == SystemShell.bundleID {
 +                name = "Home Screen"
-+            } else if name.isEmpty && !id.isEmpty {
-+                let apps = try searchApps(id)["apps"] as? [[String: Any]] ?? []
-+                name = apps.first(where: { $0["bundle_id"] as? String == id })?["name"] as? String ?? ""
++            } else {
++                let app = try? registeredApplication(id, includeName: true)
++                name = app?["name"] as? String ?? ""
 +            }
++            let pid = (try? runningAppPID(id)) ?? 0
              return [
                  "bundle_id": id,
                  "name": name,
 -                "pid": running.first(where: { $0["bundle_id"] as? String == id })?["pid"] ?? 0,
-+                "pid": app?["pid"] ?? 0,
++                "pid": pid,
                  "verified": front["verified"] ?? false,
                  "source": front["source"] ?? "",
 --- a/VPhoneDaemon/Daemon/GuestAPICoreMethods.swift
