@@ -99,13 +99,19 @@ func (c *Client) openSession(ctx context.Context) (*grpc.ClientConn, string, err
 	if err != nil {
 		return nil, "", err
 	}
+	// Resolve the per-user pipe name once for this transport, including
+	// retries while a newly launched daemon starts listening.
+	path, err := address(root)
+	if err != nil {
+		return nil, "", err
+	}
 	// The endpoint is a local socket or named pipe. A just-spawned daemon
 	// normally starts listening long before gRPC's default one-second retry.
 	retry := backoff.DefaultConfig
 	retry.BaseDelay = 15 * time.Millisecond
 	conn, err := grpc.NewClient("passthrough:///sinapis",
 		grpc.WithTransportCredentials(localCredentials{}),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return dial(ctx, root) }),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return dialLocal(ctx, path) }),
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: retry, MinConnectTimeout: 8 * time.Second}),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(16<<20)))
 	if err != nil {
