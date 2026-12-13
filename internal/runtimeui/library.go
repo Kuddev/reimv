@@ -80,16 +80,8 @@ func (b *Backend) Load(ctx context.Context) (uiapi.Snapshot, error) {
 		return uiapi.Snapshot{}, err
 	}
 	environment := uiapi.Environment{OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU()}
-	if report := host.Inspect(); len(report.Checks) > 0 {
-		for _, check := range report.Checks {
-			if check.Resource == "memory" {
-				environment.MemoryGiB = check.Bytes >> 30
-			}
-			if check.Resource == "disk" {
-				environment.FreeDiskGiB = check.Bytes >> 30
-			}
-		}
-	}
+	memory, free := host.Capacity(options.DataDir)
+	environment.MemoryGiB, environment.FreeDiskGiB = memory>>30, free>>30
 	snapshot := uiapi.Snapshot{Revision: revision, Systems: systemRoutes(), Tasks: tasks, Environment: environment}
 	registeredDirs := make(map[string]struct{}, len(records))
 	snapshots, _ := controller.(snapshotController)
