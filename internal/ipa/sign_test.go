@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -116,5 +117,39 @@ func TestPrepareFilePinnedSource(t *testing.T) {
 	}
 	if n, err := f.Seek(0, io.SeekCurrent); n != 7 || err != nil {
 		t.Fatal(n, err)
+	}
+}
+
+func TestPrivateInstallArchive(t *testing.T) {
+	signer, src := os.Getenv("SINAPIS_TEST_RCODESIGN"), os.Getenv("SINAPIS_TEST_SIGN_IPA")
+	if signer == "" || src == "" {
+		t.Skip("requires rcodesign and a development IPA")
+	}
+	f, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	a, err := PrepareForInstall(t.Context(), f, Options{Signer: signer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	dir := a.privateDir
+	if dir == "" || a.Prepared.Output != "" || !a.App.CodeSigned || !a.Prepared.AdHocSigned {
+		t.Fatal(a.Prepared, a.App)
+	}
+	info, err := Read(a, a.App.Bytes)
+	if err != nil || info.BundleID != a.App.BundleID || !info.CodeSigned {
+		t.Fatal(info, err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ReadAt(make([]byte, 1), 0); !errors.Is(err, os.ErrClosed) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("private archive still present", err)
 	}
 }

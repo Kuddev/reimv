@@ -68,6 +68,23 @@ func BenchmarkLargeIPA(b *testing.B) {
 			}
 		}
 	})
+	b.Run("InstallResign", func(b *testing.B) {
+		f, err := os.Open(input)
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer f.Close()
+		b.ReportAllocs()
+		for b.Loop() {
+			dst, err := PrepareForInstall(b.Context(), f, Options{Signer: signer})
+			if err != nil {
+				b.Fatal(err)
+			}
+			if err := dst.Close(); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 	b.Run("Resign", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
