@@ -55,6 +55,7 @@ type Model struct {
 	canvas                     *gfx.Canvas
 	operationStarted           time.Duration
 	dockDevices                []int
+	dockCount, deviceHint      int
 	deviceView                 deviceView
 	observing                  bool
 	miniGraphs                 map[badgeKey]*miniGraph
