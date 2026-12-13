@@ -96,11 +96,11 @@ func (s *displayStream) sendInputs(ctx context.Context, session uiapi.DisplaySes
 		if !ok {
 			return ctx.Err()
 		}
-		if motion(input) {
+		if input.move {
 			moveAt = time.Now().Add(design.DeviceInputInterval)
 		}
 		inputCtx, cancel := context.WithTimeout(ctx, timeout)
-		err := session.Send(inputCtx, input)
+		err := session.Send(inputCtx, input.DisplayInput)
 		cancel()
 		if err != nil {
 			return err
