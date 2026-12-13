@@ -200,7 +200,14 @@ func (c *Client) Health(ctx context.Context) (json.RawMessage, error) {
 }
 
 func (c *Client) Upload(ctx context.Context, guestPath string, r io.Reader, size int64) error {
-	_, err := c.request(ctx, http.MethodPut, "/v1/files/content?"+url.Values{"path": {guestPath}}.Encode(), "application/octet-stream", r, size)
+	// The local bridge can buffer the tail of the upload well before
+	// the guest drains it and acknowledges the final disk write.
+	uploader := c
+	if c.transport != nil && c.transport.ResponseHeaderTimeout < maxOperationTimeout {
+		uploader = c.withHeaderTimeout(maxOperationTimeout)
+		defer uploader.Close()
+	}
+	_, err := uploader.request(ctx, http.MethodPut, "/v1/files/content?"+url.Values{"path": {guestPath}}.Encode(), "application/octet-stream", r, size)
 	return err
 }
 

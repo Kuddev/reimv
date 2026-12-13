@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -247,6 +249,37 @@ func TestRPCRejectionRequiresMatchingEnvelope(t *testing.T) {
 		var rejection *RPCRejection
 		if err == nil || errors.As(err, &rejection) != tc.rejected || tc.rejected && (rejection.Code != "MIInstallerBusy" || rejection.Method != "apps.install") {
 			t.Fatal(tc.body, err)
+		}
+	}
+}
+
+func TestUploadWaitsForGuestWriteAfterBridgeFlush(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			return
+		}
+		select {
+		case <-time.After(30 * time.Millisecond):
+			io.WriteString(w, `{"ok":true}`)
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	client, err := New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	client.transport.ResponseHeaderTimeout = time.Millisecond
+	for _, d := range []time.Duration{time.Second, 5 * time.Millisecond} {
+		ctx, cancel := context.WithTimeout(t.Context(), d)
+		err := client.Upload(ctx, "/tmp/test.ipa", strings.NewReader("ipa"), 3)
+		cancel()
+		if d == time.Second && err != nil || d < time.Second && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(d, err)
+		}
+		if client.transport.ResponseHeaderTimeout != time.Millisecond {
+			t.Fatal("guest control timeout changed")
 		}
 	}
 }
