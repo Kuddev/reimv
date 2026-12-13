@@ -124,7 +124,7 @@ func TestVphonedLiveScreen(t *testing.T) {
 			return
 		}
 		n := calls.Add(1)
-		if n == 4 && msg.Method == "device.info" {
+		if (n == 4 || n == 6) && msg.Method == "device.info" {
 			fmt.Fprint(w, `{"result":{"screen_width":393,"screen_height":852}}`)
 			return
 		}
@@ -133,13 +133,20 @@ func TestVphonedLiveScreen(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
+		if n >= 5 {
+			w.WriteHeader(http.StatusBadRequest)
+		}
 		switch n {
 		case 1:
 			fmt.Fprint(w, `{"result":{"width":393,"height":852}}`)
 		case 2:
 			fmt.Fprint(w, `{"result":{"width":852,"height":393}}`)
-		case 3:
+		case 3, 5:
 			fmt.Fprintf(w, `{"id":%d,"error":{"code":"not_found"}}`, msg.ID)
+		case 7:
+			fmt.Fprintf(w, `{"id":%d,"error":{"code":"not_found"}}`, msg.ID+1)
+		case 8:
+			fmt.Fprintf(w, `{"id":%d,"result":{"width":11,"height":22}}`, msg.ID)
 		default:
 			fmt.Fprintf(w, `{"id":%d,"error":{"code":"unavailable"}}`, msg.ID)
 		}
@@ -151,12 +158,14 @@ func TestVphonedLiveScreen(t *testing.T) {
 	}
 	defer client.Close()
 	c := VphonedControl{client}
-	for _, w := range []int{393, 852, 393} {
+	for _, w := range []int{393, 852, 393, 393} {
 		if got, err := c.Resolution(t.Context()); err != nil || got.Width != w {
 			t.Fatal(got, err)
 		}
 	}
-	if _, err := c.Resolution(t.Context()); err == nil || calls.Load() != 5 {
-		t.Fatal(calls.Load(), err)
+	for n := int32(7); n <= 9; n++ {
+		if _, err := c.Resolution(t.Context()); err == nil || calls.Load() != n {
+			t.Fatal(calls.Load(), err)
+		}
 	}
 }
