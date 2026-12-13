@@ -108,7 +108,7 @@ func installFile(ctx context.Context, client Guest, device *ipa.Device, f *os.Fi
 	if !result.App.CodeSigned {
 		return preflightFailure(ipa.ErrUnsigned)
 	}
-	result.Warning, err = checkCompatibility(ctx, client, &result.App, device)
+	result.Warning, err = checkCompatibility(ctx, client, &result.App, device, notify)
 	if err != nil {
 		if device.Version != "" {
 			return preflightFailure(err)
@@ -155,7 +155,10 @@ func installFile(ctx context.Context, client Guest, device *ipa.Device, f *os.Fi
 	if err != nil {
 		return result, fmt.Errorf("应用已安装，但启动失败：%w", err)
 	}
-	launched, err := guest.ConfirmLaunch(ctx, client.RPC, result.App.BundleID, data)
+	launched, err := guest.ConfirmLaunch(ctx, func(ctx context.Context, method string, params any) (json.RawMessage, error) {
+		notify("核实应用前台状态", -1)
+		return client.RPC(ctx, method, params)
+	}, result.App.BundleID, data)
 	result.GuestLaunch = launched
 	result.PID, result.FrontmostVerified = launched.PID, launched.FrontmostVerified
 	result.warn(launched.Warning)
@@ -186,6 +189,10 @@ func (r *progressReader) Read(p []byte) (int, error) {
 	if n > 0 && r.total > 0 && (time.Since(r.last) >= 100*time.Millisecond || r.read == r.total) {
 		r.last = time.Now()
 		r.update("上传 IPA", float32(r.read)/float32(r.total))
+		if r.read == r.total {
+			// HTTP can still be flushing buffered bytes after the last file read.
+			r.update("等待客体确认 IPA 写入", -1)
+		}
 	}
 	return n, err
 }

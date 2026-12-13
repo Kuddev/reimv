@@ -77,16 +77,18 @@ func TestInstallRetryBounds(t *testing.T) {
 			t.Fatal(tc, result, err, g.installs)
 		}
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	g = &retryGuest{failures: []error{busy}}
-	_, err = Install(ctx, g, src, false, func(stage string, _ float32) {
-		if strings.Contains(stage, "等待") {
-			cancel()
+	for stage, attempts := range map[string]int{"等待客体确认 IPA 写入": 0, "等待 iOS 安装服务空闲": 1} {
+		ctx, cancel := context.WithCancel(t.Context())
+		g = &retryGuest{failures: []error{busy}}
+		_, err = Install(ctx, g, src, false, func(current string, _ float32) {
+			if current == stage {
+				cancel()
+			}
+		})
+		cancel()
+		if !errors.Is(err, context.Canceled) || g.installs != attempts {
+			t.Fatal(stage, err, g.installs)
 		}
-	})
-	if !errors.Is(err, context.Canceled) || g.installs != 1 {
-		t.Fatal(err, g.installs)
 	}
 }
 

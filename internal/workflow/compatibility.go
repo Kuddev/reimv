@@ -33,7 +33,7 @@ func resolveDevice(ctx context.Context, client Guest, device *ipa.Device) error 
 
 // Check the running guest once, even when only an embedded library has
 // a deployment target. Do not compare watchOS requirements with iOS.
-func checkCompatibility(ctx context.Context, client Guest, app *ipa.Info, device *ipa.Device) (string, error) {
+func checkCompatibility(ctx context.Context, client Guest, app *ipa.Info, device *ipa.Device, notify Update) (string, error) {
 	for _, b := range app.Binaries {
 		if b.Watch {
 			continue
@@ -44,6 +44,9 @@ func checkCompatibility(ctx context.Context, client Guest, app *ipa.Info, device
 		}
 		if !needDevice {
 			continue
+		}
+		if device.Version == "" {
+			notify("核对客体版本和设备能力", -1)
 		}
 		if err := resolveDevice(ctx, client, device); err != nil {
 			return "", err

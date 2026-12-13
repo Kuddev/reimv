@@ -36,11 +36,14 @@ func InstallWithFallback(ctx context.Context, client Guest, path string, launch 
 	if result.FallbackReason == "" {
 		return result, first
 	}
-	if update != nil {
-		update("按目标设备重新签名", -1, result.App.BundleID, result.App.Bytes)
+	if update != nil && device.Version == "" {
+		update("核对客体版本和设备能力", -1, result.App.BundleID, result.App.Bytes)
 	}
 	if err := resolveDevice(ctx, client, &device); err != nil {
 		return result, errors.Join(first, err)
+	}
+	if update != nil {
+		update("按目标设备重新签名", -1, result.App.BundleID, result.App.Bytes)
 	}
 	opts.Device = device
 	dir, err := os.MkdirTemp("", "sinapis-install-")

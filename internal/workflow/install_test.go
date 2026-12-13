@@ -125,7 +125,17 @@ func TestInstallProtocolAndFailures(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer client.Close()
-			result, err := Install(context.Background(), client, path, true, nil)
+			var stages []string
+			result, err := Install(context.Background(), client, path, true, func(stage string, _ float32) {
+				if len(stages) == 0 || stages[len(stages)-1] != stage {
+					stages = append(stages, stage)
+				}
+			})
+			if tc.fail == "pending" && !reflect.DeepEqual(stages, []string{
+				"检查 IPA", "核对客体版本和设备能力", "上传 IPA", "等待客体确认 IPA 写入", "在 iOS 客体中安装", "启动应用", "核实应用前台状态",
+			}) {
+				t.Fatalf("deployment stages: %v", stages)
+			}
 			if tc.fail == "pending" && (!result.FrontmostVerified || result.PID != 42) {
 				t.Fatalf("lost verified foreground observation: %+v", result)
 			}
