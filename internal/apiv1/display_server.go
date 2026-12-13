@@ -58,6 +58,41 @@ func (v deviceService) Display(stream grpc.BidiStreamingServer[pb.DisplayClientM
 	return v.s.display(stream)
 }
 
+// An active native display needs one live process record. Preserve snapshot
+// lookup for inactive devices, separate display backends and other runtimes.
+func (s *Server) displayTarget(ctx context.Context, id string) (uiapi.DisplayBackend, *uiapi.Device, error) {
+	if source, ok := s.Backend.(interface {
+		ResolveDisplayBackend(context.Context) (uiapi.DisplayBackend, error)
+	}); ok && s.DisplayBackend == nil {
+		resolved, err := source.ResolveDisplayBackend(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if live, ok := resolved.(interface{ ActiveDisplayDevice(string) *uiapi.Device }); ok {
+			if device := live.ActiveDisplayDevice(id); device != nil {
+				return resolved, device, nil
+			}
+		}
+	}
+	backend := s.DisplayBackend
+	if backend == nil {
+		backend, _ = s.Backend.(uiapi.DisplayBackend)
+	}
+	if backend == nil {
+		return nil, nil, nil
+	}
+	snapshot, err := s.Backend.Load(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range snapshot.Devices {
+		if snapshot.Devices[i].ID == id {
+			return backend, &snapshot.Devices[i], nil
+		}
+	}
+	return backend, nil, nil
+}
+
 func (s *Server) display(stream grpc.BidiStreamingServer[pb.DisplayClientMessage, pb.DisplayServerMessage]) (result error) {
 	ctx, stopReader := context.WithCancel(stream.Context())
 	defer stopReader()
@@ -72,25 +107,14 @@ func (s *Server) display(stream grpc.BidiStreamingServer[pb.DisplayClientMessage
 	if open == nil || !vm.ValidID(open.Id) || open.Display > 15 || open.Fps > 240 || (open.Scale != 1 && open.Scale != 2 && open.Scale != 4) {
 		return status.Error(codes.InvalidArgument, "first display message must contain a valid open request")
 	}
-	backend := s.DisplayBackend
-	if backend == nil {
-		backend, _ = s.Backend.(uiapi.DisplayBackend)
+	backend, device, err := s.displayTarget(ctx, open.Id)
+	if err != nil {
+		return status.Error(codes.Unavailable, "cannot load display capabilities")
 	}
 	if backend == nil {
 		return status.Error(codes.Unimplemented, "native display backend unavailable")
 	}
-	snapshot, err := s.Backend.Load(ctx)
-	if err != nil {
-		return status.Error(codes.Unavailable, "cannot load display capabilities")
-	}
-	var device *uiapi.Device
-	for index := range snapshot.Devices {
-		if snapshot.Devices[index].ID == open.Id {
-			device = &snapshot.Devices[index]
-			break
-		}
-	}
-	if device == nil {
+	if device == nil || device.ID != open.Id {
 		return status.Error(codes.NotFound, "device not found")
 	}
 	if open.Fps == 0 && device.DisplayHz > 0 {

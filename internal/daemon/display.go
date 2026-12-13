@@ -14,6 +14,23 @@ import (
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
+// ActiveDisplayDevice returns the fields needed for display admission. The
+// active process owns the launch spec. OpenDisplay rechecks the VM and QMP.
+func (m *Manager) ActiveDisplayDevice(id string) *uiapi.Device {
+	m.mu.Lock()
+	p := m.active[id]
+	if p == nil || p.record.Engine != uiapi.NativeIOSEngine {
+		m.mu.Unlock()
+		return nil
+	}
+	r := p.record
+	m.mu.Unlock()
+	return &uiapi.Device{
+		ID: r.ID, State: r.State, DisplayHz: engine.DisplayHz(r.DisplayHz),
+		Capabilities: engine.Capabilities(r.Engine, r.Runtime),
+	}
+}
+
 func (m *Manager) OpenDisplay(ctx context.Context, r uiapi.DisplayRequest) (uiapi.DisplaySession, error) {
 	spec, err := m.library.Read(r.ID)
 	if err != nil {
