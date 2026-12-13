@@ -466,6 +466,8 @@ func (s *Conn) write(b []byte, owned *wireFrame) (int, error) {
 	defer s.writeMu.Unlock()
 	m := s.mux
 	written := 0
+	var nextRequest time.Time
+	var backoff time.Duration
 	for len(b) > 0 {
 		m.mu.Lock()
 		if s.err != nil {
@@ -504,11 +506,27 @@ func (s *Conn) write(b []byte, owned *wireFrame) (int, error) {
 			}
 			b = b[n:]
 			written += n
+			nextRequest, backoff = time.Time{}, 0
 			continue
 		}
 		deadline := s.writeDeadline
 		ask := !s.creditAsked
-		s.creditAsked = true
+		// An immediate zero-credit reply must not provoke a tight request
+		// loop. Unsolicited credit still wakes the writer without delay.
+		var retry bool
+		if ask {
+			now := time.Now()
+			if now.Before(nextRequest) {
+				ask = false
+				if deadline.IsZero() || nextRequest.Before(deadline) {
+					deadline, retry = nextRequest, true
+				}
+			} else {
+				s.creditAsked = true
+				backoff = min(4*time.Millisecond, max(time.Millisecond, 2*backoff))
+				nextRequest = now.Add(backoff)
+			}
+		}
 		p := s.packet(creditRequest)
 		m.mu.Unlock()
 		if ask {
@@ -516,7 +534,7 @@ func (s *Conn) write(b []byte, owned *wireFrame) (int, error) {
 				return written, err
 			}
 		}
-		if err := s.writeWait.wait(deadline); err != nil {
+		if err := s.writeWait.wait(deadline); err != nil && !retry {
 			return written, err
 		}
 	}

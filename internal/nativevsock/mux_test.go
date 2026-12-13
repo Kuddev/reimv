@@ -8,6 +8,7 @@ import (
 	"net"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 )
 
@@ -394,5 +395,100 @@ func TestUploadDeadlineAtZeroCredit(t *testing.T) {
 	var e net.Error
 	if n != 0 || !errors.As(err, &e) || !e.Timeout() {
 		t.Fatal(n, err)
+	}
+}
+
+// A busy guest can answer every request before its disk writer returns
+// any credit. Model a 50 us round trip and a stalled 50 ms write.
+func TestCreditRequestsDuringGuestStall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, peer, c, p := testPair(t, 0)
+		start := time.Now()
+		done := make(chan error, 1)
+		go func() {
+			_, err := c.Write([]byte("ok"))
+			done <- err
+		}()
+		p.op = creditUpdate
+		var asks int
+		for {
+			f, err := readPacket(peer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.op == data {
+				if string(f.payload) != "ok" || time.Since(start) < 50*time.Millisecond {
+					t.Fatal("data before credit")
+				}
+				break
+			}
+			if f.op != creditRequest {
+				t.Fatal("unexpected op", f.op)
+			}
+			asks++
+			time.Sleep(50 * time.Microsecond)
+			if time.Since(start) >= 50*time.Millisecond {
+				p.alloc = 2
+			}
+			if err := writePacket(peer, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("requests=%d stall=%v", asks, time.Since(start))
+		if asks > 16 || time.Since(start) > 54*time.Millisecond {
+			t.Fatal("unbounded requests or slow recovery")
+		}
+	})
+}
+
+func TestCreditBackoffWakesOnUpdateOrDeadline(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			_, peer, c, reply := testPair(t, 0)
+			start := time.Now()
+			done := make(chan error, 1)
+			go func() {
+				_, err := c.Write([]byte("ok"))
+				done <- err
+			}()
+			ask, err := readPacket(peer)
+			if err != nil || ask.op != creditRequest {
+				t.Fatal(ask.op, err)
+			}
+			reply.op = creditUpdate
+			if err := writePacket(peer, reply); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			const delay = 250 * time.Microsecond
+			if timeout {
+				if err := c.SetWriteDeadline(start.Add(delay)); err != nil {
+					t.Fatal(err)
+				}
+				var e net.Error
+				if err := <-done; !errors.As(err, &e) || !e.Timeout() {
+					t.Fatal(err)
+				}
+			} else {
+				time.Sleep(delay)
+				reply.alloc = 2
+				if err := writePacket(peer, reply); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				f, err := readPacket(peer)
+				if err != nil || f.op != data || string(f.payload) != "ok" {
+					t.Fatal(f.op, err)
+				}
+			}
+			if elapsed := time.Since(start); elapsed != delay {
+				t.Fatal("credit wake delayed", elapsed)
+			}
+		})
 	}
 }
