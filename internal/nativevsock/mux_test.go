@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -328,5 +329,70 @@ func BenchmarkSmallRPCReceive(b *testing.B) {
 		if err := m.receive(p); err != nil || s.used != len(p.payload) {
 			b.Fatal("receive failed", err)
 		}
+	}
+}
+
+func TestUploadQueuesIndependentFrames(t *testing.T) {
+	_, peer, c, _ := testPair(t, windowSize)
+	buf := make([]byte, 3*maxPayload+11)
+	for i := range buf {
+		buf[i] = byte(i/maxPayload + 1)
+	}
+	want := bytes.Clone(buf[:len(buf)-2])
+	src := bytes.NewReader(buf)
+	n, err := io.Copy(c, io.LimitReader(src, int64(len(want))))
+	if err != nil || n != int64(len(want)) || src.Len() != 2 {
+		t.Fatal(n, err, src.Len())
+	}
+	clear(buf)
+	for len(want) > 0 {
+		p, err := readPacket(peer)
+		size := min(len(want), maxPayload)
+		if err != nil || p.op != data || !bytes.Equal(p.payload, want[:size]) {
+			t.Fatalf("queued size=%d want=%d err=%v", len(p.payload), size, err)
+		}
+		want = want[size:]
+	}
+}
+
+func TestUploadCreditSplitAndReadError(t *testing.T) {
+	_, peer, c, reply := testPair(t, 7)
+	want := []byte("split on seven")
+	done := make(chan error, 1)
+	go func() {
+		r := io.MultiReader(bytes.NewReader(want), iotest.ErrReader(io.ErrUnexpectedEOF))
+		n, err := io.Copy(c, io.LimitReader(r, maxPayload))
+		if n != int64(len(want)) {
+			err = io.ErrShortWrite
+		}
+		done <- err
+	}()
+	for i := 0; i < len(want); i += 7 {
+		p, err := readPacket(peer)
+		if err != nil || p.op != data || !bytes.Equal(p.payload, want[i:i+7]) {
+			t.Fatal(i, err, p.op, len(p.payload))
+		}
+		if i == 0 {
+			if ask, err := readPacket(peer); err != nil || ask.op != creditRequest {
+				t.Fatal(ask.op, err)
+			}
+			reply.op, reply.forwarded = creditUpdate, 7
+			if err := writePacket(peer, reply); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := <-done; !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal(err)
+	}
+}
+
+func TestUploadDeadlineAtZeroCredit(t *testing.T) {
+	_, _, c, _ := testPair(t, 0)
+	c.SetWriteDeadline(time.Now().Add(10 * time.Millisecond))
+	n, err := io.Copy(c, io.LimitReader(bytes.NewReader(make([]byte, maxPayload)), maxPayload))
+	var e net.Error
+	if n != 0 || !errors.As(err, &e) || !e.Timeout() {
+		t.Fatal(n, err)
 	}
 }

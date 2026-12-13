@@ -408,6 +408,60 @@ func (s *Conn) Read(b []byte) (int, error) {
 }
 
 func (s *Conn) Write(b []byte) (int, error) {
+	return s.write(b, nil)
+}
+
+// ReadFrom lets net/http stream a fixed-length PUT straight into owned
+// frames. Preserve short reads so an interactive peer never waits for a
+// full frame. Small and unbounded streams retain the usual io.Copy path.
+func (s *Conn) ReadFrom(r io.Reader) (int64, error) {
+	src, ok := r.(*io.LimitedReader)
+	if !ok || src.N < maxPayload {
+		return io.Copy(struct{ io.Writer }{s}, r)
+	}
+	var written int64
+	for empty := 0; src.N > 0; {
+		frame := outputPool.Get().(*wireFrame)
+		size := int(min(src.N, maxPayload))
+		n, err := src.Read(frame[headerSize : headerSize+size])
+		if n < 0 || n > size {
+			outputPool.Put(frame)
+			return written, errors.New("invalid vsock upload read count")
+		}
+		if n > 0 {
+			empty = 0
+			nw, writeErr := s.write(frame[headerSize:headerSize+n], frame)
+			written += int64(nw)
+			if writeErr != nil {
+				return written, writeErr
+			}
+		} else {
+			outputPool.Put(frame)
+			empty++
+			if empty >= 100 && err == nil {
+				return written, io.ErrNoProgress
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return written, err
+		}
+	}
+	return written, nil
+}
+
+// A supplied frame belongs to this call until the entire read can be
+// queued as-is. Narrow peer credits still split it into independent frames.
+func (s *Conn) write(b []byte, owned *wireFrame) (int, error) {
+	if owned != nil {
+		defer func() {
+			if owned != nil {
+				outputPool.Put(owned)
+			}
+		}()
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	m := s.mux
@@ -433,11 +487,16 @@ func (s *Conn) Write(b []byte) (int, error) {
 			available = s.peerAllocation - outstanding
 		}
 		if available > 0 {
-			n := min(len(b), maxPayload, int(available))
+			n := min(len(b), int(min(available, maxPayload)))
 			p := s.packet(data)
-			p.owned = outputPool.Get().(*wireFrame)
-			p.payload = p.owned[headerSize : headerSize+n]
-			copy(p.payload, b[:n])
+			if owned != nil && written == 0 && n == len(b) {
+				p.owned, p.payload = owned, b
+				owned = nil
+			} else {
+				p.owned = outputPool.Get().(*wireFrame)
+				p.payload = p.owned[headerSize : headerSize+n]
+				copy(p.payload, b[:n])
+			}
 			s.sent += uint32(n)
 			m.mu.Unlock()
 			if err := m.send(p); err != nil {
