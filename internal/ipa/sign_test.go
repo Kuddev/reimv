@@ -55,7 +55,7 @@ func TestAdHocPageAndResourceDigests(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return checkCodeHashes(t.Context(), io.NewSectionReader(bytes.NewReader(code), 0, int64(len(code))), directory, map[int][]byte{3: seal[:]})
+		return checkCodeHashes(t.Context(), io.NewSectionReader(bytes.NewReader(code), 0, int64(len(code))), directory, map[int][]byte{3: seal[:]}, make([]byte, 128<<10))
 	}
 	if err := check(); err != nil {
 		t.Fatal(err)
@@ -151,5 +151,35 @@ func TestPrivateInstallArchive(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("private archive still present", err)
+	}
+}
+
+func TestCodePageBatches(t *testing.T) {
+	const pages = 65
+	code := make([]byte, (pages-1)*4096+17)
+	cd := make([]byte, 44+pages*sha256.Size)
+	binary.BigEndian.PutUint32(cd[16:], 44)
+	binary.BigEndian.PutUint32(cd[28:], pages)
+	binary.BigEndian.PutUint32(cd[32:], uint32(len(code)))
+	cd[39] = 12
+	for i := range pages {
+		code[i*4096] = byte(i)
+		h := sha256.Sum256(code[i*4096 : min((i+1)*4096, len(code))])
+		copy(cd[44+i*sha256.Size:], h[:])
+	}
+	check := func() error {
+		src := &countedIPA{ReaderAt: bytes.NewReader(code)}
+		err := checkCodeHashes(t.Context(), io.NewSectionReader(src, 0, int64(len(code))), cd, nil, make([]byte, 128<<10))
+		if src.reads != 3 {
+			t.Fatalf("reads=%d", src.reads)
+		}
+		return err
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	code[len(code)-1] ^= 1
+	if err := check(); err == nil || !strings.Contains(err.Error(), "64") {
+		t.Fatal(err)
 	}
 }

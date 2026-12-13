@@ -3,12 +3,17 @@ package ipa
 import (
 	"archive/zip"
 	"compress/flate"
+	"encoding/binary"
 	"io"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Kuddev/sinapis/internal/testfixture"
+	"howett.net/plist"
 )
 
 // Add incompressible media to a real development app without holding the
@@ -99,4 +104,71 @@ func BenchmarkLargeIPA(b *testing.B) {
 			b.StartTimer()
 		}
 	})
+}
+
+type countedIPA struct {
+	io.ReaderAt
+	reads int
+}
+
+func (r *countedIPA) ReadAt(p []byte, off int64) (int, error) {
+	r.reads++
+	return r.ReaderAt.ReadAt(p, off)
+}
+
+// Exercise large executable reads and bundle discovery independently of a
+// local signer. Static asset contents must not enter preflight.
+func BenchmarkInspectGame(b *testing.B) {
+	for _, method := range []uint16{zip.Store, zip.Deflate} {
+		name := "Store"
+		if method == zip.Deflate {
+			name = "Deflate"
+		}
+		b.Run(name, func(b *testing.B) {
+			f, err := os.CreateTemp(b.TempDir(), "*.ipa")
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer f.Close()
+			z := zip.NewWriter(f)
+			z.RegisterCompressor(zip.Deflate, func(dst io.Writer) (io.WriteCloser, error) { return flate.NewWriter(dst, flate.BestSpeed) })
+			write := func(name string, payload []byte) {
+				w, err := z.CreateHeader(&zip.FileHeader{Name: appRoot + name, Method: method})
+				if err != nil {
+					b.Fatal(err)
+				}
+				if _, err := w.Write(payload); err != nil {
+					b.Fatal(err)
+				}
+			}
+			write("Info.plist", testfixture.Plist(b, testfixture.Metadata(), plist.BinaryFormat))
+			const length = 8 << 20
+			code := make([]byte, length)
+			copy(code, testfixture.MachO(false))
+			rand.NewChaCha8([32]byte{}).Read(code[96:])
+			binary.LittleEndian.PutUint32(code[88:], length-64)
+			clear(code[length-64:])
+			binary.BigEndian.PutUint32(code[length-64:], 0xfade0cc0)
+			binary.BigEndian.PutUint32(code[length-60:], 64)
+			write("Example", code)
+			for i := range 4096 {
+				write("Assets/levels/"+strconv.Itoa(i)+".bin", nil)
+			}
+			if err := z.Close(); err != nil {
+				b.Fatal(err)
+			}
+			end, err := f.Seek(0, io.SeekEnd)
+			if err != nil {
+				b.Fatal(err)
+			}
+			src := &countedIPA{ReaderAt: f}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := Read(src, end); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(src.reads)/float64(b.N), "reads/op")
+		})
+	}
 }

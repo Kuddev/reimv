@@ -52,17 +52,36 @@ func (s *memberStream) Write(p []byte) (int, error) {
 	return n, err
 }
 
+func (s *memberStream) input(r io.Reader) io.Reader {
+	var src io.Reader = contextReader{s.ctx, r}
+	if s.dst != nil {
+		src = io.TeeReader(src, s)
+	}
+	return src
+}
+
+func (s *memberStream) buffer(r io.Reader) *bufio.Reader {
+	if s.raw == nil {
+		s.raw = bufio.NewReaderSize(r, 128<<10)
+	} else {
+		s.raw.Reset(r)
+	}
+	return s.raw
+}
+
 func (s *memberStream) store(r io.Reader) io.ReadCloser {
-	return io.NopCloser(io.TeeReader(contextReader{s.ctx, r}, s))
+	src := s.input(r)
+	if s.dst == nil {
+		src = s.buffer(src)
+	}
+	return io.NopCloser(src)
 }
 
 func (s *memberStream) deflate(r io.Reader) io.ReadCloser {
-	src := io.TeeReader(contextReader{s.ctx, r}, s)
+	s.buffer(s.input(r))
 	if s.inflater == nil {
-		s.raw = bufio.NewReaderSize(src, 128<<10)
 		s.inflater = flate.NewReader(s.raw)
 	} else {
-		s.raw.Reset(src)
 		// NewReader guarantees Resetter support with a nil dictionary.
 		s.inflater.(flate.Resetter).Reset(s.raw, nil)
 	}

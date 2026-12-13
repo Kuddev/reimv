@@ -219,7 +219,7 @@ func (dst *InstallArchive) build(ctx context.Context, src *os.File, opts Options
 		return err
 	}
 	if signed != nil {
-		if err := signed.verify(ctx, info, outputArchive); err != nil {
+		if err := signed.verify(ctx, info, outputArchive, buf); err != nil {
 			return err
 		}
 	}
