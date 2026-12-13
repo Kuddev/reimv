@@ -159,6 +159,7 @@ func createSnapshot(ctx context.Context, vmDir, name string, opts SnapshotOption
 		// Use relative backing path "Disk.img" with cmd.Dir = absDir so the VM
 		// bundle remains movable on both Windows and Linux.
 		cmd := exec.CommandContext(ctx, qemuImg, "create", "-f", "qcow2", "-F", "raw", "-b", "Disk.img", "Disk.qcow2")
+		hideProcessWindow(cmd)
 		cmd.Dir = absDir
 		out, err := cmd.CombinedOutput()
 		if err != nil {

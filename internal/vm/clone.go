@@ -435,6 +435,7 @@ func validateCloneParent(ctx context.Context, img, stage string, base DiskBase) 
 
 func createCloneLeaf(ctx context.Context, img, stage, parentImage string) error {
 	cmd := exec.CommandContext(ctx, img, "create", "-f", "qcow2", "-F", "qcow2", "-b", parentImage, "Disk.qcow2")
+	hideProcessWindow(cmd)
 	cmd.Dir = stage
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("创建克隆独立写层失败：%w (%s)", err, strings.TrimSpace(string(out)))
