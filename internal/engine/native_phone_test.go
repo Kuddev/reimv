@@ -36,6 +36,7 @@ func TestNativeCommandTranslationSettings(t *testing.T) {
 		"VPHONE_FAST_CNT":         {"1", "0"},
 		"VPHONE_RET_PREFETCH":     {"2", "0"},
 		"QEMU_TLB_UNSYNCED":       {"2", "0"},
+		"SINAPIS_TCG_NEON":        {"1", "0"},
 	}
 	for _, override := range []bool{false, true} {
 		name := "pinned defaults"
@@ -261,5 +262,32 @@ func TestCoreCannotClaimGraphicIOS(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(cmd.Args, " "), "memory-backend") {
 		t.Fatal("headless core requested unimplemented shared graphics RAM")
+	}
+}
+
+func TestWindowsShaderCacheEnv(t *testing.T) {
+	vmDir := filepath.Join(t.TempDir(), "iphone16")
+	shaderDir := filepath.Join(vmDir, "cache", "shaders")
+	dxvkDir := filepath.Join(vmDir, "cache", "dxvk")
+	env := shaderCacheEnv(vmDir, "windows", func(key string) string {
+		if key == "AMD_VK_PIPELINE_CACHE_PATH" {
+			return "C:\\custom-amd"
+		}
+		return ""
+	})
+	for _, want := range []string{
+		"DXVK_STATE_CACHE_PATH=" + dxvkDir,
+		"VK_ICD_CACHE_DIR=" + shaderDir,
+		"__GL_SHADER_DISK_CACHE_PATH=" + shaderDir,
+		"__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1",
+	} {
+		if !slices.Contains(env, want) {
+			t.Errorf("windows shaderCacheEnv missing %s: %v", want, env)
+		}
+	}
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "AMD_VK_PIPELINE_CACHE_PATH=") {
+			t.Errorf("windows shaderCacheEnv overrode caller AMD_VK_PIPELINE_CACHE_PATH: %v", env)
+		}
 	}
 }
