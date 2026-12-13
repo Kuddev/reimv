@@ -56,12 +56,12 @@ const Help = `Sinapis / 芥子 v0.1 开发预览
   sinapis ios prepare-guest --payload BULK.json --originals DIR --firmware-helper EXE --donor IM4P --output PAYLOAD.json [--apfs-helper EXE]
   sinapis ios health [--endpoint vsock://3:1339] [--timeout 15s]
   sinapis ios install [--endpoint ...] [--launch] [--timeout 10m] FILE.ipa
-  sinapis ios launch [--endpoint ...] [--timeout 30s] BUNDLE_ID
+  sinapis ios launch [--endpoint ...] [--timeout 5m] BUNDLE_ID
   sinapis ios apps [--endpoint ...] [--filter running] [--limit 100] [--cursor ...]
   sinapis ios foreground [--endpoint ...]
   sinapis ios unlock [--endpoint ...] [--timeout 5m]
   sinapis ios terminate [--endpoint ...] BUNDLE_ID
-  sinapis ios logs [--endpoint ...] [--process NAME] [--seconds 10] [--max-lines 500]
+  sinapis ios logs [--endpoint ...] [--process NAME] [--contains TEXT] [--seconds 10] [--max-lines 500]
   sinapis ios crashes [--endpoint ...] [--bundle-id ID] [--limit 100] [--cursor ...]
   sinapis ios crash [--endpoint ...] [--summary] GUEST_REPORT_PATH
   sinapis ios crash --vm ID [--data-dir DIR] GUEST_REPORT_PATH
@@ -177,7 +177,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		defaultTimeout = 10 * time.Minute
 	}
 	if command == "launch" {
-		defaultTimeout = 30 * time.Second
+		defaultTimeout = 5 * time.Minute
 	}
 	timeout := flags.Duration("timeout", defaultTimeout, "操作总超时")
 	var launch bool
