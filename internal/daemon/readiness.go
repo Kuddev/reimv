@@ -69,13 +69,15 @@ func (m *Manager) checkProcessReady(ctx context.Context, p *process, background 
 			check = &readyCheck{done: make(chan struct{}), cancel: cancel}
 			p.readiness = check
 			timeout := 30 * time.Second
-			if p.warmStart && p.record.State == "starting" && p.record.NativeGuestID() == vm.MacOSARM64 {
+			warm := p.warmStart && p.record.State == "starting"
+			shortDial := warm && p.record.NativeGuestID() == vm.IOSARM64
+			if warm && p.record.NativeGuestID() == vm.MacOSARM64 {
 				// A restored vsock can accept a stream before the guest is
 				// listening. Retry a stalled first request on a fresh stream.
 				timeout = 2 * time.Second
 			}
 			m.mu.Unlock()
-			err := check.probe(probeCtx, p, timeout)
+			err := check.probe(probeCtx, p, timeout, shortDial)
 			cancel()
 			if err == nil {
 				m.confirmNativeReady(p)
@@ -116,7 +118,7 @@ func (m *Manager) checkProcessReady(ctx context.Context, p *process, background 
 	}
 }
 
-func (check *readyCheck) probe(ctx context.Context, p *process, timeout time.Duration) error {
+func (check *readyCheck) probe(ctx context.Context, p *process, timeout time.Duration, shortDial bool) error {
 	go func() {
 		select {
 		case <-p.done:
@@ -137,6 +139,12 @@ func (check *readyCheck) probe(ctx context.Context, p *process, timeout time.Dur
 		}
 		start := time.Now()
 		probe, stop := context.WithTimeout(ctx, timeout)
+		if shortDial {
+			// vphoned may legitimately take several seconds to answer HTTP.
+			// Retry only a stuck first dial early, then use the normal budget.
+			probe = context.WithValue(probe, warmDialDeadline{}, start.Add(2*time.Second))
+			shortDial = false
+		}
 		last := p.channels.probe.Health(probe)
 		if err := probe.Err(); err != nil {
 			last = err
