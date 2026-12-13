@@ -68,7 +68,7 @@ func InstallWithProgress(ctx context.Context, client Guest, path string, launch 
 
 type Progress func(stage string, progress float32, bundleID string, size int64)
 
-func installFile(ctx context.Context, client Guest, f *os.File, expectedID string, launch bool, update Progress) (Result, error) {
+func installFile(ctx context.Context, client Guest, device *ipa.Device, f *os.File, expectedID string, launch bool, update Progress) (Result, error) {
 	var result Result
 	notify := func(stage string, progress float32) {
 		if update != nil {
@@ -86,10 +86,9 @@ func installFile(ctx context.Context, client Guest, f *os.File, expectedID strin
 	if !s.Mode().IsRegular() {
 		return result, fmt.Errorf("IPA 必须是普通文件")
 	}
-	var device ipa.Device
 	preflightFailure := func(cause error) (Result, error) {
 		if ctx.Err() == nil {
-			_, plan, scanErr := ipa.PlanFile(ctx, f, ipa.Options{Device: device, StripIncompatible: true})
+			_, plan, scanErr := ipa.PlanFile(ctx, f, ipa.Options{Device: *device, StripIncompatible: true})
 			if scanErr == nil {
 				result.Plan = &plan
 			}
@@ -109,14 +108,14 @@ func installFile(ctx context.Context, client Guest, f *os.File, expectedID strin
 	if !result.App.CodeSigned {
 		return preflightFailure(ipa.ErrUnsigned)
 	}
-	result.Warning, err = checkCompatibility(ctx, client, &result.App, &device)
+	result.Warning, err = checkCompatibility(ctx, client, &result.App, device)
 	if err != nil {
 		if device.Version != "" {
 			return preflightFailure(err)
 		}
 		return result, err
 	}
-	plan := result.App.Compatibility(device)
+	plan := result.App.Compatibility(*device)
 	result.Plan = &plan
 	if weak := result.App.MissingWeakLibraries; len(weak) != 0 {
 		result.warn("缺少可选动态库：" + strings.Join(weak, "\n"))

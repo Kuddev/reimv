@@ -27,7 +27,8 @@ func InstallWithFallback(ctx context.Context, client Guest, path string, launch 
 		return Result{}, err
 	}
 	defer f.Close()
-	result, first := installFile(ctx, client, f, "", launch, update)
+	var device ipa.Device
+	result, first := installFile(ctx, client, &device, f, "", launch, update)
 	if first == nil || opts.Signer == "" || result.Installed || ctx.Err() != nil {
 		return result, first
 	}
@@ -38,12 +39,7 @@ func InstallWithFallback(ctx context.Context, client Guest, path string, launch 
 	if update != nil {
 		update("按目标设备重新签名", -1, result.App.BundleID, result.App.Bytes)
 	}
-	data, err := client.RPC(ctx, "device.info", map[string]any{})
-	if err != nil {
-		return result, errors.Join(first, err)
-	}
-	device, err := appDevice(data)
-	if err != nil {
+	if err := resolveDevice(ctx, client, &device); err != nil {
 		return result, errors.Join(first, err)
 	}
 	opts.Device = device
@@ -67,7 +63,7 @@ func InstallWithFallback(ctx context.Context, client Guest, path string, launch 
 		return result, errors.Join(first, err)
 	}
 	defer rebuilt.Close()
-	retry, err := installFile(ctx, client, rebuilt, result.App.BundleID, launch, update)
+	retry, err := installFile(ctx, client, &device, rebuilt, result.App.BundleID, launch, update)
 	retry.Plan = result.Plan
 	retry.FallbackReason, retry.Prepared = result.FallbackReason, result.Prepared
 	if retry.App.BundleID == "" {
