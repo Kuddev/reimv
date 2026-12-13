@@ -63,6 +63,7 @@ type Model struct {
 	now, savedAt               time.Duration
 	leds                       map[gfx.ID]*ledPaint
 	stageCache                 map[stageKey]*gfx.Canvas
+	wallpaperReady             chan struct{}
 	dropActive                 bool
 	dropInvalid                bool
 	dropDevice, dropName       string
