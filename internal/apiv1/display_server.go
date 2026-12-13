@@ -143,7 +143,7 @@ func (s *Server) display(stream grpc.BidiStreamingServer[pb.DisplayClientMessage
 	leases := make(map[uint64]*uiapi.DisplayFrame, uiapi.DisplayMaxInFlight)
 	var pending *uiapi.DisplayFrame
 	var nextLease, lastInput, lastRequest uint64
-	var lastFrame *uiapi.FrameDescriptor
+	var lastFrame uiapi.FrameDescriptor
 	closed, audited := false, false
 	var closeErr, failure error
 	closeBackend := func() error {
@@ -377,15 +377,14 @@ func (s *Server) display(stream grpc.BidiStreamingServer[pb.DisplayClientMessage
 					}
 					continue
 				}
-				if lastFrame != nil && (d.Revision <= lastFrame.Revision || d.Generation < lastFrame.Generation || (d.Generation == lastFrame.Generation && (d.Path != lastFrame.Path || d.Width != lastFrame.Width || d.Height != lastFrame.Height || d.Stride != lastFrame.Stride || d.Sequence <= lastFrame.Sequence))) {
+				if !advancesDisplayFrame(&lastFrame, d) {
 					releaseFrame(frame)
 					if err := finish(status.Error(codes.DataLoss, "shared frame identity did not advance")); err != nil {
 						return err
 					}
 					continue
 				}
-				copy := *d
-				lastFrame = &copy
+				lastFrame = *d
 				releaseFrame(pending)
 				pending = frame
 				if err := sendPending(); err != nil {
