@@ -232,13 +232,14 @@ func (c *Client) RPC(ctx context.Context, method string, params any) (json.RawMe
 		return nil, err
 	}
 	requestClient := c
-	// First-boot RPCs can be queued behind DataMigration even after
-	// vphoned answers health. Keep those deadlines local to the call.
+	// DataMigration, screen capture, app enumeration and log collection
+	// can all delay headers long after health checks have started working.
 	var timeout time.Duration
 	switch method {
 	case "apps.install", "apps.launch":
 		timeout = maxOperationTimeout
-	case "setup.status", "setup.skip", "screen.unlock", "apps.foreground", "device.info":
+	case "setup.status", "setup.skip", "screen.unlock", "screen.screenshot", "device.info",
+		"apps.foreground", "apps.list", "apps.terminate", "logs.syslog", "logs.crashes", "logs.crash":
 		timeout = 2 * time.Minute
 	}
 	if c.transport != nil && timeout > c.transport.ResponseHeaderTimeout {
