@@ -46,12 +46,12 @@ func TestInstallProtocolAndFailures(t *testing.T) {
 		want                         []string
 		installed, launched, wantErr bool
 	}{
-		{"success", "", []string{"device.info", "upload", "apps.install", "apps.launch"}, true, true, false},
-		{"late foreground", "pending", []string{"device.info", "upload", "apps.install", "apps.launch", "apps.foreground"}, true, true, false},
-		{"version failure", "device.info", []string{"device.info"}, false, false, true},
-		{"upload failure", "upload", []string{"device.info", "upload"}, false, false, true},
-		{"install failure", "apps.install", []string{"device.info", "upload", "apps.install"}, false, false, true},
-		{"launch failure", "apps.launch", []string{"device.info", "upload", "apps.install", "apps.launch"}, true, false, true},
+		{"success", "", []string{"health", "device.info", "upload", "apps.install", "apps.launch"}, true, true, false},
+		{"late foreground", "pending", []string{"health", "device.info", "upload", "apps.install", "apps.launch", "apps.foreground"}, true, true, false},
+		{"version failure", "device.info", []string{"health", "device.info"}, false, false, true},
+		{"upload failure", "upload", []string{"health", "device.info", "upload"}, false, false, true},
+		{"install failure", "apps.install", []string{"health", "device.info", "upload", "apps.install"}, false, false, true},
+		{"launch failure", "apps.launch", []string{"health", "device.info", "upload", "apps.install", "apps.launch"}, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := testfixture.IPA(t, plist.BinaryFormat)
@@ -63,6 +63,11 @@ func TestInstallProtocolAndFailures(t *testing.T) {
 				mu.Lock()
 				defer mu.Unlock()
 				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/v1/health" {
+					calls = append(calls, "health")
+					io.WriteString(w, `{"ok":true}`)
+					return
+				}
 				if r.Method == "PUT" && r.URL.Path == "/v1/files/content" {
 					calls = append(calls, "upload")
 					guestPath = r.URL.Query().Get("path")

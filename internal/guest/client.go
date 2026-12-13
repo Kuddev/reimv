@@ -132,6 +132,11 @@ func (c *Client) withHeaderTimeout(timeout time.Duration) *Client {
 	return &Client{http: &httpClient, transport: transport, base: c.base}
 }
 
+type httpStatusError struct {
+	code int
+	error
+}
+
 func (c *Client) request(ctx context.Context, method, path, contentType string, body io.Reader, size int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
@@ -168,7 +173,7 @@ func (c *Client) request(ctx context.Context, method, path, contentType string, 
 		return nil, errors.New("客体响应超过 4 MiB 上限")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("客体返回 HTTP %d：%s", resp.StatusCode, limited(data, 1024))
+		return nil, &httpStatusError{resp.StatusCode, fmt.Errorf("客体返回 HTTP %d：%s", resp.StatusCode, limited(data, 1024))}
 	}
 	return data, nil
 }

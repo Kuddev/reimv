@@ -23,6 +23,10 @@ func TestInstallTimingsAcrossDaemon(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		var installs atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/health" {
+				io.WriteString(w, `{"name":"vphoned","api_version":1,"instance":"test","status":"ok","ios":"26.6.2","binary_hash":"`+guest.Vphoned2171SHA256+`"}`)
+				return
+			}
 			if r.Method == http.MethodPut {
 				n, err := io.Copy(io.Discard, r.Body)
 				if err != nil || n != int64(len(data)) {
@@ -42,8 +46,6 @@ func TestInstallTimingsAcrossDaemon(t *testing.T) {
 			}
 			var result any
 			switch call.Method {
-			case "device.info":
-				result = map[string]string{"ios_version": "26.6.2"}
 			case "apps.install":
 				installs.Add(1)
 				result = guest.InstallResult{BundleID: "dev.sinapis.example", BundlePath: "/App.app", Registration: "User", Method: "install", Plugins: []json.RawMessage{}, UnregisteredPlugins: []json.RawMessage{}}

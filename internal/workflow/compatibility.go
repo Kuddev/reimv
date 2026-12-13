@@ -19,7 +19,15 @@ func resolveDevice(ctx context.Context, client Guest, device *ipa.Device) error 
 	if device.Version != "" {
 		return nil
 	}
-	data, err := client.RPC(ctx, "device.info", map[string]any{})
+	var data json.RawMessage
+	var err error
+	if source, ok := client.(interface {
+		AppDeviceInfo(context.Context) (json.RawMessage, error)
+	}); ok {
+		data, err = source.AppDeviceInfo(ctx)
+	} else {
+		data, err = client.RPC(ctx, "device.info", map[string]any{})
+	}
 	if err != nil {
 		return fmt.Errorf("检查客体 iOS 版本与设备能力：%w", err)
 	}
