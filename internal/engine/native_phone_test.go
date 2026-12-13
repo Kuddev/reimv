@@ -165,8 +165,8 @@ func TestNativeDisplayAndCPUDefaults(t *testing.T) {
 func TestNativeResourceLimits(t *testing.T) {
 	for _, test := range []struct{ gib, win, linux, arm int }{
 		{0, 1024, 2048, 2048}, {8, 512, 512, 512}, {12, 1024, 1024, 1024},
-		{16, 1024, 2048, 2048}, {23, 1024, 2048, 2048}, {24, 1280, 2048, 2560},
-		{31, 1280, 2048, 2560}, {32, 1536, 2048, 3072}, {128, 1536, 2048, 3072},
+		{16, 1536, 2048, 2048}, {23, 1536, 2048, 2048}, {24, 2048, 2048, 2560},
+		{31, 2048, 2048, 2560}, {32, 2048, 2048, 3072}, {128, 2048, 2048, 3072},
 	} {
 		if recommendedTBSizeMB(test.gib, "windows", "amd64") != test.win ||
 			recommendedTBSizeMB(test.gib, "linux", "amd64") != test.linux ||

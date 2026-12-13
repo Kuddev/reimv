@@ -57,9 +57,10 @@ func TestWindows4GiBAmpleMemoryTBSize(t *testing.T) {
 	}{
 		{8, 512},
 		{10, 512},
-		{16, 1024},
-		{24, 1280},
-		{32, 1536},
+		{12, 1024},
+		{16, 1536},
+		{24, 2048},
+		{32, 2048},
 	} {
 		free := func() (uint64, error) { return uint64(tt.freeGiB) << 30, nil }
 		if got := resolveTBSizeMBFor(ARM64TCGOptions{MemoryGiB: 4}, "windows", "amd64", free); got != tt.want {

@@ -91,11 +91,15 @@ func RecommendedTBSizeMB(hostMemoryGiB int) int {
 
 func recommendedTBSizeMB(hostMemoryGiB int, goos, arch string) int {
 	switch {
-	case goos == "windows" && hostMemoryGiB >= 32:
-		return 1536
+	// Live iOS 26.6.2 boot generates ~1.39 GiB of translated code before the
+	// first third-party app launches. Size 16–24+ GiB Windows hosts to keep
+	// the boot and foreground app working set resident without TB flushes
+	// (x86-64 TCG rel32 direct jumps cap the buffer at 2048 MiB).
 	case goos == "windows" && hostMemoryGiB >= 24:
-		return 1280
-	case goos == "windows" && (hostMemoryGiB <= 0 || hostMemoryGiB >= 16):
+		return 2048
+	case goos == "windows" && hostMemoryGiB >= 16:
+		return 1536
+	case goos == "windows" && hostMemoryGiB <= 0:
 		return 1024
 	case hostMemoryGiB <= 0:
 		return DefaultTCG_TBSize
