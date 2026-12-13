@@ -88,7 +88,7 @@ func TestDisplayInputPacingAndBoundaries(t *testing.T) {
 		i.fingers(agentv1.Touch_MOVE, gfx.Point{})
 		i.display++
 		i.fingers(agentv1.Touch_MOVE, gfx.Point{})
-		i.emit(touchEvent(1, agentv1.Touch_MOVE, gfx.Point{}))
+		i.emit(new(touchContact).init(1, agentv1.Touch_MOVE, gfx.Point{}))
 		for _, seq := range []uint64{9, 10, 11} {
 			in, _ := q.next(t.Context(), time.Time{})
 			if in.Events[0].Sequence != seq {
@@ -146,7 +146,7 @@ func TestDisplayInputQueuedDrag(t *testing.T) {
 func TestDisplayInputPacingAllocations(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		q := newDisplayInputs(1)
-		move := uiapi.DisplayInput{Events: []*agentv1.InputEvent{touchEvent(0, agentv1.Touch_MOVE, gfx.Point{})}}
+		move := uiapi.DisplayInput{Events: []*agentv1.InputEvent{new(touchContact).init(0, agentv1.Touch_MOVE, gfx.Point{})}}
 		allocs := testing.AllocsPerRun(100, func() {
 			q.push(move)
 			q.next(t.Context(), time.Now().Add(design.DeviceInputInterval))
