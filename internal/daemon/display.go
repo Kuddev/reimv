@@ -14,36 +14,62 @@ import (
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
-// ActiveDisplayDevice returns the fields needed for display admission. The
-// active process owns the launch spec. OpenDisplay rechecks the VM and QMP.
-func (m *Manager) ActiveDisplayDevice(id string) *uiapi.Device {
+var errInactiveDisplay = errors.New("设备没有可连接的原生显示进程")
+
+// ActiveDisplayTarget reads the manifest once per subscription. Bind to the
+// process that supplied the capabilities, even if the VM ID is reused.
+func (m *Manager) ActiveDisplayTarget(id string) (uiapi.DisplayBackend, *uiapi.Device) {
 	m.mu.Lock()
 	p := m.active[id]
-	if p == nil || p.record.Engine != uiapi.NativeIOSEngine {
+	if p == nil || p.record.Engine != uiapi.NativeIOSEngine || p.record.ID != id {
 		m.mu.Unlock()
-		return nil
+		return nil, nil
 	}
 	r := p.record
 	m.mu.Unlock()
-	return &uiapi.Device{
-		ID: r.ID, State: r.State, DisplayHz: engine.DisplayHz(r.DisplayHz),
-		Capabilities: engine.Capabilities(r.Engine, r.Runtime),
-	}
+	caps := engine.Capabilities(r.Engine, r.Runtime)
+	available := caps["console.embed"].Available && caps["frames.shm"].Available
+	touch := caps[uiapi.InputTouch].Available
+	open := uiapi.DisplayBackendFunc(func(ctx context.Context, req uiapi.DisplayRequest) (uiapi.DisplaySession, error) {
+		if req.ID != id || !available {
+			return nil, errors.New("设备未提供该原生共享画面")
+		}
+		return m.openActiveDisplay(ctx, req, p, touch)
+	})
+	return open, &uiapi.Device{ID: id, State: r.State, DisplayHz: engine.DisplayHz(r.DisplayHz), Capabilities: caps}
 }
 
 func (m *Manager) OpenDisplay(ctx context.Context, r uiapi.DisplayRequest) (uiapi.DisplaySession, error) {
-	spec, err := m.library.Read(r.ID)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !vm.ValidID(r.ID) {
+		// Only legacy aliases need a library lookup. The active native
+		// process owns the validated launch spec and the VM package lock.
+		spec, err := m.library.Read(r.ID)
+		if err != nil {
+			return nil, err
+		}
+		r.ID = spec.ID
+	}
+	target, _ := m.ActiveDisplayTarget(r.ID)
+	if target == nil {
+		return nil, errInactiveDisplay
+	}
+	return target.OpenDisplay(ctx, r)
+}
+
+func (m *Manager) openActiveDisplay(ctx context.Context, r uiapi.DisplayRequest, p *process, touch bool) (uiapi.DisplaySession, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
-	p := m.active[spec.ID]
-	if p == nil || p.record.Engine != "sinapis-ios" || p.qmp == "" ||
-		(p.record.State != "starting" && p.record.State != "running" && p.record.State != "paused") {
+	if p.qmp == "" || !m.canProbe(p) {
 		m.mu.Unlock()
-		return nil, errors.New("设备没有可连接的原生显示进程")
+		return nil, errInactiveDisplay
 	}
-	profile := p.record.Spec.NativeGuestID()
+	spec := p.record.Spec
+	profile := spec.NativeGuestID()
 	desktop := profile == vm.MacOSARM64
 	if desktop {
 		if !p.control.TryLock() {
@@ -58,10 +84,6 @@ func (m *Manager) OpenDisplay(ctx context.Context, r uiapi.DisplayRequest) (uiap
 		guestClient = p.channels.client
 	}
 	m.mu.Unlock()
-	caps := engine.Capabilities(spec.Engine, spec.Runtime)
-	if !caps["console.embed"].Available {
-		return nil, errors.New("此引擎产物尚未提供原生共享画面")
-	}
 	sessionCtx, cancel := context.WithCancel(ctx)
 	if r.FPS == 0 {
 		r.FPS = uint32(engine.DisplayHz(spec.DisplayHz))
@@ -71,21 +93,25 @@ func (m *Manager) OpenDisplay(ctx context.Context, r uiapi.DisplayRequest) (uiap
 		cancel()
 		return nil, err
 	}
-	s := &displaySession{native: native, guest: guestClient, updates: make(chan uiapi.DisplayUpdate, 1), ctx: sessionCtx, cancel: cancel, done: make(chan struct{}), caps: caps}
+	s := &displaySession{native: native, guest: guestClient, updates: make(chan uiapi.DisplayUpdate, 1), ctx: sessionCtx, cancel: cancel, done: make(chan struct{}), touch: touch}
 	if desktop {
 		s.desktop = true
 		s.scale = int(r.Scale)
 		s.rescan = make(chan struct{}, 1)
 		s.resolved = make(chan desktopResolution, 1)
-		m.mu.Lock()
-		if m.active[spec.ID] != p || !m.canProbe(p) {
-			m.mu.Unlock()
-			cancel()
-			native.Close()
-			return nil, errors.New("连接画面时客体已退出")
-		}
-		p.desktop = s
+	}
+	m.mu.Lock()
+	if !m.canProbe(p) {
 		m.mu.Unlock()
+		cancel()
+		native.Close()
+		return nil, errors.New("连接画面时客体已退出")
+	}
+	if desktop {
+		p.desktop = s
+	}
+	m.mu.Unlock()
+	if desktop {
 		go func() {
 			<-s.done
 			m.mu.Lock()
@@ -113,7 +139,7 @@ type displaySession struct {
 	cancel     context.CancelFunc
 	done       chan struct{}
 	updates    chan uiapi.DisplayUpdate
-	caps       map[string]uiapi.Capability
+	touch      bool
 	guest      *guest.Client
 	inputMu    sync.Mutex
 	inputReady bool
@@ -129,7 +155,7 @@ func (s *displaySession) Send(ctx context.Context, input uiapi.DisplayInput) err
 	if input.Button != "" {
 		return errors.New("此原生引擎尚未实现该设备按键")
 	}
-	if !s.caps[uiapi.InputTouch].Available {
+	if !s.touch {
 		return errors.New("此引擎产物尚未验证触摸输入")
 	}
 	s.inputMu.Lock()

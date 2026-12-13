@@ -68,9 +68,11 @@ func (s *Server) displayTarget(ctx context.Context, id string) (uiapi.DisplayBac
 		if err != nil {
 			return nil, nil, err
 		}
-		if live, ok := resolved.(interface{ ActiveDisplayDevice(string) *uiapi.Device }); ok {
-			if device := live.ActiveDisplayDevice(id); device != nil {
-				return resolved, device, nil
+		if live, ok := resolved.(interface {
+			ActiveDisplayTarget(string) (uiapi.DisplayBackend, *uiapi.Device)
+		}); ok {
+			if target, device := live.ActiveDisplayTarget(id); device != nil {
+				return target, device, nil
 			}
 		}
 	}

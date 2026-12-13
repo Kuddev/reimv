@@ -12,26 +12,31 @@ import (
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
-func TestActiveDisplayDeviceUsesLiveRecord(t *testing.T) {
+func TestActiveDisplayTargetUsesLiveRecord(t *testing.T) {
 	m := NewManager(t.TempDir())
 	spec := vm.Spec{ID: "019acfa1-65a0-7000-8000-000000000001", Engine: uiapi.NativeIOSEngine, Runtime: t.TempDir(), DisplayHz: 30}
-	if got := m.ActiveDisplayDevice(spec.ID); got != nil {
+	if opener, got := m.ActiveDisplayTarget(spec.ID); opener != nil || got != nil {
 		t.Fatal("missing process reported as active")
 	}
 	manifest := filepath.Join(spec.Runtime, "manifest.json")
 	if err := os.WriteFile(manifest, []byte(`{"capabilities":{"graphics":true,"frames_shm":true,"input_touch":true}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	m.active[spec.ID] = &process{record: vm.Record{Spec: spec, State: "paused"}}
-	d := m.ActiveDisplayDevice(spec.ID)
+	m.active[spec.ID] = &process{record: vm.Record{Spec: spec, State: "paused"}, qmp: "unused"}
+	target, d := m.ActiveDisplayTarget(spec.ID)
 	if d == nil || d.ID != spec.ID || d.State != "paused" || d.DisplayHz != 30 ||
 		!d.Capabilities["frames.shm"].Available || !d.Capabilities[uiapi.InputTouch].Available {
 		t.Fatal(d)
 	}
+	// A replaced VM must not inherit an in-flight open for the same UUID.
+	m.active[spec.ID] = &process{record: vm.Record{Spec: spec, State: "running"}, qmp: "unused"}
+	if _, err := target.OpenDisplay(t.Context(), uiapi.DisplayRequest{ID: spec.ID, Scale: 1}); !errors.Is(err, errInactiveDisplay) {
+		t.Fatalf("old admission reached a new engine: %v", err)
+	}
 	if err := os.Remove(manifest); err != nil {
 		t.Fatal(err)
 	}
-	if m.ActiveDisplayDevice(spec.ID).Capabilities["console.embed"].Available {
+	if _, next := m.ActiveDisplayTarget(spec.ID); next.Capabilities["console.embed"].Available {
 		t.Fatal("stale manifest capabilities")
 	}
 }
@@ -84,5 +89,29 @@ func TestDisplayForwardLeaseOnDisconnect(t *testing.T) {
 				t.Fatal("unread frame retained on disconnect")
 			}
 		})
+	}
+}
+
+// Stop at the engine's scale check to measure admission without QMP or a VM.
+func BenchmarkDisplayAdmission(b *testing.B) {
+	m := NewManager(b.TempDir())
+	spec, err := m.library.Create(vm.Spec{Name: "Phone", Engine: uiapi.NativeIOSEngine, System: "ios", Directory: b.TempDir(), Runtime: b.TempDir()})
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spec.Runtime, "manifest.json"), []byte(`{"capabilities":{"graphics":true,"frames_shm":true,"input_touch":true}}`), 0600); err != nil {
+		b.Fatal(err)
+	}
+	m.active[spec.ID] = &process{record: vm.Record{Spec: spec, State: "running"}, qmp: "unused"}
+	b.ReportAllocs()
+	for b.Loop() {
+		target, d := m.ActiveDisplayTarget(spec.ID)
+		if d == nil || !d.Capabilities["console.embed"].Available {
+			b.Fatal(d)
+		}
+		_, err := target.OpenDisplay(b.Context(), uiapi.DisplayRequest{ID: spec.ID, Scale: 0})
+		if err == nil || err.Error() != "invalid native display request" {
+			b.Fatal(err)
+		}
 	}
 }
