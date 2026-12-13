@@ -10,7 +10,6 @@ import (
 	"image/png"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/Kuddev/sinapis/internal/agentproto"
@@ -138,7 +137,7 @@ func (c VphonedControl) Download(ctx context.Context, name string, dst io.Writer
 	if !validExchange(name) || dst == nil || limit < 0 {
 		return errors.New("无效的交换文件")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/files/content?"+url.Values{"path": {legacyExchange + name}}.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+fileEndpoint(legacyExchange+name), nil)
 	if err != nil {
 		return err
 	}

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -40,14 +41,14 @@ func TestBridgeReleasesCancelledGuestDials(t *testing.T) {
 func TestBridgePreservesUploadAndRPC(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/files/content" {
-			if r.URL.Query().Get("path") != "/var/root/cache/a b.ipa" {
+			if r.URL.Query().Get("path") != "/var/root/cache/a b.ipa" || !strings.Contains(r.URL.RawQuery, "a%20b.ipa") {
 				t.Error("bridge changed encoded path")
 			}
 			data, _ := io.ReadAll(r.Body)
 			if !bytes.Equal(data, []byte("synthetic upload")) {
 				t.Error("bridge changed upload")
 			}
-			io.WriteString(w, `{"ok":true}`)
+			io.WriteString(w, `{"result":{"path":"/var/root/cache/a b.ipa","size":16}}`)
 			return
 		}
 		var request map[string]any

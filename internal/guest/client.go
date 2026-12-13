@@ -199,7 +199,15 @@ func (c *Client) Health(ctx context.Context) (json.RawMessage, error) {
 	return json.RawMessage(data), nil
 }
 
+func fileEndpoint(path string) string {
+	// Foundation's URLComponents treats '+' as a literal, not a space.
+	return "/v1/files/content?path=" + strings.ReplaceAll(url.QueryEscape(path), "+", "%20")
+}
+
 func (c *Client) Upload(ctx context.Context, guestPath string, r io.Reader, size int64) error {
+	if r == nil || size < 0 || !strings.HasPrefix(guestPath, "/") || strings.ContainsRune(guestPath, 0) {
+		return errors.New("无效的客体上传路径、来源或长度")
+	}
 	// The local bridge can buffer the tail of the upload well before
 	// the guest drains it and acknowledges the final disk write.
 	uploader := c
@@ -207,8 +215,30 @@ func (c *Client) Upload(ctx context.Context, guestPath string, r io.Reader, size
 		uploader = c.withHeaderTimeout(maxOperationTimeout)
 		defer uploader.Close()
 	}
-	_, err := uploader.request(ctx, http.MethodPut, "/v1/files/content?"+url.Values{"path": {guestPath}}.Encode(), "application/octet-stream", r, size)
-	return err
+	data, err := uploader.request(ctx, http.MethodPut, fileEndpoint(guestPath), "application/octet-stream", r, size)
+	if err != nil {
+		return err
+	}
+	var reply struct {
+		OK     *bool
+		Result json.RawMessage
+		Error  json.RawMessage
+	}
+	if json.Unmarshal(data, &reply) != nil || reply.OK != nil && !*reply.OK || len(reply.Error) > 0 && string(reply.Error) != "null" {
+		return errors.New("客体未确认文件写入")
+	}
+	// Older adapters only send an explicit positive acknowledgement.
+	if reply.Result == nil && reply.OK != nil && *reply.OK {
+		return nil
+	}
+	var receipt struct {
+		Path string
+		Size *int64
+	}
+	if json.Unmarshal(reply.Result, &receipt) != nil || receipt.Path != guestPath || receipt.Size == nil || *receipt.Size != size {
+		return errors.New("客体上传回执的目标路径或字节数与请求不符")
+	}
+	return nil
 }
 
 // RPCRejection is a negative acknowledgement for this request. Transport

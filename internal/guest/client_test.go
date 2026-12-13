@@ -286,3 +286,42 @@ func TestUploadWaitsForGuestWriteAfterBridgeFlush(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadChecksGuestReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		ok   bool
+	}{
+		{`{"ok":true}`, true},
+		{`{"result":{"path":"/tmp/a+ b","size":3}}`, true},
+		{`{"ok":false}`, false},
+		{`{"ok":true,"error":"write failed"}`, false},
+		{`{"ok":true,"result":null}`, false},
+		{`{"result":{"path":"/tmp/a+ b","size":2}}`, false},
+		{`{"result":{"path":"/tmp/a+ b"}}`, false},
+		{`{"result":{"path":"/tmp/other","size":3}}`, false},
+		{`{}`, false},
+		{"", false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.RawQuery, "a%2B%20b") {
+				t.Error(r.URL.RawQuery)
+			}
+			if n, err := io.Copy(io.Discard, r.Body); err != nil || n != 3 {
+				t.Error(n, err)
+			}
+			io.WriteString(w, tc.body)
+		}))
+		c, err := New(srv.URL)
+		if err != nil {
+			srv.Close()
+			t.Fatal(err)
+		}
+		err = c.Upload(t.Context(), "/tmp/a+ b", strings.NewReader("ipa"), 3)
+		c.Close()
+		srv.Close()
+		if (err == nil) != tc.ok {
+			t.Fatal(tc.body, err)
+		}
+	}
+}
