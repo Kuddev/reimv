@@ -172,9 +172,17 @@ func (s *Server) display(stream grpc.BidiStreamingServer[pb.DisplayClientMessage
 			}
 		}
 	}()
+	principal, _ := ctx.Value(principalKey{}).(Principal)
+	authorize := func(scope string) error {
+		return s.Tokens.reauthorize(principal, scope)
+	}
+	// The grant may have changed during the native producer handshake.
+	if err := authorize("read"); err != nil {
+		return err
+	}
 	// One audit pair records this ordered input session, never keystrokes or
 	// coordinates. Disk writes are outside the per-event input path.
-	if err := stream.Send(&pb.DisplayServerMessage{Message: &pb.DisplayServerMessage_Opened{Opened: &pb.DisplayOpened{MaxInFlight: uiapi.DisplayMaxInFlight, InputAllowed: require(ctx, "operate") == nil}}}); err != nil {
+	if err := stream.Send(&pb.DisplayServerMessage{Message: &pb.DisplayServerMessage_Opened{Opened: &pb.DisplayOpened{MaxInFlight: uiapi.DisplayMaxInFlight, InputAllowed: authorize("operate") == nil}}}); err != nil {
 		return err
 	}
 	commands := make(chan displayReceived, 1)
@@ -192,20 +200,12 @@ func (s *Server) display(stream grpc.BidiStreamingServer[pb.DisplayClientMessage
 		}
 	}()
 	updates := session.Updates()
-	principal, _ := ctx.Value(principalKey{}).(Principal)
 	revoked := principal.revoked
 	var expiry <-chan time.Time
 	if !principal.Expires.IsZero() {
 		timer := time.NewTimer(time.Until(principal.Expires))
 		defer timer.Stop()
 		expiry = timer.C
-	}
-	authorize := func(scope string) error {
-		current, err := s.Tokens.authenticate(ctx, "/sinapis.v1.Devices/Display")
-		if err != nil {
-			return err
-		}
-		return require(current, scope)
 	}
 	sendPending := func() error {
 		if pending == nil || len(leases) >= uiapi.DisplayMaxInFlight {
