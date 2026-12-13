@@ -85,7 +85,7 @@
 +    func read(_ timeout: DispatchTimeInterval, query: @escaping @Sendable () -> [String: Any]) -> [String: Any] {
 +        let missing: [String: Any] = ["bundle_id": "", "verified": false, "source": "focus_busy"]
 +        guard Self.available.wait(timeout: .now()) == .success else { return missing }
-+        DispatchQueue.global(qos: .userInitiated).async { [self] in
++        Foundation.Thread.detachNewThread { [self] in
 +            result = query()
 +            Self.available.signal()
 +            done.signal()
