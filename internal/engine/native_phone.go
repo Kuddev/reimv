@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Kuddev/sinapis/internal/scheduler"
 	"github.com/Kuddev/sinapis/internal/vm"
 )
 
@@ -270,7 +271,7 @@ func (p GuestProfile) command(spec vm.Spec, options NativeOptions) (*exec.Cmd, e
 			cmd.Env = append(cmd.Env, shaderCacheEnv(spec.Directory, runtime.GOOS, os.Getenv)...)
 		}
 		cmd.Env = append(cmd.Env, pipelineCacheEnv(spec))
-		if budget, ok := lowMemoryBudget(memory); ok {
+		if budget, ok := constrainedMemoryBudget(memory, scheduler.AvailableMemory); ok {
 			cmd.Env = append(cmd.Env, budget.displayEnv()...)
 		}
 		cmd.Env = append(cmd.Env, boot.displayEnv...)
