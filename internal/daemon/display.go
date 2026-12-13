@@ -184,12 +184,24 @@ func prepareTouchscreen(ctx context.Context, ready func(context.Context) (bool, 
 	if err := reconnect(ctx); err != nil {
 		return err
 	}
+	// A QMP reconnect can finish just before HID enumeration. Retry early,
+	// then return to the normal 100 ms cadence if the guest stays busy.
+	delay := 10 * time.Millisecond
+	var timer *time.Timer
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		available, err = ready(ctx)
 		if err != nil || available {
 			return err
 		}
-		timer := time.NewTimer(100 * time.Millisecond)
+		if timer == nil {
+			timer = time.NewTimer(delay)
+		} else {
+			timer.Reset(delay)
+		}
+		delay = min(delay*2, 100*time.Millisecond)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
