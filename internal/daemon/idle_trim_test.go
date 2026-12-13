@@ -60,7 +60,7 @@ func TestIdleTrim(t *testing.T) {
 		pause := func(d time.Duration, want int32) {
 			t.Helper()
 			m.mu.Lock()
-			m.scheduleIdleTrim(p, query, trim)
+			m.scheduleTrimCheck(p, query, trim, nil)
 			m.mu.Unlock()
 			time.Sleep(d)
 			synctest.Wait()
@@ -104,7 +104,7 @@ func TestIdleTrimStaleProbe(t *testing.T) {
 					return engine.MonitorState{Status: "paused"}, nil
 				}
 				m.mu.Lock()
-				m.scheduleIdleTrim(p, query, func(*os.Process) { t.Error("stale probe trimmed a process") })
+				m.scheduleTrimCheck(p, query, func(*os.Process) { t.Error("stale probe trimmed a process") }, nil)
 				m.mu.Unlock()
 				time.Sleep(idleTrimDelay)
 				synctest.Wait()
@@ -114,4 +114,80 @@ func TestIdleTrimStaleProbe(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestWindowsIdleTrimKeepsWarmPages(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		free   uint64
+		err    error
+		cancel bool
+		early  bool
+	}{
+		{"ample", 8 << 30, nil, false, false},
+		{"low", windowsLowAvailable, nil, false, true},
+		{"unknown", 0, os.ErrPermission, false, false},
+		{"resumed", 2 << 30, nil, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, p := pausedEngine()
+				var checks, probes, trims int
+				m.mu.Lock()
+				m.scheduleTrimCheck(p, func(context.Context, string) (engine.MonitorState, error) {
+					probes++
+					return engine.MonitorState{Status: "paused"}, nil
+				}, func(*os.Process) { trims++ }, func() (uint64, error) {
+					checks++
+					return tc.free, tc.err
+				})
+				m.mu.Unlock()
+				time.Sleep(idleTrimDelay)
+				synctest.Wait()
+				if checks != 1 || (probes > 0) != tc.early || probes != trims {
+					t.Fatal(checks, probes, trims)
+				}
+				if tc.cancel {
+					m.mu.Lock()
+					p.stopIdleTrim()
+					m.mu.Unlock()
+				}
+				time.Sleep(windowsLongPause - idleTrimDelay - time.Nanosecond)
+				synctest.Wait()
+				if (probes > 0) != tc.early {
+					t.Fatal("premature probe", probes)
+				}
+				time.Sleep(2 * windowsLongPause)
+				synctest.Wait()
+				want := 1
+				if tc.cancel {
+					want = 0
+				}
+				if checks != 1 || probes != want || trims != want {
+					t.Fatal(checks, probes, trims)
+				}
+			})
+		})
+	}
+}
+
+func TestWindowsIdleTrimResumeDuringPressureCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, p := pausedEngine()
+		m.mu.Lock()
+		m.scheduleTrimCheck(p, func(context.Context, string) (engine.MonitorState, error) {
+			t.Error("probed after resume")
+			return engine.MonitorState{}, nil
+		}, nil, func() (uint64, error) {
+			m.mu.Lock()
+			p.stopIdleTrim()
+			m.mu.Unlock()
+			return 4 << 30, nil
+		})
+		m.mu.Unlock()
+		time.Sleep(idleTrimDelay)
+		synctest.Wait()
+		time.Sleep(windowsLongPause)
+		synctest.Wait()
+	})
 }
