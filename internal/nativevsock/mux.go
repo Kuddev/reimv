@@ -205,13 +205,7 @@ func (m *Mux) receive(p packet) error {
 				reply = &r
 				break
 			}
-			if s.buffer == nil {
-				s.buffer = make([]byte, windowSize)
-			}
-			at := (s.head + s.used) % windowSize
-			n := copy(s.buffer[at:], p.payload)
-			copy(s.buffer, p.payload[n:])
-			s.used += len(p.payload)
+			s.enqueue(p.payload)
 		case creditRequest:
 			r := s.packet(creditUpdate)
 			reply = &r
@@ -350,6 +344,29 @@ func (s *Conn) Close() error {
 	return m.send(p)
 }
 
+// The advertised window is a credit limit. Allocate only the bytes needed
+// for queued replies, growing the ring under mux.mu up to that limit.
+func (s *Conn) enqueue(payload []byte) {
+	if len(payload) == 0 {
+		return
+	}
+	needed := s.used + len(payload)
+	if needed > len(s.buffer) {
+		size := max(4096, len(s.buffer))
+		for size < needed {
+			size *= 2
+		}
+		buf := make([]byte, size)
+		n := copy(buf[:s.used], s.buffer[s.head:])
+		copy(buf[n:s.used], s.buffer)
+		s.buffer, s.head = buf, 0
+	}
+	at := (s.head + s.used) % len(s.buffer)
+	n := copy(s.buffer[at:], payload)
+	copy(s.buffer, payload[n:])
+	s.used = needed
+}
+
 func (s *Conn) Read(b []byte) (int, error) {
 	if len(b) == 0 {
 		return 0, nil
@@ -361,9 +378,9 @@ func (s *Conn) Read(b []byte) (int, error) {
 		m.mu.Lock()
 		if s.used > 0 {
 			n := min(len(b), s.used)
-			first := copy(b[:n], s.buffer[s.head:min(s.head+n, windowSize)])
+			first := copy(b[:n], s.buffer[s.head:])
 			copy(b[first:n], s.buffer[:n-first])
-			s.head = (s.head + n) % windowSize
+			s.head = (s.head + n) % len(s.buffer)
 			s.used -= n
 			s.forwarded += uint32(n)
 			p := s.packet(creditUpdate)

@@ -271,3 +271,62 @@ func TestQueuedWritesRetainCallerBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestReceiveWindowGrowsAcrossWrap(t *testing.T) {
+	m, peer, c, p := testPair(t, windowSize)
+	s := c.(*Conn)
+	p.op = data
+	var want []byte
+	send := func(n int, fill byte) {
+		t.Helper()
+		p.payload = bytes.Repeat([]byte{fill}, n)
+		want = append(want, p.payload...)
+		if err := m.receive(p); err != nil {
+			t.Fatal(err)
+		}
+		clear(p.payload)
+		m.mu.Lock()
+		size := len(s.buffer)
+		m.mu.Unlock()
+		if size > windowSize || size < len(want) || len(want) <= 4096 && size > 4096 {
+			t.Fatalf("queued=%d, allocated=%d", len(want), size)
+		}
+	}
+	var consumed uint32
+	read := func(n int) {
+		t.Helper()
+		buf := make([]byte, n)
+		if _, err := io.ReadFull(c, buf); err != nil || !bytes.Equal(buf, want[:n]) {
+			t.Fatalf("wrong payload at offset %d: %v", consumed, err)
+		}
+		want = want[n:]
+		consumed += uint32(n)
+		credit, err := readPacket(peer)
+		if err != nil || credit.op != creditUpdate || credit.alloc != windowSize || credit.forwarded != consumed {
+			t.Fatalf("credit after resize: %+v %v", credit, err)
+		}
+	}
+	send(0, 0)
+	send(3500, 1)
+	read(3000)
+	send(3500, 2)
+	send(2048, 3)
+	read(4001)
+	for i := 0; len(want) < windowSize; i++ {
+		send(min(windowSize-len(want), maxPayload), byte(i))
+	}
+	read(windowSize)
+}
+
+func BenchmarkSmallRPCReceive(b *testing.B) {
+	m := &Mux{cid: 3, streams: make(map[uint32]*Conn)}
+	p := packet{src: 3, dst: 2, sport: 1339, dport: 1025, op: data, payload: make([]byte, 512)}
+	b.ReportAllocs()
+	for b.Loop() {
+		s := &Conn{local: p.dport, remote: p.sport, connected: true}
+		m.streams[p.dport] = s
+		if err := m.receive(p); err != nil || s.used != len(p.payload) {
+			b.Fatal("receive failed", err)
+		}
+	}
+}
