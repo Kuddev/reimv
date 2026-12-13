@@ -27,6 +27,7 @@ type process struct {
 	desktop         *displaySession
 	readiness       *readyCheck
 	cancelStart     context.CancelFunc
+	warmStart       bool
 	restoring       bool
 	cancelTrim      func()
 	reclaim         *diskReclaim
@@ -260,6 +261,7 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 		p.record.Accelerator = "whpx"
 	}
 	p.bootLog, p.bootStart, p.bootCaches = bootLog, bootStart, caches
+	p.warmStart = warmTag != ""
 	p.record.CaptureMemoryBudget(cmd)
 	m.active[id] = p
 	launched = true
@@ -546,6 +548,9 @@ func (m *Manager) Stop(ctx context.Context, id string) (vm.Record, error) {
 	if p.record.State == "starting" || p.record.State == "running" {
 		p.record.State = "stopping"
 		p.record.Detail = "已请求客体正常关机"
+		if check := p.readiness; check != nil && check.cancel != nil {
+			check.cancel()
+		}
 	}
 	m.mu.Unlock()
 	select {
