@@ -288,13 +288,19 @@ func (s *displaySession) forwardUpdates(source <-chan engine.NativeDisplayUpdate
 						s.requestResolution()
 					}
 				}
-				out.Frame = &uiapi.DisplayFrame{
-					Dirty: f.Dirty, Texture: f.SharedTexture(),
-					Frame: &uiapi.Frame{Revision: update.Revision, Width: f.Width, Height: f.Height, Stride: f.Stride, BGRA: f.Pixels},
-					Descriptor: &uiapi.FrameDescriptor{Path: update.Path, Generation: update.Generation, Sequence: f.Sequence, Revision: update.Revision,
+				// Pixels stay mapped. The three metadata records have one lease
+				// lifetime, so allocate them together on the forwarding path.
+				lease := &struct {
+					frame      uiapi.DisplayFrame
+					pixels     uiapi.Frame
+					descriptor uiapi.FrameDescriptor
+				}{
+					pixels: uiapi.Frame{Revision: update.Revision, Width: f.Width, Height: f.Height, Stride: f.Stride, BGRA: f.Pixels},
+					descriptor: uiapi.FrameDescriptor{Path: update.Path, Generation: update.Generation, Sequence: f.Sequence, Revision: update.Revision,
 						Width: uint32(f.Width), Height: uint32(f.Height), Stride: uint32(f.Stride), TimestampNS: f.TimestampNS, ABIVersion: uiapi.FrameABIVersion, Format: uiapi.FrameBGRA8},
-					Release: f.Release,
 				}
+				lease.frame = uiapi.DisplayFrame{Frame: &lease.pixels, Descriptor: &lease.descriptor, Dirty: f.Dirty, Texture: f.SharedTexture(), Release: f.Release}
+				out.Frame = &lease.frame
 			}
 			s.updates <- out
 		}

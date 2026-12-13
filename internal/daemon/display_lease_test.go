@@ -2,12 +2,14 @@ package daemon
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/Kuddev/sinapis/internal/engine"
+	"github.com/Kuddev/sinapis/internal/framebus"
 	"github.com/Kuddev/sinapis/internal/uiapi"
 	"github.com/Kuddev/sinapis/internal/vm"
 )
@@ -112,6 +114,49 @@ func BenchmarkDisplayAdmission(b *testing.B) {
 		_, err := target.OpenDisplay(b.Context(), uiapi.DisplayRequest{ID: spec.ID, Scale: 0})
 		if err == nil || err.Error() != "invalid native display request" {
 			b.Fatal(err)
+		}
+	}
+}
+
+// Replay one pinned slot through the native forwarding goroutine and back.
+func BenchmarkDisplayForwardLease(b *testing.B) {
+	_, size, err := framebus.Layout(7, 5)
+	if err != nil {
+		b.Fatal(err)
+	}
+	data := make([]byte, size)
+	if err := framebus.Initialize(data, 7, 5); err != nil {
+		b.Fatal(err)
+	}
+	binary.LittleEndian.PutUint64(data[136:], 1)
+	path := filepath.Join(b.TempDir(), "frames")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		b.Fatal(err)
+	}
+	buf, err := framebus.Open(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer buf.Close()
+	s := &displaySession{ctx: b.Context(), updates: make(chan uiapi.DisplayUpdate, 1)}
+	src := make(chan engine.NativeDisplayUpdate)
+	done := make(chan struct{})
+	go func() { defer close(done); s.forwardUpdates(src) }()
+	defer func() { close(src); <-done }()
+	b.ReportAllocs()
+	for b.Loop() {
+		f, err := buf.AcquireSequence(1)
+		if err != nil {
+			b.Fatal(err)
+		}
+		src <- engine.NativeDisplayUpdate{Frame: f, Path: path, Generation: 1, Revision: 1}
+		got := (<-s.updates).Frame
+		if &got.Frame.BGRA[0] != &f.Pixels[0] || got.Descriptor.Sequence != 1 {
+			b.Fatal("lost mapped slot")
+		}
+		got.Release()
+		if f.Pixels != nil {
+			b.Fatal("retained slot")
 		}
 	}
 }
