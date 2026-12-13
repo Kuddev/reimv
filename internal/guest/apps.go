@@ -150,14 +150,33 @@ func (c *Client) Install(ctx context.Context, guestPath string) (InstallResult, 
 }
 
 func (c *Client) Launch(ctx context.Context, bundleID string) (LaunchResult, error) {
+	return LaunchApp(ctx, c.RPC, bundleID)
+}
+
+// LaunchApp runs the same launch and evidence checks for direct and post-install launches.
+// A failed or timed-out request must never result in a second apps.launch.
+func LaunchApp(ctx context.Context, rpc launchRPC, bundleID string) (LaunchResult, error) {
 	if strings.TrimSpace(bundleID) == "" {
 		return LaunchResult{}, errors.New("启动应用需要 bundle ID")
 	}
-	data, err := c.RPC(ctx, "apps.launch", map[string]string{"bundle_id": bundleID})
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return LaunchResult{}, err
 	}
-	return ConfirmLaunch(ctx, c.RPC, bundleID, data)
+	var timing LaunchTiming
+	report := LaunchObserver(ctx)
+	if report != nil {
+		rpc = timing.observe(rpc)
+	}
+	data, err := rpc(ctx, "apps.launch", map[string]string{"bundle_id": bundleID})
+	var result LaunchResult
+	if err == nil {
+		result, err = ConfirmLaunch(ctx, rpc, bundleID, data)
+	}
+	if report != nil {
+		timing.Verified = result.FrontmostVerified
+		report(timing)
+	}
+	return result, err
 }
 
 // DecodeInstall validates the result contract exposed by vphoned's
@@ -182,7 +201,7 @@ var errLaunchPending = errors.New("客体尚未确认应用进程或前台状态
 
 // ConfirmLaunch allows one read-only observation after a valid but inconclusive
 // launch reply. SpringBoard may publish a new scene after the installer returns.
-func ConfirmLaunch(ctx context.Context, rpc func(context.Context, string, any) (json.RawMessage, error), bundleID string, data json.RawMessage) (LaunchResult, error) {
+func ConfirmLaunch(ctx context.Context, rpc launchRPC, bundleID string, data json.RawMessage) (LaunchResult, error) {
 	result, err := DecodeLaunch(data)
 	if !errors.Is(err, errLaunchPending) {
 		return result, err

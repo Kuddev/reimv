@@ -151,14 +151,18 @@ func installFile(ctx context.Context, client Guest, device *ipa.Device, f *os.Fi
 		return result, fmt.Errorf("应用已安装，启动前取消：%w", err)
 	}
 	notify("启动应用", -1)
-	data, err = client.RPC(ctx, "apps.launch", map[string]string{"bundle_id": result.App.BundleID})
-	if err != nil {
+	var launchFailed bool
+	launched, err := guest.LaunchApp(ctx, func(ctx context.Context, method string, params any) (json.RawMessage, error) {
+		if method == "apps.foreground" {
+			notify("核实应用前台状态", -1)
+		}
+		reply, err := client.RPC(ctx, method, params)
+		launchFailed = method == "apps.launch" && err != nil
+		return reply, err
+	}, result.App.BundleID)
+	if launchFailed {
 		return result, fmt.Errorf("应用已安装，但启动失败：%w", err)
 	}
-	launched, err := guest.ConfirmLaunch(ctx, func(ctx context.Context, method string, params any) (json.RawMessage, error) {
-		notify("核实应用前台状态", -1)
-		return client.RPC(ctx, method, params)
-	}, result.App.BundleID, data)
 	result.GuestLaunch = launched
 	result.PID, result.FrontmostVerified = launched.PID, launched.FrontmostVerified
 	result.warn(launched.Warning)
