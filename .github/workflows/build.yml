@@ -1,0 +1,55 @@
+name: Build and validate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launcher-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: "off"
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -mod=vendor ./...
+      - run: go vet -mod=vendor ./...
+      - run: go test -mod=vendor -race ./...
+        env:
+          CGO_ENABLED: "1"
+
+  package:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Validate native host
+        run: go test -mod=vendor ./...
+      - name: Build portable package
+        run: python scripts/build.py
+      - name: Exercise packaged CLI and IPC
+        run: python scripts/smoke.py --host
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: reimv-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            build/*.zip
+            build/*.zip.sha256
