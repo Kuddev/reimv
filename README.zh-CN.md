@@ -19,6 +19,7 @@
 <p>
   <a href="https://github.com/Kuddev/reimv/stargazers"><img src="https://img.shields.io/github/stars/Kuddev/reimv?style=flat-square&logo=github&color=087A60" alt="GitHub Stars" /></a>
   <a href="https://github.com/Kuddev/reimv/releases"><img src="https://img.shields.io/github/v/release/Kuddev/reimv?include_prereleases&style=flat-square&label=Release" alt="最新预览版" /></a>
+  <img src="https://img.shields.io/badge/QQ%E7%BE%A4-1138533006-1677FF?style=flat-square&logo=qq&logoColor=white" alt="QQ群 1138533006" />
   <a href="https://linux.do"><img src="https://img.shields.io/badge/%E5%8F%8B%E9%93%BE-linux.do-ffb003?style=flat-square&logo=discourse&logoColor=white" alt="linux.do" /></a>
 </p>
 
