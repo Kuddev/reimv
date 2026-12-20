@@ -618,10 +618,10 @@ const (
 	AppIconSampling        = 2
 )
 
-var AppIconGradient = [2]gfx.Color{gfx.RGB24(0xE1E6F4), gfx.RGB24(0xD7E0F2)}
-var AppIconNavy = gfx.RGB24(0x060E31)
-var AppIconAccent = gfx.RGB24(0x0023FB)
-var AppIconPill = gfx.RGB24(0xF7F8FC)
+var AppIconGradient = [2]gfx.Color{gfx.RGB24(0xDBE6FA), gfx.RGB24(0xDBE6FA)}
+var AppIconNavy = gfx.RGB24(0x0D1E48)
+var AppIconAccent = gfx.RGB24(0x2852F4)
+var AppIconPill = gfx.RGB24(0xDBE6FA)
 var AppIconSizes = []int{16, 20, 24, 32, 40, 48, 64, 96, 128, 256}
 var TrayIconSizes = []int{16, 20, 24, 32}
 var DevicesIcon = gfx.Icon{ViewBox: 18, Stroke: 1.5, Cap: gfx.CapRound, Join: gfx.JoinRound, Commands: []gfx.PathCommand{
