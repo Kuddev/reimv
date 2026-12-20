@@ -9,20 +9,23 @@
 便携启动器 <= 40 MB · 搭载 [FastQVM](https://github.com/Kuddev/fastqvm) 引擎 · 支持 Windows x64、Linux 与 macOS Apple Silicon
 
 <p>
-  <a href="https://reimv.ketty.ccwu.cc/?lang=zh"><img src="https://img.shields.io/badge/Website-reimv.ketty.ccwu.cc-087A60?style=flat-square" alt="官方网站" /></a>
-  <a href="https://github.com/Kuddev/reimv/actions/workflows/build.yml"><img src="https://github.com/Kuddev/reimv/actions/workflows/build.yml/badge.svg" alt="构建与校验" /></a>
-  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.26%2B-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26+" /></a>
-  <a href="docs/architecture.md"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-2F6FDB?style=flat-square" alt="支持平台" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Kuddev/reimv?style=flat-square&color=087A60" alt="许可证" /></a>
+  <a href="https://reimv.ketty.ccwu.cc/?lang=zh"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-reimv.ketty.ccwu.cc-0023FB?style=for-the-badge" alt="官方网站" /></a>
+  <img src="https://img.shields.io/badge/QQ%E7%BE%A4-1138533006-1677FF?style=for-the-badge&logo=qq&logoColor=white" alt="QQ群 1138533006" />
+  <a href="assets/wechat-group-qr.jpg"><img src="https://img.shields.io/badge/%E5%BE%AE%E4%BF%A1%E4%BA%A4%E6%B5%81%E7%BE%A4-%E6%89%AB%E7%A0%81%E5%8A%A0%E5%85%A5-07C160?style=for-the-badge&logo=wechat&logoColor=white" alt="微信交流群" /></a>
+  <a href="https://linux.do"><img src="https://img.shields.io/badge/%E5%8F%8B%E9%93%BE-linux.do-FFB003?style=for-the-badge&logo=discourse&logoColor=white" alt="linux.do" /></a>
 </p>
 
 <p>
-  <a href="https://github.com/Kuddev/reimv/stargazers"><img src="https://img.shields.io/github/stars/Kuddev/reimv?style=flat-square&logo=github&color=087A60" alt="GitHub Stars" /></a>
-  <a href="https://github.com/Kuddev/reimv/releases"><img src="https://img.shields.io/github/v/release/Kuddev/reimv?include_prereleases&style=flat-square&label=Release" alt="最新预览版" /></a>
-  <img src="https://img.shields.io/badge/QQ%E7%BE%A4-1138533006-1677FF?style=flat-square&logo=qq&logoColor=white" alt="QQ群 1138533006" />
-  <a href="#wechat-group"><img src="https://img.shields.io/badge/%E5%BE%AE%E4%BF%A1%E4%BA%A4%E6%B5%81%E7%BE%A4-%E6%89%AB%E7%A0%81%E5%8A%A0%E5%85%A5-07C160?style=flat-square&logo=wechat&logoColor=white" alt="微信交流群" /></a>
-  <a href="https://linux.do"><img src="https://img.shields.io/badge/%E5%8F%8B%E9%93%BE-linux.do-ffb003?style=flat-square&logo=discourse&logoColor=white" alt="linux.do" /></a>
+  <a href="https://github.com/Kuddev/reimv/stargazers"><img src="https://img.shields.io/github/stars/Kuddev/reimv?style=flat-square&logo=github&color=060E31" alt="GitHub Stars" /></a>
+  <a href="https://github.com/Kuddev/reimv/releases"><img src="https://img.shields.io/github/v/release/Kuddev/reimv?include_prereleases&style=flat-square&label=Release&color=0023FB" alt="最新预览版" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Kuddev/reimv?style=flat-square&color=060E31" alt="许可证" /></a>
 </p>
+
+<details>
+  <summary>微信交流群二维码（点击展开扫码，12 月 27 日前有效）</summary>
+  <br />
+  <img src="assets/wechat-group-qr.jpg" width="220" alt="ReimV 微信交流群二维码" />
+</details>
 
 [English](README.md) · **简体中文**
 
@@ -140,17 +143,6 @@ python3 scripts/build.py
 - 构建产物附带 `BUILD.json` 和 SHA-256 清单，便携包超过 40 MB 时打包脚本会主动报错拦截。
 - 当前开发预览包未配置代码签名，macOS `.app` 未公证；实际下载地址、目标架构与校验值以 GitHub Release 附件为准。
 - Mujica 固定在 `reimv-polish` 提交 `a9b3347` 并已 vendor 源码，构建不需要任何私有访问令牌。
-
-## 社区交流
-
-<a id="wechat-group"></a>
-
-- **QQ 群：** `1138533006`
-- **微信交流群：** 扫描下方二维码加入 **Reivm 交流群**（二维码 7 天内有效，12 月 27 日前有效）：
-
-<p>
-  <a href="assets/wechat-group-qr.jpg"><img src="assets/wechat-group-qr.jpg" width="240" alt="ReimV 微信交流群二维码" /></a>
-</p>
 
 ## 文档与许可
 
