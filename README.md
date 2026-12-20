@@ -42,25 +42,25 @@ Paired with [FastQVM](https://github.com/Kuddev/fastqvm), ReimV manages prepared
 - **Windows IPA Dev Loop:** [docs/windows-ios-devloop.md](docs/windows-ios-devloop.md)
 
 <p align="center">
-  <img src="docs/screenshots/v2/library-dark-1280x800.png" alt="ReimV UI v4 dark device library" width="1040" />
+  <img src="docs/screenshots/v2/library-dark-1280x800.png" alt="ReimV spatial focus desk (dark)" width="1040" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/v2/detail-apps-dark-1280x800.png" alt="ReimV UI v4 device detail and IPA app manager" width="1040" />
+  <img src="docs/screenshots/v2/detail-apps-dark-1280x800.png" alt="ReimV spatial focus desk with IPA app manager" width="1040" />
 </p>
 
 <details>
-  <summary>More UI v4 previews (Live Device Stage &amp; Light Theme)</summary>
+  <summary>More UI previews (Asymmetric Fleet Gallery &amp; Swiss Paper Light Theme)</summary>
   <br />
   <p align="center">
-    <img src="docs/screenshots/v2/live-stage-dark-1280x800.png" alt="ReimV UI v4 live interactive iOS device stage" width="1040" />
+    <img src="docs/screenshots/v2/live-stage-dark-1280x800.png" alt="ReimV asymmetric fleet gallery" width="1040" />
   </p>
   <p align="center">
-    <img src="docs/screenshots/v2/library-light-1280x800.png" alt="ReimV UI v4 light device library" width="1040" />
+    <img src="docs/screenshots/v2/library-light-1280x800.png" alt="ReimV spatial focus desk (Swiss Paper light)" width="1040" />
   </p>
 </details>
 
-*UI v4 desktop design preview embedding real iOS 26.6.2 frame-bus captures from FastQVM on Windows x64; host/device list entries and task states use fixture data.*
+*Spatial desktop UI design preview (icon-free typographic rail + live stage-first layout) embedding real iOS 26.6.2 frame-bus captures from FastQVM on Windows x64; host/device list entries and task states use fixture data.*
 
 ## Key Capabilities
 

@@ -42,25 +42,25 @@ ReimV是基于 Go 与 [Mujica UI](https://github.com/Kuddev/mujica-ui) 构建的
 - **Windows iOS 应用开发循环：** [docs/windows-ios-devloop.md](docs/windows-ios-devloop.md)
 
 <p align="center">
-  <img src="docs/screenshots/v2/library-dark-1280x800.png" alt="ReimV UI v4 深色设备资料库" width="1040" />
+  <img src="docs/screenshots/v2/library-dark-1280x800.png" alt="ReimV 空间焦点台（深色）" width="1040" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/v2/detail-apps-dark-1280x800.png" alt="ReimV UI v4 设备详情与 IPA 应用管理" width="1040" />
+  <img src="docs/screenshots/v2/detail-apps-dark-1280x800.png" alt="ReimV 空间焦点台与 IPA 应用管理" width="1040" />
 </p>
 
 <details>
-  <summary>更多 UI v4 预览（实时交互设备舞台与浅色主题）</summary>
+  <summary>更多界面预览（非对称设备集画廊与浅色 Swiss Paper 主题）</summary>
   <br />
   <p align="center">
-    <img src="docs/screenshots/v2/live-stage-dark-1280x800.png" alt="ReimV UI v4 实时交互设备舞台" width="1040" />
+    <img src="docs/screenshots/v2/live-stage-dark-1280x800.png" alt="ReimV 非对称设备集画廊" width="1040" />
   </p>
   <p align="center">
-    <img src="docs/screenshots/v2/library-light-1280x800.png" alt="ReimV UI v4 浅色设备资料库" width="1040" />
+    <img src="docs/screenshots/v2/library-light-1280x800.png" alt="ReimV 空间焦点台（浅色 Swiss Paper）" width="1040" />
   </p>
 </details>
 
-*以上为 ReimV UI v4 桌面端界面设计预览，手机屏幕为 Windows x64 下 FastQVM 实机直出的 iOS 26.6.2 帧总线画面，设备列表与任务进度为示例数据。*
+*以上为 ReimV 桌面端空间焦点台界面设计预览（无图标纯排印左轨 + 实机聚焦非对称布局），手机屏幕为 Windows x64 下 FastQVM 实机直出的 iOS 26.6.2 帧总线画面，设备列表与任务进度为示例数据。*
 
 ## 核心能力
 
