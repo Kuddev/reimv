@@ -20,6 +20,7 @@ Portable package <= 40 MB · Powered by [FastQVM](https://github.com/Kuddev/fast
   <a href="https://github.com/Kuddev/reimv/stargazers"><img src="https://img.shields.io/github/stars/Kuddev/reimv?style=flat-square&logo=github&color=087A60" alt="GitHub Stars" /></a>
   <a href="https://github.com/Kuddev/reimv/releases"><img src="https://img.shields.io/github/v/release/Kuddev/reimv?include_prereleases&style=flat-square&label=Release" alt="Release" /></a>
   <img src="https://img.shields.io/badge/QQ%20Group-1138533006-1677FF?style=flat-square&logo=qq&logoColor=white" alt="QQ Group 1138533006" />
+  <a href="#wechat-group"><img src="https://img.shields.io/badge/WeChat-ReimV%20Group-07C160?style=flat-square&logo=wechat&logoColor=white" alt="WeChat Group" /></a>
   <a href="https://linux.do"><img src="https://img.shields.io/badge/%E5%8F%8B%E9%93%BE-linux.do-ffb003?style=flat-square&logo=discourse&logoColor=white" alt="linux.do" /></a>
 </p>
 
@@ -139,6 +140,17 @@ python3 scripts/build.py
 - Portable archives include `BUILD.json` and SHA-256 manifests; packaging fails if an archive exceeds 40 MB.
 - Development preview packages are unsigned and macOS `.app` bundles are not notarized. Check actual GitHub Release attachments for download URLs, architectures, and SHA-256 checksums.
 - Mujica UI is vendored at `reimv-polish` commit `a9b3347`, requiring no private tokens to build.
+
+## Community
+
+<a id="wechat-group"></a>
+
+- **QQ Group:** `1138533006`
+- **WeChat Group:** Scan the QR code below to join the **Reivm** community group (valid for 7 days until Dec 27):
+
+<p>
+  <a href="assets/wechat-group-qr.jpg"><img src="assets/wechat-group-qr.jpg" width="240" alt="ReimV WeChat Group QR Code" /></a>
+</p>
 
 ## Documentation and Licenses
 
