@@ -51,8 +51,7 @@ func (b *Backend) download(ctx context.Context, request uiapi.Request, emit func
 	downloadOptions := b.downloadOptions()
 	if downloadOptions.DownloadSource == "apple" {
 		mirror = ""
-	}
-	if mirror == "" {
+	} else if mirror == "" {
 		mirror = downloadOptions.Mirror
 	}
 	if downloadOptions.DownloadSource != "" && downloadOptions.DownloadSource != "auto" && downloadOptions.DownloadSource != "apple" {

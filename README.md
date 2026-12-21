@@ -6,7 +6,7 @@
 
 **A lightweight, native cross-platform virtual machine launcher built with Go and Mujica UI**
 
-Portable package <= 40 MB · Powered by [FastQVM](https://github.com/Kuddev/fastqvm) · Windows x64, Linux, and macOS Apple Silicon
+Windows x64 preview · [Download ReimV](https://github.com/Kuddev/reimv/releases/tag/v0.1.2-preview) · [FastQVM engine source](https://github.com/Kuddev/fastqvm)
 
 <p>
   <a href="https://reimv.ketty.ccwu.cc"><img src="https://img.shields.io/badge/Website-reimv.ketty.ccwu.cc-0023FB?style=for-the-badge" alt="Website" /></a>
@@ -33,40 +33,39 @@ Portable package <= 40 MB · Powered by [FastQVM](https://github.com/Kuddev/fast
 
 ---
 
-ReimV (ReimV, "a universe inside a mustard seed") is a native Go + [Mujica UI](https://github.com/Kuddev/mujica-ui) virtual machine launcher designed to keep the desktop package compact while provisioning runtimes and system images on demand. `v0.1.2-preview` focuses on native Windows x64 first, alongside Linux x64 and macOS Apple Silicon hosts.
-
-Paired with [FastQVM](https://github.com/Kuddev/fastqvm), ReimV manages prepared iOS VMs, supports session wake/unlock and multi-touch gesture input, drives repeatable IPA build-install-launch loops via `vphoned`, isolates test baselines with `qcow2` snapshots, and exposes a stdio MCP server for semantic UI automation.
-
-- **Official Website:** [reimv.ketty.ccwu.cc](https://reimv.ketty.ccwu.cc)
-- **Windows Setup & Acceptance:** [docs/windows-test.md](docs/windows-test.md)
-- **Windows IPA Dev Loop:** [docs/windows-ios-devloop.md](docs/windows-ios-devloop.md)
-
 <p align="center">
-  <img src="docs/screenshots/v2/library-dark-1280x800.png" alt="ReimV spatial focus desk (dark)" width="1040" />
+  <img src="docs/screenshots/preview/workspace.jpg" width="1040" alt="ReimV on Windows with an iPhone 16 in the library and a separate portrait window" />
 </p>
 
+**Run an existing iOS device in its own window.** Start it from the library, swipe up from the bottom of the screen, and use the side toolbar for screenshots and other controls. The overview stays in sync with the device window.
+
+[**Download the Windows x64 launcher**](https://github.com/Kuddev/reimv/releases/download/v0.1.2-preview/reimv-0.1.2-preview-windows-amd64.zip) · [Setup guide](docs/windows-test.md) · [IPA development](docs/windows-ios-devloop.md)
+
+> **Before you download:** This unsigned preview is for users who already have a prepared, authorized VM and a compatible [FastQVM](https://github.com/Kuddev/fastqvm) build. The launcher does not include the engine. Some component downloads currently return HTTP 404, so creating a new device from scratch is not supported in this release.
+>
+> **Apple software disclaimer:** ReimV is independent of Apple Inc. It does not host, mirror or distribute Apple proprietary source code, OS images, firmware, ROMs or preinstalled systems. When requested, your computer retrieves Apple firmware directly from Apple. Use only software and hardware authorized by the applicable licenses. [Full disclaimer](DISCLAIMER.md)
+
+## Installation progress
+
 <p align="center">
-  <img src="docs/screenshots/v2/detail-apps-dark-1280x800.png" alt="ReimV spatial focus desk with IPA app manager" width="1040" />
+  <img src="docs/screenshots/preview/install.gif" width="918" alt="A phone assembles in layers as the active task advances from 0% to 100%" />
 </p>
+
+The front card shows the active step, progress and transfer speed. The remaining devices wait behind it. This animation uses sample data rendered by [ReimV Studio](docs/studio.md), not a recording of a firmware installation.
 
 <details>
-  <summary>More UI previews (Asymmetric Fleet Gallery &amp; Swiss Paper Light Theme)</summary>
-  <br />
-  <p align="center">
-    <img src="docs/screenshots/v2/live-stage-dark-1280x800.png" alt="ReimV asymmetric fleet gallery" width="1040" />
-  </p>
-  <p align="center">
-    <img src="docs/screenshots/v2/library-light-1280x800.png" alt="ReimV spatial focus desk (Swiss Paper light)" width="1040" />
-  </p>
+  <summary>See boot, lock screen, home screen and both themes</summary>
+  <p><img src="docs/screenshots/preview/boot-to-home.jpg" width="1040" alt="Three real captures from a prepared iPhone 16 running iOS 26.6.2 on Windows: boot, lock screen and home screen" /></p>
+  <p>The boot and desktop images are captures from different moments of a Windows x64 test with a prepared iOS 26.6.2 device. The layouts below use sample data.</p>
+  <p><img src="docs/screenshots/preview/device-dark.jpg" width="1040" alt="Dark device overview with display and hardware controls" /></p>
+  <p><img src="docs/screenshots/preview/queue.jpg" width="1040" alt="Light theme with a stacked installation queue and progress beside the device name" /></p>
 </details>
-
-*Spatial desktop UI design preview (icon-free typographic rail + live stage-first layout) embedding real iOS 26.6.2 frame-bus captures from FastQVM on Windows x64; host/device list entries and task states use fixture data.*
 
 ## Key Capabilities
 
-- **Native Mujica Desktop & Unified CLI:** Device library, guided creation wizard, task timeline, device viewport, runtime manager, environment checks, and settings. Includes mustard-jade light/dark themes, Classic presets, system appearance sync, Chinese/English localization, reduced motion, and full keyboard navigation.
+- **Native desktop and CLI:** Manage devices, check available storage before creating a device, and adjust resolution and refresh rate after shutdown. Built with Go and [Mujica UI](https://github.com/Kuddev/mujica-ui), with light and dark themes, English and Chinese, and reduced motion.
 - **Virtualized Performance:** 1,000-device library paints in ~0.50 ms with zero heap allocations on the warmed Linux arm64 reference host, alongside bounded command search, log drawer, cancellable tasks, and diagnostic export.
-- **Persistent Background Daemon:** Closing the desktop window keeps running VMs alive. Handles VM registration, graceful shutdown, run-guard locks against dual-write corruption, host-to-guest timezone sync, and separate wake-screen vs. unlock receipts on resume.
+- **Shutdown protection:** Choose what to do with running devices when closing the launcher. ReimV keeps the disk locked until the engine exits. Forced shutdown requires confirmation after a normal shutdown times out.
 - **Interactive Device Input & Audio:** 120 Hz device input queue with two-finger scroll continuation, wheel merging, and target switching; VirtIO audio support over DirectSound with underrun/buffer-loss recovery when paired with the signed guest HAL.
 - **IPA Development Loop:** XML/binary plist inspection, streaming upload, installation, launch, crash log retrieval, and separate receipts for installation status, process PID, and RunningBoard foreground verification.
 - **Baseline Snapshots & AI Automation (MCP):** External `qcow2` baseline snapshots with SHA-256 verification and a native stdio MCP JSON-RPC 2.0 server (`reimv mcp`) over `virtio-vsock` offering semantic UI tree tools (`ios_ui_snapshot`, `ios_ui_query`, `ios_ui_click`, `ios_ui_fill`, `ios_ui_wait_for`, `ios_ui_assert`, `ios_ui_diff`).
@@ -99,14 +98,14 @@ Extract the ReimV launcher to a writable directory and place the native FastQVM 
 
 ```powershell
 .\reimvctl.exe doctor
-.\reimvctl.exe vm create --engine reimv-ios --name iPhone16 --directory 'D:\ReimVVMs\iPhone16' --runtime "$PWD\engine" --cpus 4 --memory-gib 4 --disk-gib 32 --cid 3
+.\reimvctl.exe vm create --engine sinapis-ios --name iPhone16 --directory 'D:\ReimVVMs\iPhone16' --runtime "$PWD\engine" --cpus 4 --memory-gib 4 --disk-gib 32 --cid 3
 .\reimvctl.exe vm list
 .\reimvctl.exe vm start VM_ID
 .\reimvctl.exe vm status VM_ID
 .\reimv.exe
 ```
 
-Unlock the guest in the device viewport, install IPAs once the guest agent is ready, and use `.\reimvctl.exe vm stop VM_ID` for a graceful shutdown. Closing the desktop window leaves running VMs active in the background. See [docs/windows-test.md](docs/windows-test.md) and [docs/windows-ios-devloop.md](docs/windows-ios-devloop.md).
+Unlock the guest in the device viewport, install IPAs once the guest agent is ready, and use `.\reimvctl.exe vm stop VM_ID` for a graceful shutdown. The close dialog lets you choose whether to shut down active devices or leave them running. See [docs/windows-test.md](docs/windows-test.md) and [docs/windows-ios-devloop.md](docs/windows-ios-devloop.md).
 
 ### Linux / WSL CLI
 

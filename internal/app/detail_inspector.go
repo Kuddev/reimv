@@ -220,7 +220,7 @@ func (m *Model) hardwarePanel(c ui.C, device *uiapi.Device) {
 }
 
 func (m *Model) phoneResolutionPresets(c ui.C, locked bool) {
-	ui.Text(c, m.tr("按实际像素分辨率与刷新率配置显示输出；修改后自动锁定 NVRAM 并备份客体显示缓存")).FontSize(design.FontCaption).Color(m.palette.Tertiary)
+	ui.Text(c, m.tr("关机后可修改分辨率和刷新率。")).FontSize(design.FontCaption).Color(m.palette.Tertiary)
 
 	ui.Row(c).FillWidth().Gap(design.S8).Children(func() {
 		for _, preset := range iosDisplayPresets {
@@ -566,7 +566,7 @@ func (m *Model) aiBridgePanel(c ui.C, device *uiapi.Device) {
 					ui.Text(c, m.tr(status)).FontSize(design.FontMicro).Color(m.palette.TonalText)
 				})
 			})
-			ui.Text(c, m.tr("通过 virtio-vsock 直连客体 vphoned，支持类似 HTML/Playwright 的语义元素树读写、选择器点击、等待与断言，无需反复截图")).FontSize(design.FontCaption).Color(m.palette.Tertiary)
+			ui.Text(c, m.tr("连接后可查看界面元素、执行点击并检查结果。")).FontSize(design.FontCaption).Color(m.palette.Tertiary)
 
 			m.property(c, "客体端点", known(endpoint))
 			m.property(c, "通信协议", "MCP JSON-RPC 2.0 (stdio)")

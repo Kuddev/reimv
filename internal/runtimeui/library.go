@@ -121,6 +121,11 @@ func (b *Backend) load(ctx context.Context, refresh bool) (uiapi.Snapshot, error
 		} else {
 			item = device(record, confirmed)
 		}
+		if confirmed && item.State == "stopping" && record.NativeGuestID() == vm.IOSARM64 {
+			if forced, ok := controller.(forceStopController); ok && forced.CanForceStop(record.ID) {
+				item.Capabilities["force-stop"] = uiapi.Capability{Available: true}
+			}
+		}
 		if confirmed && snapshots != nil && (record.Engine == uiapi.NativeIOSEngine || record.Engine == "vphone-linux") {
 			item.Capabilities["vm.compact"] = compactCapability(record)
 			loadSnapshotInfo(inventoryCtx, snapshots, &item)
@@ -191,6 +196,9 @@ func (b *Backend) load(ctx context.Context, refresh bool) (uiapi.Snapshot, error
 		}
 		snapshot.Runtimes = append(snapshot.Runtimes, item)
 	}
+	if installed, ok := installedNativeIOS(options.DataDir, records); ok {
+		snapshot.Runtimes = append(snapshot.Runtimes, installed)
+	}
 	sort.Slice(snapshot.Tasks, func(i, j int) bool { return snapshot.Tasks[i].ID < snapshot.Tasks[j].ID })
 	return snapshot, ctx.Err()
 }
@@ -254,6 +262,9 @@ func projectDevice(record vm.Record, confirmed bool, capabilities map[string]uia
 		d.Network = "NAT (virtio-net)"
 		d.DisplayHz = engine.DisplayHz(record.DisplayHz)
 		if record.NativeGuestID() == vm.IOSARM64 {
+			if (state == "starting" || state == "stopping" || state == "stopped" || state == "failed") && !record.GuestReady && record.BootIssue == "root-mount" {
+				d.BootIssue = record.BootIssue
+			}
 			d.Display, d.DisplayScale = nativeDisplaySummary(record.Directory, d.DisplayHz)
 			// A native bridge is bound by the owning daemon for one process.
 			// Never substitute a host default or a previous guest's port.

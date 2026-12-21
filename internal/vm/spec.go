@@ -10,27 +10,30 @@ import (
 )
 
 type Spec struct {
-	Build        string    `json:"build,omitempty"`
-	Updated      time.Time `json:"updated"`
-	MemoryMB     int       `json:"memory_mb,omitempty"`
-	Disks        []Disk    `json:"disks,omitempty"`
-	LegacyID     string    `json:"legacy_id,omitempty"`
-	LegacySHA256 string    `json:"legacy_sha256,omitempty"`
-	System       string    `json:"system,omitempty"`
-	Version      string    `json:"version,omitempty"`
-	Model        string    `json:"model,omitempty"`
-	CPUs         int       `json:"cpus,omitempty"`
-	MemoryGiB    int       `json:"memory_gib,omitempty"`
-	DiskGiB      int       `json:"disk_gib,omitempty"`
-	DisplayHz    int       `json:"display_hz,omitempty"`
-	Endpoint     string    `json:"endpoint,omitempty"`
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Engine       string    `json:"engine"`
-	Directory    string    `json:"directory"`
-	Runtime      string    `json:"runtime"`
-	CID          uint32    `json:"cid"`
-	Created      time.Time `json:"created"`
+	// A portable engine must keep the original device topology. This is
+	// derived from the managed runtime at launch, never saved in a VM.
+	LegacyPhoneLayout bool      `json:"-"`
+	Build             string    `json:"build,omitempty"`
+	Updated           time.Time `json:"updated"`
+	MemoryMB          int       `json:"memory_mb,omitempty"`
+	Disks             []Disk    `json:"disks,omitempty"`
+	LegacyID          string    `json:"legacy_id,omitempty"`
+	LegacySHA256      string    `json:"legacy_sha256,omitempty"`
+	System            string    `json:"system,omitempty"`
+	Version           string    `json:"version,omitempty"`
+	Model             string    `json:"model,omitempty"`
+	CPUs              int       `json:"cpus,omitempty"`
+	MemoryGiB         int       `json:"memory_gib,omitempty"`
+	DiskGiB           int       `json:"disk_gib,omitempty"`
+	DisplayHz         int       `json:"display_hz,omitempty"`
+	Endpoint          string    `json:"endpoint,omitempty"`
+	ID                string    `json:"id"`
+	Name              string    `json:"name"`
+	Engine            string    `json:"engine"`
+	Directory         string    `json:"directory"`
+	Runtime           string    `json:"runtime"`
+	CID               uint32    `json:"cid"`
+	Created           time.Time `json:"created"`
 }
 
 type Record struct {
@@ -40,6 +43,7 @@ type Record struct {
 	State        string       `json:"state"`
 	Detail       string       `json:"detail,omitempty"`
 	Log          string       `json:"log"`
+	BootIssue    string       `json:"boot_issue,omitempty"` // Live daemon status, never part of the persisted Spec.
 	GuestReady   bool         `json:"guest_ready,omitempty"`
 	Accelerator  string       `json:"accelerator,omitempty"`
 }

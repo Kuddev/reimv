@@ -182,6 +182,14 @@ func (c controller) Log(ctx context.Context, id string) (string, error) {
 	return string(data), err
 }
 
+func (c controller) CanForceStop(id string) bool {
+	return c.manager.CanForceStop(id)
+}
+
+func (c controller) ForceStop(ctx context.Context, id string, force bool) (vm.Record, error) {
+	return c.manager.ForceStop(ctx, id, force)
+}
+
 func (c controller) ForceStart(ctx context.Context, id string) (vm.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return vm.Record{}, err

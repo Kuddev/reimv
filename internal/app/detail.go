@@ -20,6 +20,7 @@ var detailTabs = []struct{ id, label string }{
 	{"storage", "存储"},
 	{"network", "网络"},
 	{"ai", "AI 通信"},
+	{"health", "运行状况"},
 	{"advanced", "高级"},
 }
 
@@ -41,6 +42,11 @@ func (m *Model) deviceByID(id string) *uiapi.Device {
 	}
 	return nil
 }
+func (m *Model) showOverview(id string) {
+	m.selected = id
+	m.navigate("detail")
+}
+
 func (m *Model) deviceDetail(c ui.C) {
 	device := m.currentDevice()
 	if device == nil {
@@ -56,85 +62,169 @@ func (m *Model) deviceDetail(c ui.C) {
 	if !tabAvailable(m.detailTab) {
 		m.detailTab = "overview"
 	}
-	ui.Row(c).Gap(design.S8).Items(ui.Center).Children(func() {
-		if ui.Button(c, m.tr("设备")).Ghost().Small().Clicked() {
-			c.After(func() { m.navigate("library") })
+	m.syncHardwareDraft(device)
+	if m.detailTab == "overview" || m.detailTab == "" {
+		m.deviceOverview(c, device)
+		return
+	}
+	ui.Row(c).FillWidth().Gap(design.S8).Items(ui.Center).Children(func() {
+		if ui.Button(c, m.tr("返回")).Icon(lucide.ChevronLeft).Ghost().Clicked() {
+			c.After(func() { m.detailTab = "overview" })
 		}
-		ui.Text(c, "/ "+device.Name).FontSize(design.FontSmall).Color(m.palette.Tertiary)
-	})
-	ui.Scroll(c).FillWidth().Grow(1).PadBottom(design.S32).Gap(design.S24).Children(func() {
-		ui.Row(c).FillWidth().Pad(design.S20).Gap(design.S24).Radius(design.RDetail).Background(m.palette.Surface).Border(design.Hairline, m.palette.Hairline).Draw(shadowOne).Children(func() {
-			stage := m.stage(c, device.ID+"-detail", device, design.DetailStageHeight, design.DetailPhoneHeight, design.DetailLaptopWidth).Width(design.DetailStageWidth)
-			if m.canDisplay(device) {
-				stage.Hit(ui.ID(c.Part("open-screen")), m.tr("打开画面"))
-				if stage.Clicked() {
-					c.After(func() { m.openDevice(device.ID) })
-				}
+		ui.Text(c, device.Name).FontSize(design.FontSmall).Color(m.palette.Secondary).Ellipsis().Shrink(1)
+		for _, tab := range detailTabs {
+			if tab.id == m.detailTab {
+				ui.Text(c, "/  "+m.tr(tab.label)).FontSize(design.FontH3).Bold()
 			}
-			ui.Column(c).Grow(1).Gap(design.S8).Children(func() {
-				ui.Text(c, device.Name).FontSize(design.FontName).LineHeight(design.LineName).Bold()
-				ui.Flow(c).FillWidth().Gap(design.S6).Children(func() {
-					m.osBadge(c, device.System, device.Version)
-					ui.Text(c, modelName(device.Model)).FontSize(design.FontCaption).Color(m.palette.Tertiary)
-					m.engineBadge(c, device)
-				})
-				m.statusPill(c, device.State)
-				ui.Row(c).Gap(design.S8).MarginTop(design.S8).Children(func() {
-					m.deviceAction(c, device, false)
-					if isActiveDeviceState(device.State) {
-						if ui.Button(c, m.tr("关机")).Outline().Large().Disabled(!device.Capabilities["stop"].Available || m.busy).Clicked() {
-							m.call(c, "stop", device.ID)
-						}
-						if device.State == "paused" {
-							if m.canDisplay(device) && ui.Button(c, m.tr("打开画面")).Outline().Large().Clicked() {
-								c.After(func() { m.openDevice(device.ID) })
-							}
-						} else if ui.Button(c, m.tr("暂停")).Outline().Large().Disabled(!device.Capabilities["pause"].Available || m.busy).Clicked() {
-							m.call(c, "pause", device.ID)
-						}
-					}
-					more := ui.Button(c, m.tr("更多")).Icon(lucide.Ellipsis).IconOnly().Ghost().Large()
-					if more.Clicked() {
-						c.After(func() { m.detailMenuOpen = true })
-					}
-					ui.Menu(c, more, &m.detailMenuOpen, func(menu *ui.MenuItems) { m.deviceMenu(c, menu, device) })
-				})
-				ui.Row(c).Gap(design.S24).MarginTop(design.S8).Children(func() {
-					for _, item := range []struct{ value, label string }{{m.resourceValue(device.Resources.CPUs, ""), "核数"}, {m.resourceValue(device.Resources.MemoryGiB, "GB"), "内存"}, {m.resourceValue(device.Resources.DiskGiB, "GB"), "磁盘"}} {
-						ui.Column(c).Gap(design.S4).Children(func() {
-							ui.Text(c, item.value).FontSize(design.FontH3).Bold()
-							ui.Text(c, m.tr(item.label)).FontSize(design.FontCaption).Color(m.palette.Tertiary)
-						})
-					}
-				})
+		}
+		ui.Spacer(c)
+		m.detailMenu(c, device)
+	})
+	m.detailPanel(c, device)
+}
+
+func (m *Model) detailIdentity(c ui.C, device *uiapi.Device) {
+	ui.Column(c).FillWidth().PadBottom(design.S20).Gap(design.S6).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.S12).Items(ui.Center).Children(func() {
+			ui.Text(c, device.Name).FontSize(design.DetailTitleSize).LineHeight(design.DetailTitleLine).Bold().Ellipsis().Shrink(1)
+			ui.Row(c).Gap(design.S6).Items(ui.Center).Children(func() {
+				ledState := device.State
+				stateCol := m.palette.Secondary
+				if device.BootIssue != "" || canForceStopDevice(device) {
+					ledState, stateCol = "failed", m.palette.ErrorText
+				} else if device.State == "running" || m.displayConnected(device) {
+					ledState = "running"
+					stateCol = m.palette.RunningText
+				} else if device.State == "paused" {
+					stateCol = m.palette.PausedText
+				} else if device.State == "starting" {
+					stateCol = m.palette.Accent
+				}
+				m.led(c, ledState, false)
+				ui.Text(c, m.overviewStatus(device)).FontSize(design.FontCaption).Color(stateCol)
 			})
 		})
-		ui.Row(c).FillWidth().Height(design.StepperHeight).Gap(design.S20).Children(func() {
-			for _, tab := range detailTabs {
-				tab := tab
-				if !tabAvailable(tab.id) {
-					continue
-				}
-				ui.Column(c).Gap(design.S6).Children(func() {
-					label := m.tr(tab.label)
+		sub := shortOS(device.Version, device.System)
+		if name := modelName(device.Model); name != "" && !strings.EqualFold(name, strings.TrimSpace(device.Name)) && !strings.Contains(name, ",") {
+			sub = name + " · " + sub
+		}
+		ui.Text(c, sub).FillWidth().Ellipsis().FontSize(design.FontCaption).Color(m.palette.Secondary)
 
-					b := ui.Button(c, label).Ghost()
-					if b.Clicked() {
-						c.After(func() {
-							m.detailTab = tab.id
-							if tab.id == "apps" {
-								m.run(uiapi.Request{Action: "apps.list", ID: device.ID, Endpoint: device.Endpoint})
-							}
-						})
+		if device.BootIssue == "root-mount" && !m.startRequested(device) {
+			ui.Wrap(c, m.tr("无法读取启动盘。请在关机后重试。")).FillWidth().FontSize(design.FontSmall).Color(m.palette.ErrorText)
+		}
+		ui.Row(c).Gap(design.S8).Items(ui.Center).MarginTop(design.S8).Children(func() {
+			if device.BootIssue == "" || !isActiveDeviceState(device.State) {
+				m.deviceAction(c, device, false)
+			}
+			if isActiveDeviceState(device.State) {
+				if device.State == "paused" {
+					if m.canDisplay(device) && ui.Button(c, m.tr("打开画面")).Outline().Large().Clicked() {
+						c.After(func() { m.openDevice(device.ID) })
 					}
-					if m.detailTab == tab.id {
-						ui.Column(c).FillWidth().Height(design.S2).Background(m.palette.Accent)
+				} else if device.BootIssue == "" && ui.Button(c, m.tr("暂停")).Outline().Large().Disabled(!device.Capabilities["pause"].Available || m.busy).Clicked() {
+					m.call(c, "pause", device.ID)
+				}
+				if ui.Button(c, m.tr("关机")).Outline().Large().Disabled(!device.Capabilities["stop"].Available || m.busy).Clicked() {
+					m.call(c, "stop", device.ID)
+				}
+			}
+			m.detailMenu(c, device)
+		})
+	})
+}
+
+func (m *Model) detailResources(c ui.C, device *uiapi.Device) {
+	canQuickTune := device.Engine == uiapi.NativeIOSEngine && (device.State == "stopped" || device.State == "failed")
+	ui.Slot(c).FillWidth().Height(design.Hairline).Background(m.palette.Hairline)
+	ui.Column(c).FillWidth().PadY(design.S20).Gap(design.S12).Children(func() {
+		ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
+			if ui.Button(c, m.tr("硬件配置")).Link().Small().Color(m.palette.Secondary).Tooltip(m.tr("显示设置")).Clicked() {
+				c.After(func() { m.detailTab = "hardware" })
+			}
+			ui.Spacer(c)
+			if canQuickTune {
+				dirty := m.hwCPUs != device.Resources.CPUs || m.hwMemGiB != device.Resources.MemoryGiB
+				if dirty {
+					if ui.Button(c, m.tr("应用配额")).Link().Small().Disabled(m.busy).Clicked() {
+						req := uiapi.Request{
+							Action:    "vm.configure",
+							ID:        device.ID,
+							Directory: device.Directory,
+							Resources: uiapi.Resources{CPUs: m.hwCPUs, MemoryGiB: m.hwMemGiB, DiskGiB: device.Resources.DiskGiB},
+						}
+						c.After(func() { m.run(req) })
 					}
-				})
+				} else {
+					ui.Text(c, m.tr("已解锁 · 可微调")).FontSize(design.FontMicro).Color(m.palette.RunningText)
+				}
+			} else if isActiveDeviceState(device.State) {
+				ui.Text(c, m.tr("运行中锁定")).FontSize(design.FontMicro).Color(m.palette.Tertiary)
 			}
 		})
+
+		ui.Row(c).FillWidth().Gap(design.S24).Children(func() {
+			// CPU
+			ui.Column(c).Basis(design.Zero).Grow(1).Gap(design.S2).Children(func() {
+				ui.Row(c).Gap(design.S6).Items(ui.Center).Children(func() {
+					cpus := device.Resources.CPUs
+					if canQuickTune {
+						cpus = m.hwCPUs
+					}
+					ui.Text(c, m.resourceValue(cpus, m.tr("核"))).FontSize(design.DetailSpecNumSize).Bold().Mono()
+					if canQuickTune {
+						if ui.Button(c, m.tr("减少核数")).Icon(design.MinusIcon).IconOnly().Outline().Size(design.DetailMicroStepSize, design.DetailMicroStepSize).Disabled(m.hwCPUs <= 2).Clicked() {
+							c.After(func() { m.hwCPUs = max(2, m.hwCPUs-2) })
+						}
+						if ui.Button(c, m.tr("增加核数")).Icon(lucide.Plus).IconOnly().Outline().Size(design.DetailMicroStepSize, design.DetailMicroStepSize).Disabled(m.hwCPUs >= 8).Clicked() {
+							c.After(func() { m.hwCPUs = min(8, m.hwCPUs+2) })
+						}
+					}
+				})
+				ui.Text(c, m.tr("处理器")).FontSize(design.FontCaption).Color(m.palette.Tertiary)
+			})
+
+			// Memory
+			ui.Column(c).Basis(design.Zero).Grow(1).Gap(design.S2).Children(func() {
+				ui.Row(c).Gap(design.S6).Items(ui.Center).Children(func() {
+					mem := device.Resources.MemoryGiB
+					if canQuickTune {
+						mem = m.hwMemGiB
+					}
+					ui.Text(c, m.resourceValue(mem, "GB")).FontSize(design.DetailSpecNumSize).Bold().Mono()
+					if canQuickTune {
+						if ui.Button(c, m.tr("减少内存")).Icon(design.MinusIcon).IconOnly().Outline().Size(design.DetailMicroStepSize, design.DetailMicroStepSize).Disabled(m.hwMemGiB <= 2).Clicked() {
+							c.After(func() { m.hwMemGiB = max(2, m.hwMemGiB-1) })
+						}
+						if ui.Button(c, m.tr("增加内存")).Icon(lucide.Plus).IconOnly().Outline().Size(design.DetailMicroStepSize, design.DetailMicroStepSize).Disabled(m.hwMemGiB >= 12).Clicked() {
+							c.After(func() { m.hwMemGiB = min(12, m.hwMemGiB+1) })
+						}
+					}
+				})
+				ui.Text(c, m.tr("内存")).FontSize(design.FontCaption).Color(m.palette.Tertiary)
+			})
+
+			// Disk
+			ui.Column(c).Basis(design.Zero).Grow(1).Gap(design.S2).Children(func() {
+				disk, caption := m.resourceValue(device.Resources.DiskGiB, "GB"), m.tr("磁盘")
+				if device.DiskUsedBytes > 0 {
+					caption = fmt.Sprintf(m.tr("共 %s"), disk)
+					disk = formatSnapshotBytes(device.DiskUsedBytes)
+				}
+				ui.Text(c, disk).FontSize(design.DetailSpecNumSize).Bold().Mono().Ellipsis()
+				ui.Text(c, caption).FontSize(design.FontCaption).Color(m.palette.Tertiary)
+			})
+		})
+		if device.System == "ios" && device.Engine == uiapi.NativeIOSEngine {
+			m.quickDisplay(c, device, canQuickTune)
+		}
+	})
+}
+
+func (m *Model) detailPanel(c ui.C, device *uiapi.Device) {
+	ui.Scroll(c.Key(m.detailTab)).FillWidth().Grow(1).Gap(design.S20).Children(func() {
 		switch m.detailTab {
-		case "overview":
+		case "health":
 			if c.Bounds().Width >= design.DetailColumnBreakpoint {
 				ui.Row(c).FillWidth().Gap(design.S20).Children(func() {
 					ui.Column(c).Basis(design.Zero).Grow(design.DetailColumnRatio).Gap(design.S12).Children(func() { ui.Text(c, m.tr("运行状况")).FontSize(design.FontH2).Bold(); m.metrics(c, device) })
@@ -149,7 +239,6 @@ func (m *Model) deviceDetail(c ui.C) {
 					m.panel(c, func() { ui.Text(c, m.tr("规格")).FontSize(design.FontH2).Bold(); m.specification(c, device) })
 				})
 			}
-
 		case "apps":
 			m.ipaPanel(c, *device)
 		case "hardware":
@@ -178,28 +267,14 @@ func (m *Model) deviceDetail(c ui.C) {
 	})
 }
 func (m *Model) engineLabel(d *uiapi.Device) string {
-	name := d.Engine
 	switch d.System {
 	case "ios":
-		name = m.tr("iOS 引擎")
+		return m.tr("iOS 引擎")
 	case "macos":
-		name = m.tr("macOS 引擎")
+		return m.tr("macOS 引擎")
+	default:
+		return m.tr("引擎")
 	}
-	if d.Accelerator == "" {
-		return name
-	}
-	return name + " · " + m.tr(d.Accelerator)
-}
-
-func (m *Model) engineBadge(c ui.C, d *uiapi.Device) {
-	label := d.Accelerator
-	if label == "" {
-		label = m.engineLabel(d)
-	}
-	ui.Row(c).Height(design.EngineBadgeHeight).PadX(design.EngineBadgePadding).Gap(design.S4).Radius(design.RSM).Background(m.palette.Chip).Children(func() {
-		ui.Icon(c, lucide.Cpu).Size(design.IconTiny, design.IconTiny).Color(m.palette.Secondary)
-		ui.Text(c, m.tr(label)).FontSize(design.FontMicro).Color(m.palette.Secondary)
-	})
 }
 func (m *Model) specification(c ui.C, d *uiapi.Device) {
 	m.property(c, "系统", shortOS(d.Version, d.System))
@@ -304,21 +379,28 @@ func (m *Model) developerTools(c ui.C, d *uiapi.Device) {
 	}
 }
 func (m *Model) chooseIPA() {
+	m.chooseIPAFor(m.selected)
+}
+
+func (m *Model) chooseIPAFor(id string) string {
 	paths, err := native.OpenFiles(native.OpenFileOptions{Title: m.tr("选择 iOS 应用"), Filters: []native.FileFilter{{Name: "iOS", Pattern: "*.ipa"}}})
 	if errors.Is(err, native.ErrCanceled) {
-		return
+		return ""
 	}
 	if err != nil {
 		m.failed, m.detail = true, err.Error()
-		return
+		return ""
 	}
-	if len(paths) > 0 {
-		m.ipaPath = paths[0]
-		if m.selected != "" {
-			m.ipaPaths[m.selected] = paths[0]
-		}
-		m.bundleID = ""
+	if len(paths) == 0 {
+		return ""
 	}
+	if id == m.selected {
+		m.ipaPath, m.bundleID = paths[0], ""
+	}
+	if id != "" {
+		m.ipaPaths[id] = paths[0]
+	}
+	return paths[0]
 }
 func (m *Model) registerDialog(c ui.C) {
 	ui.ModalWith(c, &m.registrationOpen, m.tr("导入设备"), ui.ModalSpec{Width: design.CommandWidth}, func() {

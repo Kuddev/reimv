@@ -43,6 +43,10 @@ type wizard struct {
 	CPU, Memory, Disk            ui.SliderState
 	DisplayScale                 int
 	Accepted                     bool
+	metadataOp                   uint64
+	metadataMessage              string
+	spaceOp                      uint64
+	spaceError                   string
 }
 
 // Model is written only by the window thread. Workers exchange immutable values
@@ -62,6 +66,7 @@ type Model struct {
 	miniGraphs                 map[badgeKey]*miniGraph
 	developer                  bool
 	settingsSaved              bool
+	settingsSaveFailed         bool
 	now, savedAt               time.Duration
 	leds                       map[gfx.ID]*ledPaint
 	stageCache                 map[stageKey]*gfx.Canvas
@@ -72,7 +77,6 @@ type Model struct {
 	dropTargets                map[gfx.ID]string
 	installation               installFeedback
 	dropID                     gfx.ID
-	taskVisuals                map[string]*taskHeaderVisual
 	deviceLabels               map[string]deviceLabels
 	badgeLabels                map[badgeKey]string
 	librarySubtitle, taskCount string
@@ -93,12 +97,10 @@ type Model struct {
 	sidebarEntrance, workspaceEntrance, wizardEntrance      *entrance
 	tileEntrances                                           [4]*entrance
 	wizardPaintStep                                         int
-	sidebarID                                               gfx.ID
 	sidebarDraw                                             func(*ui.DrawContext)
 	brandDraw                                               func(*ui.DrawContext)
 	brandAt                                                 time.Duration
 	brandStarted                                            bool
-	stepVisuals                                             map[string]*stepVisual
 	taskCaption                                             string
 	lastLogCount                                            int
 	logTaskID                                               string
@@ -118,6 +120,7 @@ type Model struct {
 	grid, collapsed                                         bool
 	commandOpen, logsOpen, registrationOpen                 bool
 	commandQuery                                            string
+	versionSizes                                            map[string]int64
 	form                                                    wizard
 	onboarding                                              int
 	settings                                                uiapi.Settings
@@ -154,7 +157,7 @@ type Model struct {
 	progress                                                atomic.Pointer[message]
 	wakeQueued                                              atomic.Bool
 	toasts                                                  ui.Toaster
-	deviceList, taskList, logList                           ui.ListState
+	deviceList, logList                                     ui.ListState
 	visibleDevices                                          []int
 	deviceRows                                              []string
 	selectedTask                                            string
@@ -162,6 +165,13 @@ type Model struct {
 	pageDraw                                                func(*ui.DrawContext)
 	endPageDraw                                             func(*ui.DrawContext)
 	pageID                                                  gfx.ID
+	forceStopID                                             string
+	forceStopOpen                                           bool
+	exit                                                    exitPrompt
+	windowOpener                                            windowOpener
+	mainWindow                                              *native.Window
+	popouts                                                 map[string]*popoutDeviceWindow
+	taskDeck                                                taskDeck
 }
 
 func New(backend uiapi.Backend) *Model {
@@ -173,7 +183,6 @@ func New(backend uiapi.Backend) *Model {
 	m.settingsSection = "通用"
 	m.settingsFields = make(map[string]*settingsField)
 	m.doctorUI.expanded = make(map[string]bool)
-	m.taskVisuals = make(map[string]*taskHeaderVisual)
 	m.deviceLabels = make(map[string]deviceLabels)
 	m.badgeLabels = make(map[badgeKey]string)
 	m.miniGraphs = make(map[badgeKey]*miniGraph)
@@ -181,7 +190,6 @@ func New(backend uiapi.Backend) *Model {
 	m.stageCache = make(map[stageKey]*gfx.Canvas)
 	m.stages = make(map[string]*stagePaint)
 	m.dropTargets = make(map[gfx.ID]string)
-	m.stepVisuals = make(map[string]*stepVisual)
 	m.bgOps = make(map[uint64]*bgOperation)
 	m.ipaPaths = make(map[string]string)
 	m.sidebarEntrance = newEntrance(design.Startup, 0, gfx.Point{Y: design.S6})
@@ -191,7 +199,7 @@ func New(backend uiapi.Backend) *Model {
 	for i := range m.tileEntrances {
 		m.tileEntrances[i] = newEntrance(design.Normal, time.Duration(i)*design.Stagger, gfx.Point{Y: design.S6})
 	}
-	m.sidebarDraw = func(d *ui.DrawContext) { m.sidebarEntrance.before(d); m.sidebarSelection(d) }
+	m.sidebarDraw = m.sidebarEntrance.before
 	m.brandDraw = m.brand
 	m.settings = uiapi.Settings{Appearance: "system", Language: "zh-CN"}
 	m.form.CPU.Value, m.form.Memory.Value, m.form.Disk.Value = 4, 8, 64
@@ -229,6 +237,7 @@ func (m *Model) Config() native.Config {
 	p := ui.NewPage(ui.PageConfig{View: m.view, Theme: &m.theme})
 	config := p.Config(native.Config{Title: "ReimV", Icon: design.WindowIcon(), Width: design.WindowWidth, Height: design.WindowHeight, WindowMode: native.WindowCustomTitlebar, TitlebarHeight: design.TitlebarHeight,
 		MinWidth: design.MinWidth, MinHeight: design.MinHeight, Invalidator: &m.invalidator, OnWake: m.drain, OnClosed: m.Close, OnFileDrop: m.fileDrop, OnActivate: m.activate})
+	config.OnCloseRequest = m.requestExit
 	config.WindowControls = func() native.WindowControlsStyle {
 		return native.WindowControlsStyle{Foreground: m.palette.Text, Hover: m.palette.Hover, Pressed: m.palette.Pressed, Close: m.palette.Error, CloseForeground: design.White, Minimize: m.tr("最小化"), Maximize: m.tr("最大化"), Restore: m.tr("还原"), CloseName: m.tr("关闭")}
 	}
@@ -250,6 +259,15 @@ func (m *Model) Config() native.Config {
 	}
 	key := config.OnKey
 	config.OnKey = func(event gfx.KeyEvent) gfx.EventResult {
+		if event.Key == gfx.KeyF4 && event.Modifiers == gfx.ModifierAlt && m.mainWindow != nil {
+			if !event.Release && !event.Repeat {
+				m.requestExit(m.mainWindow.Close)
+			}
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+		if m.exit.open {
+			return key(event)
+		}
 		if result := m.deviceShortcut(event); result.Handled {
 			return result
 		}
@@ -294,6 +312,7 @@ func (m *Model) Start() {
 
 func (m *Model) Close() {
 	m.closed.Do(func() {
+		m.closeAllPopouts()
 		m.stopDisplay()
 		m.deviceView.retireFrame()
 		m.deviceView.releaseRetired()
@@ -469,6 +488,20 @@ func (m *Model) accept(msg message) {
 			return
 		}
 		e := msg.event
+		if op.action == "provision.plan" {
+			if e.Finished {
+				delete(m.bgOps, msg.operation)
+				m.finishWizardSpace(msg.operation, e)
+			}
+			return
+		}
+		if op.action == "catalog" {
+			if e.Finished {
+				delete(m.bgOps, msg.operation)
+				m.finishVersionSizes(msg.operation, e)
+			}
+			return
+		}
 		if op.action == "doctor" {
 			if e.Finished {
 				delete(m.bgOps, msg.operation)
@@ -477,7 +510,7 @@ func (m *Model) accept(msg message) {
 			return
 		}
 		if e.Snapshot != nil && e.Err == nil && e.Snapshot.Revision >= m.state.Revision {
-			dirty := m.settings != m.state.Settings
+			dirty := m.hasSettingsDraft()
 			environment := retainEnvironmentReport(m.state.Environment, e.Snapshot.Environment)
 			m.state = *e.Snapshot
 			m.state.Environment = environment
@@ -517,10 +550,15 @@ func (m *Model) accept(msg message) {
 	if msg.operation != 0 && msg.operation != m.operation {
 		return
 	}
+	powerWindow := m.popoutPowerResult(&msg)
 	e := msg.event
 	if !msg.observation && msg.operation != 0 && msg.operation == m.installation.operation {
 		m.acceptInstall(e)
 	}
+	// A save can finish after another edit or a section switch queued a new draft.
+	settingsResult := e.Finished && !msg.observation && msg.operation != 0 && m.lastRequest.Action == "settings"
+	currentSave := settingsResult && m.pendingSettings == nil && !m.hasDirtySettingsText() &&
+		(m.lastRequest.Settings == nil || m.settings == *m.lastRequest.Settings)
 	if e.Snapshot != nil && e.Err == nil && (!msg.observation || e.Snapshot.Revision >= m.state.Revision) {
 		if msg.observation {
 			m.notifyStoppedDevices(e.Snapshot)
@@ -528,19 +566,29 @@ func (m *Model) accept(msg message) {
 				m.notifyTask(task)
 			}
 		}
-		dirty := m.settings != m.state.Settings
+		dirty := m.hasSettingsDraft()
 		environment := retainEnvironmentReport(m.state.Environment, e.Snapshot.Environment)
 		m.state = *e.Snapshot
 		m.state.Environment = environment
 		m.state.Settings = normalizeUISettings(m.state.Settings)
-		if (!msg.observation && msg.operation == 0) || !dirty || (!msg.observation && m.lastRequest.Action == "settings") {
+		if (!msg.observation && msg.operation == 0) || !dirty || currentSave {
 			m.settings = m.state.Settings
 		}
 		m.applyTheme()
 		m.reindex()
+		// Only the initial load chooses a workspace; refreshes must not hijack navigation.
+		if m.loading && !msg.observation && msg.operation == 0 && m.page == "library" && m.nextPage == "" && len(m.dockDevices) > 0 {
+			device := &m.state.Devices[m.dockDevices[0]]
+			m.selected = device.ID
+			if isPreparingState(device.State) {
+				m.page = "tasks"
+			} else {
+				m.page = "detail"
+			}
+		}
 	}
 	if e.Versions != nil && m.form.Open && m.lastRequest.Action == "catalog" && m.lastRequest.System == m.form.System {
-		m.form.Versions = e.Versions
+		m.form.Versions = append([]uiapi.Version(nil), e.Versions...)
 		if len(e.Versions) > 0 && m.form.Version == "" {
 			selected := e.Versions[0]
 			m.form.Version, m.form.Model = selected.ID, selected.Model
@@ -548,6 +596,9 @@ func (m *Model) accept(msg message) {
 			if m.form.Name == "" {
 				m.form.Name = m.uniqueName(selected.Name)
 			}
+		}
+		if e.Finished && e.Err == nil && m.lastRequest.ID != "refresh" {
+			m.loadVersionSizes()
 		}
 	}
 	if e.Task != nil {
@@ -574,6 +625,10 @@ func (m *Model) accept(msg message) {
 	}
 	m.loading, m.busy, m.cancelTask = false, false, nil
 	m.failed, m.detail = e.Err != nil, e.Detail
+	if settingsResult {
+		m.settingsSaved = currentSave && e.Err == nil
+		m.settingsSaveFailed = currentSave && e.Err != nil
+	}
 	if (m.lastRequest.Action == "doctor" || m.lastRequest.Action == "doctor.action") && msg.operation != 0 {
 		if m.lastRequest.Action == "doctor" {
 			m.doctorUI.revealedAt = m.now
@@ -617,7 +672,6 @@ func (m *Model) accept(msg message) {
 			}
 		}
 		if m.lastRequest.Action == "settings" {
-			m.settingsSaved = true
 			m.savedAt = m.now
 		} else if m.lastRequest.Action == "register" {
 			m.registrationOpen = false
@@ -648,7 +702,13 @@ func (m *Model) accept(msg message) {
 	if e.BundleID != "" {
 		m.bundleID = e.BundleID
 	}
-	if e.Finished && m.pendingSettings != nil {
+	if powerWindow != nil {
+		powerWindow.finishPower(e.Err)
+	}
+	if m.exit.open && msg.operation != 0 && msg.operation == m.exit.stopping {
+		m.finishExitStop(e)
+	}
+	if e.Finished && m.pendingSettings != nil && !m.busy {
 		next := m.pendingSettings
 		m.pendingSettings = nil
 		m.run(uiapi.Request{Action: "settings", Settings: next})
@@ -737,7 +797,7 @@ func actionLabel(action string) string {
 		return "正在启动应用"
 	case "start", "start.warm", "start.cold":
 		return "正在启动设备"
-	case "stop":
+	case "stop", "force-stop":
 		return "正在关闭设备"
 	case "settings":
 		return "正在保存设置"

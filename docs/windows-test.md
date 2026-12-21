@@ -1,28 +1,28 @@
 # Windows 原生运行与验收
 
-Windows 启动器、daemon、QEMU 和 Apple-PV 渲染器均运行在本机。控制使用命名管道和
+Windows 启动器、后台服务、FastQVM 和渲染器均运行在本机。控制使用命名管道和
 回环 QMP，画面使用共享内存，IPA 经本机转发的客体通道安装。默认流程不需要 WSL。
-Windows 实机验收由用户执行；Linux 的实际帧率记录见 [validation.md](validation.md)。
+本次 Windows x64 测试范围与结果见[验证记录](validation.md)。
 
 ## 解压开发包
 
 启动器 ZIP 包含 `reimv.exe`、终端入口 `reimvctl.exe`、`BUILD.json` 和许可证。
-完整解压到可写目录，例如 `D:\Apps\ReimV`。另将同批原生引擎解压到
+完整解压到可写目录，例如 `D:\Apps\ReimV`。本次预览不附带引擎。另将兼容的 [FastQVM](https://github.com/Kuddev/fastqvm) 构建放到
 `D:\Apps\ReimV\engine`，保留其 DLL、`manifest.json`、来源及许可证。
-引擎目录包含 `qemu-system-aarch64.exe`、`qemu-img.exe`、`reims_vgpu_c.dll` 和 Vulkan loader；
+引擎目录包含 `fastqvm.exe`、`qemu-img.exe`、`reims_vgpu_c.dll` 和 Vulkan loader；
 显卡的 Vulkan 驱动由宿主提供。
 
 在 PowerShell 中核对 ZIP 与随包 SHA-256 清单，再运行环境检查：
 
 ```powershell
-Get-FileHash .\reimv-0.1.1-preview-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\reimv-0.1.2-preview-windows-amd64.zip -Algorithm SHA256
 Set-Location D:\Apps\ReimV
 $env:SINAPIS_DATA_DIR = 'D:\ReimVData'
 .\reimvctl.exe doctor
 .\reimv.exe
 ```
 
-两个入口使用同一个数据目录。程序关闭窗口后保留 daemon 与正在运行的 VM。
+两个入口使用同一个数据目录。关闭主窗口时可以选择如何处理仍在运行的设备。
 开发包未签名，版本和源提交以各自的 `BUILD.json`、引擎清单为准。
 
 ## 登记准备好的 VM
@@ -35,7 +35,7 @@ $env:SINAPIS_DATA_DIR = 'D:\ReimVData'
 使用引擎自带的 `qemu-img.exe info --backing-chain` 检查实际磁盘链。
 
 ```powershell
-.\reimvctl.exe vm create --engine reimv-ios --name 'iPhone 16' `
+.\reimvctl.exe vm create --engine sinapis-ios --name 'iPhone 16' `
   --directory 'D:\ReimVVMs\iPhone16' --runtime 'D:\Apps\ReimV\engine' `
   --cpus 6 --memory-gib 4 --disk-gib 32 --cid 3
 .\reimvctl.exe vm list

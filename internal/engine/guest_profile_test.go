@@ -224,6 +224,15 @@ func TestGuestProfileIOSAudioDevArgs(t *testing.T) {
 	}
 	assertAudioCommandInvariants(t, cmdIOSOverride.Args, base+",out.buffer-length=320000")
 
+	legacy := spec
+	legacy.LegacyPhoneLayout = true
+	cmdLegacy, err := NativeCommand(legacy, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(cmdLegacy.Args, "-audiodev") || strings.Contains(strings.Join(cmdLegacy.Args, " "), "virtio-sound-pci") || !strings.Contains(strings.Join(cmdLegacy.Args, " "), "id=root-pci") {
+		t.Fatalf("legacy phone must keep its original storage and PCI layout: %q", cmdLegacy.Args)
+	}
 	// Snapshot-capable manifest must preserve snapshot topology and omit audio devices.
 	if err := os.WriteFile(filepath.Join(spec.Runtime, "manifest.json"),
 		[]byte(`{"schema":1,"capabilities":{"graphics":true,"virtio_sound":true,"memory_snapshot":true}}`), 0600); err != nil {

@@ -47,7 +47,7 @@ type Device struct {
 	Engine, Accelerator, Directory, Endpoint, IP, LogPath string
 	Resources                                             Resources
 	Started                                               time.Time
-	Detail                                                string
+	Detail, BootIssue                                     string
 	Capabilities                                          map[string]Capability
 	Metrics                                               []Metric
 	Progress                                              float32

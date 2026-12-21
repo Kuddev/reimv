@@ -34,10 +34,14 @@ func entityValidator(m partial) string {
 
 // 网络下载和顺序写入流水执行；最多保留两倍连接数的分块，防止慢块拖空整批连接。
 // 主 .part 始终是连续前缀；未拼接分块（含中断的部分块）以摘要和实体版本绑定续传。
-func (c *Cache) transfer(ctx context.Context, f *os.File, disk *cacheFiles, a Artifact, source string, m *partial, resumed *int64, notify func(string, int64, int64, int64)) error {
+func (c *Cache) transfer(ctx context.Context, f *os.File, disk *cacheFiles, a Artifact, source string, startDeadline time.Time, m *partial, resumed *int64, notify func(string, int64, int64, int64)) error {
 	if c.Connections > 1 && !m.Invalid {
-		if handled, err := c.transferParallel(ctx, f, disk, a, source, m, resumed, notify); handled || err != nil {
+		if handled, err := c.transferParallel(ctx, f, disk, a, source, startDeadline, m, resumed, notify); handled || err != nil {
 			return err
+		}
+		if m.Invalid {
+			// A chunk lost range support after startup; allow the normal full restart.
+			startDeadline = time.Time{}
 		}
 	}
 	if len(m.Chunks) > 0 {
@@ -49,10 +53,10 @@ func (c *Cache) transfer(ctx context.Context, f *os.File, disk *cacheFiles, a Ar
 			return err
 		}
 	}
-	return c.transferSequential(ctx, f, disk, a, source, m, resumed, notify)
+	return c.transferSequential(ctx, f, disk, a, source, startDeadline, m, resumed, notify)
 }
 
-func (c *Cache) transferParallel(ctx context.Context, f *os.File, disk *cacheFiles, a Artifact, source string, m *partial, resumed *int64, notify func(string, int64, int64, int64)) (bool, error) {
+func (c *Cache) transferParallel(ctx context.Context, f *os.File, disk *cacheFiles, a Artifact, source string, startDeadline time.Time, m *partial, resumed *int64, notify func(string, int64, int64, int64)) (bool, error) {
 	chunkBytes := c.chunkBytes
 	if chunkBytes == 0 {
 		chunkBytes = 8 << 20
@@ -67,7 +71,13 @@ func (c *Cache) transferParallel(ctx context.Context, f *os.File, disk *cacheFil
 	if m.URL != "" && m.URL != source {
 		return false, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	probeCtx := ctx
+	if !startDeadline.IsZero() {
+		var cancel context.CancelFunc
+		probeCtx, cancel = context.WithDeadline(ctx, startDeadline)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, source, nil)
 	if err != nil {
 		return true, err
 	}

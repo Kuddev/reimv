@@ -251,6 +251,80 @@ func TestBadContentRangeDoesNotAppend(t *testing.T) {
 	}
 }
 
+func TestSlowAndFailedSourcesFallBackInOrder(t *testing.T) {
+	for _, connections := range []int{1, 2} {
+		t.Run(fmt.Sprint(connections), func(t *testing.T) {
+			t.Parallel()
+			data := []byte("verified fallback")
+			var mu sync.Mutex
+			var paths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				paths = append(paths, r.URL.Path)
+				mu.Unlock()
+				switch r.URL.Path {
+				case "/slow":
+					if connections > 1 && r.Header.Get("Range") != "bytes=0-0" {
+						t.Error("missing range probe")
+					}
+					<-r.Context().Done()
+				case "/failed":
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case "/good":
+					w.Write(data)
+				}
+			}))
+			defer srv.Close()
+			c := cache(t)
+			c.Connections = connections
+			a := artifact(data, srv.URL+"/slow", srv.URL+"/failed", srv.URL+"/good")
+			a.Size = 0 // Exercise the existing range probe with multiple connections.
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if got, err := c.Fetch(ctx, a, nil); err != nil || got.SHA256 != a.SHA256 || got.Reused {
+				t.Fatalf("fallback: %+v, %v", got, err)
+			}
+			if got, err := c.Fetch(ctx, a, nil); err != nil || !got.Reused {
+				t.Fatalf("reuse: %+v, %v", got, err)
+			}
+			want := "/slow /failed /good"
+			if connections > 1 {
+				want += " /good" // The good server ignores Range, so a full GET follows.
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if got := strings.Join(paths, " "); got != want {
+				t.Fatalf("requests = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestMirrorStartupDeadlineDoesNotCancelBody(t *testing.T) {
+	t.Parallel()
+	data := []byte("slow body")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/first" {
+			t.Error("contacted fallback after first source sent headers")
+			return
+		}
+		w.Write(data[:1])
+		w.(http.Flusher).Flush()
+		select {
+		case <-time.After(1500 * time.Millisecond): // longer than the 1s startup budget
+			w.Write(data[1:])
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	a := artifact(data, srv.URL+"/first", srv.URL+"/second", srv.URL+"/third")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := cache(t).Fetch(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHashFailureThenMirror(t *testing.T) {
 	data := []byte("verified content")
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("corrupt! content")) }))

@@ -125,9 +125,10 @@ func PostReadyTasks() []PostReadyTaskSpec {
 }
 
 type readyCheck struct {
-	done   chan struct{}
-	cancel context.CancelFunc
-	ok     bool
+	done    chan struct{}
+	cancel  context.CancelFunc
+	ok      bool
+	bootErr error // a confirmed panic terminates this check for all current waiters
 }
 
 // Caller holds m.mu.
@@ -151,6 +152,8 @@ func (p *process) cancelGenerationLocked() {
 		p.genCancel = nil
 	}
 	p.genCtx = nil
+	p.coldLog = nil
+	p.record.BootIssue = ""
 	p.clockResponded = false
 	p.postReadyClock = false
 	p.primedPhones = [16]*displaySession{}
@@ -355,9 +358,12 @@ func (m *Manager) checkProcessReady(ctx context.Context, p *process, background 
 			continue
 		}
 		// An explicit request may have finished before the startup goroutine ran.
-		if background && p.record.GuestReady {
+		if background && (p.record.GuestReady || p.record.BootIssue != "") {
 			record := p.record
 			m.mu.Unlock()
+			if record.BootIssue != "" {
+				return record, errRootMount
+			}
 			return record, nil
 		}
 		check := p.readiness
@@ -366,6 +372,9 @@ func (m *Manager) checkProcessReady(ctx context.Context, p *process, background 
 			probeCtx, cancel := context.WithCancel(ctx)
 			check = &readyCheck{done: make(chan struct{}), cancel: cancel}
 			p.readiness = check
+			if p.coldLog != nil && !p.warmStart && p.record.State == "starting" && !p.record.GuestReady && p.record.NativeGuestID() == vm.IOSARM64 {
+				go m.watchColdLog(probeCtx, p, check, gen, p.record.Log, p.coldLog)
+			}
 			if p.resumePending {
 				p.resumePending = false
 				if p.channels.client != nil && p.record.State == "starting" {
@@ -390,6 +399,8 @@ func (m *Manager) checkProcessReady(ctx context.Context, p *process, background 
 				p.readiness = nil
 				if ctx.Err() == nil && !m.canProbe(p) {
 					err = readinessStopped(p.record)
+				} else if check.bootErr != nil {
+					err = check.bootErr
 				} else if err == nil {
 					m.confirmNativeReadyLocked(p)
 				}
@@ -407,6 +418,9 @@ func (m *Manager) checkProcessReady(ctx context.Context, p *process, background 
 				return vm.Record{}, ctx.Err()
 			case <-check.done:
 				if !check.ok {
+					if check.bootErr != nil {
+						return vm.Record{}, check.bootErr
+					}
 					// Another caller's timeout does not expire our own budget.
 					continue
 				}
@@ -527,6 +541,14 @@ func waitColdRX(ctx context.Context, p *process) error {
 // on system dependencies. It may update progress, never GuestReady. Use a
 // separate transport so this request cannot queue behind or block Health.
 func (m *Manager) observePhoneResume(ctx context.Context, check *readyCheck, p *process, gen uint64) {
+	// Start the one-shot probe budget only once the guest transport is bound.
+	select {
+	case <-p.channels.bindingReady():
+	case <-p.channels.closed:
+		return
+	case <-ctx.Done():
+		return
+	}
 	timer := time.NewTimer(150 * time.Millisecond)
 	defer timer.Stop()
 	select {
@@ -691,12 +713,16 @@ func (m *Manager) awaitNativeReady(p *process) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
 	_, err := m.checkProcessReady(ctx, p, true)
+	if errors.Is(err, errRootMount) {
+		m.cleanFailedBoot(p)
+		return
+	}
 	if err == nil || ctx.Err() != context.DeadlineExceeded {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.canProbe(p) || p.record.State != "starting" || p.record.GuestReady || p.readiness != nil {
+	if !m.canProbe(p) || p.record.State != "starting" || p.record.GuestReady || p.readiness != nil || p.record.BootIssue != "" {
 		return
 	}
 	// The engine still owns its disks. Keep stop and explicit health checks
@@ -723,6 +749,8 @@ func (m *Manager) confirmNativeReadyLocked(p *process) {
 	}
 	gen, genCtx := p.ensureGenerationLocked()
 	firstReady := !p.record.GuestReady
+	p.coldLog = nil
+	p.record.BootIssue = ""
 	p.record.GuestReady = true
 	if p.record.State == "starting" {
 		p.record.State = "running"

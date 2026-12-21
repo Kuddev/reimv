@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Kuddev/reimv/internal/filelock"
 )
@@ -92,7 +93,7 @@ func (c *Cache) DownloadSource(ctx context.Context, source, destination string, 
 		meta.Invalid = true
 	}
 	artifact := Artifact{ID: disk.name, URLs: []string{source}}
-	if err = c.transfer(ctx, f, disk, artifact, source, &meta, &initial, notify); err != nil {
+	if err = c.transfer(ctx, f, disk, artifact, source, time.Time{}, &meta, &initial, notify); err != nil {
 		return Result{}, err
 	}
 	n, hash, err := verify(ctx, f, func(n, total int64) { notify("verify", n, total, initial) })

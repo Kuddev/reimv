@@ -238,7 +238,7 @@ func (m *Model) doctorSummary(c ui.C) {
 			icon, color = lucide.Info, m.palette.Tertiary
 		}
 		if m.doctorBusy() {
-			ui.Spinner(c).Size(design.Icon32, design.Icon32).Color(m.palette.Accent)
+			m.activity(c, "scan", design.Icon32, m.palette.Accent)
 		} else {
 			ui.Icon(c, icon).Size(design.Icon32, design.Icon32).Color(color)
 		}
@@ -296,7 +296,7 @@ func (m *Model) checkRow(c ui.C, check uiapi.Check) {
 				icon, color = lucide.CircleAlert, m.palette.WarningText
 			}
 			if m.doctorBusy() {
-				ui.Spinner(c).Size(design.Icon18, design.Icon18).Color(m.palette.Accent)
+				m.activity(c, "scan", design.Icon18, m.palette.Accent)
 			} else {
 				ui.Icon(c, icon).Size(design.Icon18, design.Icon18).Color(color)
 			}

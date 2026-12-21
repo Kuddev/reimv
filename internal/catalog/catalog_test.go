@@ -47,7 +47,11 @@ func (r routingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	copy.URL = &u
 	copy.URL.Scheme, copy.URL.Host = r.target.Scheme, r.target.Host
 	copy.Header.Set("X-Fixture-Host", req.URL.Host)
-	return r.base.RoundTrip(copy)
+	resp, err := r.base.RoundTrip(copy)
+	if resp != nil {
+		resp.Request = req // The local fixture substitutes only the wire destination.
+	}
+	return resp, err
 }
 
 func fixtureClient(t *testing.T, matrix, swift string, head http.HandlerFunc) *Client {
@@ -69,8 +73,8 @@ func fixtureClient(t *testing.T, matrix, swift string, head http.HandlerFunc) *C
 			t.Errorf("unpinned source: %s", r.URL.Path)
 			http.NotFound(w, r)
 		case "updates.cdn-apple.com":
-			if r.Method != http.MethodHead {
-				t.Errorf("firmware body requested: %s", r.Method)
+			if r.Method != http.MethodHead && !(r.Method == http.MethodGet && r.Header.Get("Range") == "bytes=0-0") {
+				t.Errorf("unexpected firmware request: %s", r.Method)
 			}
 			if head != nil {
 				head(w, r)

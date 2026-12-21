@@ -232,11 +232,21 @@ func (c *Cache) Fetch(ctx context.Context, a Artifact, update func(Progress)) (R
 	}
 	initial, _ := f.Seek(0, io.SeekEnd)
 	var failures []error
-	for _, source := range a.URLs {
+	for i, source := range a.URLs {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		err = c.transfer(ctx, f, disk, a, source, &meta, &initial, notify)
+		// Only a validated, pinned artifact with another configured source can
+		// spend a shorter budget on startup. Leave the final source unrestricted.
+		var startDeadline time.Time
+		if remaining := len(a.URLs) - i; remaining > 1 {
+			budget := 5 * time.Second
+			if deadline, ok := ctx.Deadline(); ok {
+				budget = min(budget, time.Until(deadline)/time.Duration(remaining))
+			}
+			startDeadline = time.Now().Add(budget)
+		}
+		err = c.transfer(ctx, f, disk, a, source, startDeadline, &meta, &initial, notify)
 		if err == nil {
 			n, hash, checkErr := verify(ctx, f, func(n, total int64) { notify("verify", n, total, initial) })
 			if checkErr != nil {

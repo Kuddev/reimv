@@ -51,7 +51,7 @@ func (m *Model) fileDrop(event gfx.FileDropEvent) gfx.EventResult {
 }
 
 func (m *Model) dropTarget(event gfx.FileDropEvent) *uiapi.Device {
-	if m.page == "device" || (m.page == "detail" && m.detailTab == "apps") {
+	if m.page == "device" || m.page == "detail" {
 		return m.currentDevice()
 	}
 	if m.page == "library" {

@@ -32,6 +32,11 @@ func (m *Model) sortOrderLabel() string {
 }
 
 func (m *Model) reindex() {
+	// A static lock screen may not deliver another frame when guest services
+	// become ready. Refresh window controls on the inventory event as well.
+	for _, pw := range m.popouts {
+		pw.invalid.Invalidate()
+	}
 	m.indexDock()
 	m.refreshPresentation()
 	m.updateTaskCaption()
@@ -76,12 +81,18 @@ func (m *Model) reindex() {
 }
 func (m *Model) library(c ui.C) {
 	clear(m.dropTargets)
-	m.title(c, "设备", m.librarySubtitle)
-	if len(m.state.Devices) == 0 {
-		m.emptyLibrary(c)
+	if m.dockCount == 0 {
+		if m.loading {
+			ui.Column(c).Fill().Center().Gap(design.S16).Children(func() {
+				m.activity(c, "read", design.Icon64, m.palette.Accent)
+				ui.Text(c, m.tr("正在读取资料库")).Color(m.palette.Secondary)
+			})
+		} else {
+			m.emptyLibrary(c)
+		}
 		return
 	}
-	m.hostStrip(c)
+	m.title(c, "设备", m.librarySubtitle)
 	ui.Row(c).FillWidth().Height(design.ButtonM).Gap(design.S8).Children(func() {
 		if ui.Choice(c, &m.filter, []string{"all", "ios", "running"}, m.deviceFilterLabel).Changed() {
 			c.After(m.reindex)
@@ -159,18 +170,18 @@ func (m *Model) library(c ui.C) {
 	}).Grow(1).FillWidth().Label(m.tr("设备"))
 }
 func (m *Model) emptyLibrary(c ui.C) {
-	ui.Scroll(c).FillWidth().Grow(1).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(design.EmptyWidth).Self(ui.Center).Items(ui.Center).PadTop(design.EmptyTop).Children(func() {
-			ui.Row(c).Width(design.EmptyArtworkWidth).Height(design.EmptyArtworkHeight).Children(func() {
-				for _, system := range []string{"ios"} {
-					device := uiapi.Device{System: system}
-					m.stage(c, system+"-empty", &device, design.EmptyArtworkHeight, design.CardPhoneHeight, design.TileLaptopWidth).Grow(1)
-				}
-			})
-			ui.Text(c, m.tr("创建你的第一台设备")).FontSize(design.FontName).LineHeight(design.LineName).Bold().MarginTop(design.EmptyTitleGap)
-			ui.Wrap(c, m.tr("iPhone 一键准备：ReimV 会自动从 Apple 获取系统并完成安装，无需自备镜像。")).FillWidth().FontSize(design.FontBody).LineHeight(design.LineBody).Color(m.palette.Secondary).TextCenter().MarginTop(design.S8)
-			ui.Row(c).FillWidth().Gap(design.S16).MarginTop(design.EmptyTitleGap).Children(func() { m.selectTile(c, "ios", false, true) })
-			if ui.Button(c, m.tr("已有虚拟机？导入设备")).Link().MarginTop(design.S20).Clicked() {
+	ui.Column(c).Fill().Center().Gap(design.S12).Children(func() {
+		ui.Column(c).Size(design.EmptyArtworkWidth, design.EmptyArtworkHeight).Radius(design.EmptyArtworkRadius).
+			Border(design.Hairline, m.palette.Strong).Dashed().Center().MarginBottom(design.S6).Children(func() {
+			ui.Slot(c).Size(design.Icon40, design.Icon40).Draw(drawSinapisMark)
+		})
+		ui.Text(c, m.tr("尚未创建 iOS 设备")).FontSize(design.FontH2).LineHeight(design.LineH2).Bold()
+		ui.Wrap(c, m.tr("创建第一台虚拟机，在独立竖屏窗口中运行 iOS。")).FillWidth().MaxWidth(design.EmptyWidth).FontSize(design.FontBody).LineHeight(design.LineBody).Color(m.palette.Secondary).TextCenter()
+		ui.Row(c).Gap(design.S8).MarginTop(design.S6).Items(ui.Center).Children(func() {
+			if ui.Button(c, m.tr("新建设备")).Icon(lucide.Plus).Solid().Clicked() {
+				c.After(func() { m.openWizard("") })
+			}
+			if ui.Button(c, m.tr("导入设备")).Outline().Clicked() {
 				c.After(func() { m.registrationOpen = true })
 			}
 		})
@@ -218,7 +229,7 @@ func (m *Model) deviceCard(c ui.C, device *uiapi.Device, height float32) ui.Box 
 		ui.Column(c).FillWidth().PadSides(design.S12, design.S12, design.S8, design.S12).Gap(design.S2).Children(func() {
 			ui.Row(c).FillWidth().Height(design.SpecChipHeight).Items(ui.Center).Gap(design.S6).Children(func() {
 				ui.Text(c, device.Name).FontSize(design.FontH3).Bold().Ellipsis().Grow(1)
-				m.statusPill(c, device.State)
+				m.deviceStatusPill(c, device)
 			})
 			ui.Row(c).Height(design.BadgeHeight).Gap(design.S6).Children(func() {
 				m.osBadge(c, device.System, device.Version)
@@ -274,7 +285,7 @@ func (m *Model) deviceRow(c ui.C, device *uiapi.Device) {
 			ui.Text(c, device.Name).FontSize(design.FontH3).Bold().Ellipsis()
 			m.osBadge(c, device.System, device.Version)
 		})
-		ui.Column(c).Width(design.RowStatusWidth).Children(func() { m.statusPill(c, device.State) })
+		ui.Column(c).Width(design.RowStatusWidth).Children(func() { m.deviceStatusPill(c, device) })
 		ui.Row(c).Width(design.RowSpecsWidth).Gap(design.S6).Children(func() {
 			labels := m.labels(device)
 			m.specChip(c, lucide.Cpu, labels.CPU)
@@ -309,6 +320,11 @@ func (m *Model) powerButton(c ui.C, device *uiapi.Device) {
 	switch device.State {
 	case "running", "starting":
 		action, label, icon = "stop", "关机", lucide.Square
+	case "stopping":
+		if !canForceStopDevice(device) {
+			return
+		}
+		action, label, icon = "force-stop", "强制关机", lucide.Power
 	case "paused":
 		action, label, icon = "resume", "继续", lucide.Play
 	}
@@ -341,8 +357,11 @@ func (m *Model) deviceMenu(c ui.C, menu *ui.MenuItems, device *uiapi.Device) {
 	if device.Capabilities["stop"].Available && menu.Item(m.tr("关机")).Clicked() {
 		m.call(c, "stop", device.ID)
 	}
+	if canForceStopDevice(device) && menu.Item(m.tr("强制关机")).Destructive().Clicked() {
+		m.call(c, "force-stop", device.ID)
+	}
 	if menu.Item(m.tr("打开详情")).Clicked() {
-		c.After(func() { m.selected = device.ID; m.navigate("detail") })
+		c.After(func() { m.showOverview(device.ID) })
 	}
 	if menu.Item(m.tr("日志")).Clicked() {
 		m.call(c, "logs", device.ID)
@@ -352,6 +371,11 @@ func (m *Model) deviceMenu(c ui.C, menu *ui.MenuItems, device *uiapi.Device) {
 func (m *Model) deviceAction(c ui.C, device *uiapi.Device, quiet bool) {
 	action, label, icon := "start", "启动", lucide.Play
 	switch device.State {
+	case "stopping":
+		if canForceStopDevice(device) && ui.Button(c, m.tr("强制关机")).Destructive().Disabled(m.busy).Clicked() {
+			m.call(c, "force-stop", device.ID)
+		}
+		return
 	case "running", "starting":
 		if !m.canDisplay(device) {
 			return

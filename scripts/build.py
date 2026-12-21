@@ -76,7 +76,7 @@ def main():
                       (ROOT / "scripts/accept_native.py", "scripts/accept_native.py"),
                       (ROOT / "internal/nativeios/README.md", "internal/nativeios/README.md"),
                       (ROOT / "scripts/ios-engine/README.md", "scripts/ios-engine/README.md")])
-    for name in ("README.md", "README.zh-CN.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "docs/windows-test.md", "docs/windows-ios-devloop.md"):
+    for name in ("README.md", "README.zh-CN.md", "DISCLAIMER.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "docs/windows-test.md", "docs/windows-ios-devloop.md", "docs/studio.md"):
         source = ROOT / name
         if source.is_file():
             files.append((source, name))

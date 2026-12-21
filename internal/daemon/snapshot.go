@@ -114,6 +114,10 @@ func (m *Manager) Snapshot(ctx context.Context, request uiapi.Request) (any, err
 			return nil, engine.ErrSnapshotBusy
 		}
 		retire = p.channels.beforeRestore()
+		// A restored guest has a new clock and input binding, even if the
+		// engine process survived. Cancel the old workers and allow the next
+		// confirmed ready transition to schedule fresh ones.
+		p.cancelGenerationLocked()
 		p.restoring = true
 		p.resumePending = false
 		p.record.GuestReady = false

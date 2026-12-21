@@ -66,14 +66,8 @@ func (m *Model) deviceDock(c ui.C, compact bool) {
 		ui.Slot(c).Width(design.S24).Height(design.Hairline).Self(ui.Center).Background(m.palette.Hairline).MarginTop(design.S16).MarginBottom(design.S8)
 	}
 	if len(m.dockDevices) == 0 {
-		b := ui.ButtonBase(c, m.tr("新建 iPhone")).FillWidth().Height(design.NavHeight).PadX(design.S8).Gap(design.S8).Radius(design.RMD).Border(design.Hairline, m.palette.Strong).Dashed().Items(ui.Center).Justify(ui.Start).Hover(ui.Look{}.Background(m.palette.Tonal)).Children(func() {
-			ui.Icon(c, lucide.Plus).Size(design.Icon14, design.Icon14).Color(m.palette.Tertiary)
-			if !compact {
-				ui.Text(c, m.tr("新建 iPhone")).FontSize(design.FontSmall).Color(m.palette.Tertiary)
-			}
-		})
-		if b.Clicked() {
-			c.After(func() { m.openWizard("ios") })
+		if !compact && !m.loading {
+			ui.Text(c, m.tr("暂无设备")).PadX(design.S12).FontSize(design.FontCaption).Color(m.palette.Secondary)
 		}
 		return
 	}
@@ -113,18 +107,36 @@ func (m *Model) dockRow(c ui.C, device *uiapi.Device, compact bool) {
 	if selected {
 		row.Background(m.palette.Selected).Border(design.Hairline, m.palette.Hairline)
 	}
+	preparing := isPreparingState(device.State)
+	progress := device.Progress
+	if preparing {
+		for i := range m.state.Tasks {
+			t := &m.state.Tasks[i]
+			if t.DeviceID == device.ID && !taskComplete(t) && t.State != "cancelled" && t.State != "canceled" {
+				progress, _, _ = taskOverallProgress(t)
+				break
+			}
+		}
+	}
 	row.Children(func() {
-		ui.Column(c).Size(iconSize, iconSize).Radius(design.RSM).Background(design.OSAccent[device.System].WithAlpha(design.SelectionAlpha)).Center().Children(func() {
-			if isPreparingState(device.State) && device.Progress > 0 {
-				progress := device.Progress
+		ui.Column(c).Size(iconSize, iconSize).Center().Children(func() {
+			if compact && preparing {
 				ui.Slot(c).Size(design.Icon18, design.Icon18).Draw(func(d *ui.DrawContext) {
 					ring(d.Canvas, d.Rect, progress, design.Stroke, m.palette.Pressed, m.palette.Accent)
 				})
 			} else {
-				ui.Icon(c, lucide.Smartphone).Size(design.Icon14, design.Icon14).Color(design.OSAccent[device.System])
+				ink := m.palette.Secondary
+				if selected || preparing {
+					ink = m.palette.Accent
+				}
+				ui.Icon(c, design.DockPhoneIcon).Size(design.Icon18, design.Icon18).Color(ink)
 			}
-			if device.State != "stopped" && device.State != "" {
-				ui.Row(c).Absolute().Right(-design.S2).Bottom(-design.S2).Pad(design.S2).Radius(design.RFull).Background(m.palette.Sidebar).Children(func() { m.led(c, device.State, false) })
+			if !preparing && device.State != "stopped" && device.State != "" {
+				ledState := device.State
+				if m.displayConnected(device) {
+					ledState = "running"
+				}
+				ui.Row(c).Absolute().Right(-design.S2).Bottom(-design.S2).Pad(design.S2).Radius(design.RFull).Background(m.palette.Sidebar).Children(func() { m.led(c, ledState, false) })
 			}
 		})
 		if !compact {
@@ -133,6 +145,10 @@ func (m *Model) dockRow(c ui.C, device *uiapi.Device, compact bool) {
 				color = m.palette.Text
 			}
 			ui.Text(c, device.Name).FontSize(design.FontSmall).Weight(gfx.WeightMedium).Color(color).Grow(1).Ellipsis()
+			if preparing {
+				ui.Text(c, fmt.Sprintf("%.0f%%", max(design.Zero, min(design.One, progress))*design.Percent)).FontSize(design.FontCaption).Mono().Color(m.palette.Accent)
+				return
+			}
 			visible := row.State().HoverWithin || row.State().FocusWithin
 			ui.Stack(c).Size(design.SidebarDeviceIcon, design.SidebarDeviceIcon).Children(func() {
 				if isActiveDeviceState(device.State) && m.canDisplay(device) {
@@ -143,8 +159,6 @@ func (m *Model) dockRow(c ui.C, device *uiapi.Device, compact bool) {
 					if ui.Button(c, m.tr("启动")).Icon(lucide.Play).IconOnly().Ghost().Size(design.SidebarDeviceIcon, design.SidebarDeviceIcon).Disabled(m.busy).Reveal(visible).Clicked() {
 						m.call(c, "start", device.ID)
 					}
-				} else if device.Progress > 0 && dockRank(device.State) == 1 {
-					ui.Text(c, fmt.Sprintf("%.0f%%", device.Progress*design.Percent)).FontSize(design.FontMicro).Color(m.palette.Tertiary)
 				}
 			})
 		}
@@ -166,7 +180,7 @@ func (m *Model) dockRow(c ui.C, device *uiapi.Device, compact bool) {
 			if isPreparingState(device.State) {
 				m.navigate("tasks")
 			} else {
-				m.navigate("detail")
+				m.showOverview(device.ID)
 			}
 		})
 	}

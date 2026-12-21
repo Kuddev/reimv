@@ -46,6 +46,8 @@ func main() {
 			return err
 		}
 		m.SetWindowSizer(window.SetSize)
+		m.SetMainWindow(window)
+		m.SetWindowOpener(application.OpenWindow)
 		return nil
 	}); err != nil {
 		log.Fatal(err)

@@ -18,6 +18,7 @@ const deviceInputQueue = 128
 type displayStream struct {
 	id         string
 	fps        uint32
+	preview    bool
 	cancel     context.CancelFunc
 	input      *displayInputs
 	done       chan struct{}
@@ -166,6 +167,11 @@ func (s *displayStream) sendInputs(ctx context.Context, session uiapi.DisplaySes
 // The window cancels the previous stream before starting another. Keep a
 // per-device token until Close acknowledges the native producer's unbind.
 func (v *deviceView) newDisplayStream(ctx context.Context, backend uiapi.DisplayBackend, id string, fps uint32, wake func()) *displayStream {
+	return v.openStream(ctx, backend, uiapi.DisplayRequest{ID: id, FPS: fps, Scale: 1, Interactive: true}, wake)
+}
+
+func (v *deviceView) openStream(ctx context.Context, backend uiapi.DisplayBackend, req uiapi.DisplayRequest, wake func()) *displayStream {
+	id := req.ID
 	if v.bindings == nil {
 		v.bindings = make(map[string]chan struct{})
 	}
@@ -180,7 +186,7 @@ func (v *deviceView) newDisplayStream(ctx context.Context, backend uiapi.Display
 		v.bindings[id] = slot
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &displayStream{id: id, fps: fps, cancel: cancel, input: newDisplayInputs(deviceInputQueue), done: make(chan struct{})}
+	s := &displayStream{id: id, fps: req.FPS, preview: !req.Interactive, cancel: cancel, input: newDisplayInputs(deviceInputQueue), done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
 		defer cancel()
@@ -193,7 +199,7 @@ func (v *deviceView) newDisplayStream(ctx context.Context, backend uiapi.Display
 		if ctx.Err() != nil {
 			return
 		}
-		session, err := backend.OpenDisplay(ctx, uiapi.DisplayRequest{ID: id, FPS: fps, Scale: 1, Interactive: true})
+		session, err := backend.OpenDisplay(ctx, req)
 		if err != nil {
 			if ctx.Err() == nil {
 				s.publish(uiapi.DisplayUpdate{Err: err}, wake)
@@ -277,7 +283,13 @@ func (m *Model) syncDisplay() {
 			id = v.autoOpen
 		}
 	}
-	if v.stream != nil && v.stream.id != id {
+	// With no independent window, subscribe only to the selected overview.
+	// The two windows never compete for the same native display binding.
+	preview := id == "" && !v.hidden && m.windowOpener != nil && m.page == "detail" && m.detailTab == "overview" && m.nextPage == "" && m.popouts[m.selected] == nil
+	if preview {
+		id = m.selected
+	}
+	if v.stream != nil && (v.stream.id != id || v.stream.preview != preview) {
 		m.stopDisplay()
 	}
 	if id == "" {
@@ -288,7 +300,7 @@ func (m *Model) syncDisplay() {
 		m.stopDisplay()
 		return
 	}
-	if device.State != "running" && device.State != "starting" && device.State != "paused" {
+	if device.BootIssue != "" || (device.State != "running" && device.State != "starting" && device.State != "paused") {
 		m.stopDisplay()
 		return
 	}
@@ -298,7 +310,12 @@ func (m *Model) syncDisplay() {
 	if v.stream != nil || v.err != "" {
 		return
 	}
-	v.stream = v.newDisplayStream(m.ctx, m.backend.(uiapi.DisplayBackend), id, uint32(device.DisplayHz), m.wake)
+	if preview {
+		v.stream = v.openStream(m.ctx, m.backend.(uiapi.DisplayBackend), uiapi.DisplayRequest{ID: id, FPS: 4, Scale: 2}, m.wake)
+	} else {
+		v.stream = v.newDisplayStream(m.ctx, m.backend.(uiapi.DisplayBackend), id, uint32(device.DisplayHz), m.wake)
+	}
+	v.freshFrame = false
 	v.sequence = 0
 	v.input.sequence = 0
 	v.foregroundApp = ""
@@ -307,6 +324,10 @@ func (m *Model) syncDisplay() {
 func (m *Model) stopDisplay() {
 	v := &m.deviceView
 	if v.stream != nil {
+		if v.stream.preview {
+			v.retireFrame()
+			v.freshFrame = false
+		}
 		v.stream.stop()
 		v.stream = nil
 	}
@@ -370,6 +391,12 @@ func (m *Model) drainDisplay() {
 					releaseDisplayFrame(u.Frame)
 					return
 				}
+			}
+			if v.stream.preview {
+				// The overview canvas may outlive the transport lease.
+				owned := f.Clone()
+				releaseDisplayFrame(u.Frame)
+				u.Frame = &uiapi.DisplayFrame{Frame: owned}
 			}
 			v.retireFrame()
 			v.frame, v.sequence = u.Frame, f.Revision

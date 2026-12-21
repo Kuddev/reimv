@@ -237,7 +237,7 @@ func TestHardwareFollowsGuestAndEngine(t *testing.T) {
 		v.System, v.Engine = system, uiapi.NativeIOSEngine
 		v.Accelerator = "ARM64 · TCG"
 		m.page, m.detailTab, m.selected = "detail", "hardware", v.ID
-		if got := m.engineLabel(v); got != map[string]string{"ios": "iOS", "macos": "macOS"}[system]+" 引擎 · ARM64 · TCG" {
+		if got := m.engineLabel(v); got != map[string]string{"ios": "iOS", "macos": "macOS"}[system]+" 引擎" {
 			t.Fatal(got)
 		}
 		d := driver(t, m, 1280, 1200)

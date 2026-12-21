@@ -347,7 +347,7 @@ func iosBoot(spec vm.Spec, cpus, hz int, headless bool) (guestBoot, error) {
 		if runtime.GOOS == "windows" && manifest.Schema == 1 {
 			boot.firmwareArgs = append(boot.firmwareArgs, "-rtc", "base=utc,clock=host")
 			// 客体 HAL 使用 VirtIO。只配置一条播放流，保留旧快照的设备拓扑。
-			if manifest.Capabilities.VirtIOSound && !manifest.Capabilities.MemorySnapshot && !iosSnapshotDrivesEnabled(spec) {
+			if !spec.LegacyPhoneLayout && manifest.Capabilities.VirtIOSound && !manifest.Capabilities.MemorySnapshot && !iosSnapshotDrivesEnabled(spec) {
 				audioCfg := ResolveAudioOutConfig(runtime.GOOS, spec.NativeGuestID(), os.LookupEnv)
 				if arg := audioCfg.AudioDevValue(); arg != "" {
 					boot.firmwareArgs = append(boot.firmwareArgs, "-audiodev", arg,

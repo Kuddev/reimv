@@ -268,9 +268,17 @@ func TestRestoreWaitsForFreshIOSBinding(t *testing.T) {
 	default:
 	}
 	p.record.State = "running"
+	_, oldGeneration := p.ensureGenerationLocked()
+	p.postReadyClock = true
 	req.Name = "warm"
 	if _, err := m.Snapshot(ctx, req); err != nil {
 		t.Fatal(err)
+	}
+	m.mu.Lock()
+	staleClock := oldGeneration.Err() == nil || p.postReadyClock
+	m.mu.Unlock()
+	if staleClock {
+		t.Fatal("restore retained old clock worker or suppressed a new sync")
 	}
 	select {
 	case <-old.Done():

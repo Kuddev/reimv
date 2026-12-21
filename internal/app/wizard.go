@@ -22,6 +22,8 @@ func (m *Model) openWizard(system string) {
 	if system != "" && !releasedSystem(system) {
 		return
 	}
+	m.stopVersionSizes()
+	m.stopWizardSpace()
 	m.form = wizard{Open: true, System: system, Preset: "均衡", DisplayScale: 1}
 	m.wizardPaintStep = -1
 	for _, e := range m.tileEntrances {
@@ -29,11 +31,15 @@ func (m *Model) openWizard(system string) {
 	}
 	m.form.CPU.Value, m.form.Memory.Value, m.form.Disk.Value = design.DefaultCPU, design.DefaultMemory, design.DefaultDisk
 	m.form.DiskText = strconv.Itoa(design.DefaultDisk)
-	if system != "" {
-		m.chooseSystem(system)
-		m.form.Step = 1
-		m.run(uiapi.Request{Action: "catalog", System: system})
+	if system == "" {
+		// The general entry keeps the gallery and import option. The only
+		// released system is selected, but no catalog request runs until Next.
+		m.chooseSystem("ios")
+		return
 	}
+	m.chooseSystem(system)
+	m.form.Step = 1
+	m.run(uiapi.Request{Action: "catalog", System: system})
 }
 func (m *Model) chooseSystem(system string) {
 	m.form.System = system
@@ -85,18 +91,25 @@ func (m *Model) newDevice(c ui.C) {
 		}
 		ui.Spacer(c)
 		if m.form.Step > 0 && ui.Button(c, m.tr("上一步")).Outline().Disabled(m.busy).Clicked() {
-			c.After(func() { m.form.Step-- })
+			c.After(func() {
+				m.stopWizardSpace()
+				m.form.Step--
+				m.form.Accepted = false
+			})
 		}
 		if m.form.Step < 2 {
 			if ui.Button(c, m.tr("下一步")).Solid().Disabled(!m.canAdvance() || m.busy).Clicked() {
 				c.After(func() {
 					m.form.Step++
+					if m.form.Step == 2 {
+						m.checkWizardSpace()
+					}
 					if m.form.Step == 1 && len(m.form.Versions) == 0 {
 						m.run(uiapi.Request{Action: "catalog", System: m.form.System})
 					}
 				})
 			}
-		} else if ui.Button(c, m.tr("创建设备")).Solid().Disabled(!m.form.Accepted || strings.TrimSpace(m.form.Name) == "" || !m.canAdvance() || m.busy || m.blockingEnvironmentCheck() != nil).Clicked() {
+		} else if ui.Button(c, m.tr("创建设备")).Solid().Disabled(!m.form.Accepted || strings.TrimSpace(m.form.Name) == "" || !m.canAdvance() || m.busy || m.wizardSpaceBlocked() || m.blockingEnvironmentCheck() != nil).Clicked() {
 			c.After(func() {
 				displayScale := 0
 				if m.form.System == "ios" {
@@ -104,7 +117,7 @@ func (m *Model) newDevice(c ui.C) {
 				}
 				request := uiapi.Request{Action: "provision", System: m.form.System, Name: strings.TrimSpace(m.form.Name), Version: m.form.Version, Model: m.form.Model, Directory: strings.TrimSpace(m.form.Directory), Resources: uiapi.Resources{CPUs: int(m.form.CPU.Value), MemoryGiB: int(m.form.Memory.Value), DiskGiB: int(m.form.Disk.Value), DisplayScale: displayScale}}
 				m.run(request)
-				m.form.Open = false
+				m.closeWizard()
 				m.navigate("tasks")
 			})
 		}
@@ -115,6 +128,8 @@ func (m *Model) newDevice(c ui.C) {
 }
 
 func (m *Model) closeWizard() {
+	m.stopVersionSizes()
+	m.stopWizardSpace()
 	m.form.Open = false
 	if m.busy && m.lastRequest.Action == "catalog" {
 		if m.cancelTask != nil {
@@ -200,7 +215,7 @@ func (m *Model) selectTile(c ui.C, system string, selected, advance bool) {
 		c.After(func() {
 			if advance {
 				m.openWizard(system)
-			} else {
+			} else if !selected {
 				m.chooseSystem(system)
 			}
 		})
@@ -215,7 +230,14 @@ func (m *Model) versionPicker(c ui.C) {
 		ui.Column(c).Basis(design.Zero).Grow(1).Gap(design.S6).Children(func() {
 			m.fieldLabel(c, "系统版本")
 			if len(m.form.Versions) == 0 {
-				ui.Wrap(c, m.tr("正在读取系统版本")).FillWidth().FontSize(design.FontSmall).Color(m.palette.Tertiary)
+				if m.busy {
+					ui.Row(c).FillWidth().Items(ui.Center).Gap(design.S8).Children(func() {
+						m.activity(c, "read", design.Icon20, m.palette.Accent)
+						ui.Text(c, m.tr("正在读取系统版本")).FontSize(design.FontSmall).Color(m.palette.Secondary)
+					})
+				} else {
+					ui.Text(c, m.tr("未能读取版本")).FontSize(design.FontSmall).Color(m.palette.ErrorText)
+				}
 				if !m.busy && ui.Button(c, m.tr("重新读取")).Outline().Small().Clicked() {
 					m.callCatalog(c)
 				}
@@ -227,6 +249,9 @@ func (m *Model) versionPicker(c ui.C) {
 				if ui.Select(c, &m.form.Version, choices, func(id string) string {
 					for _, v := range m.form.Versions {
 						if v.ID == id {
+							if v.Bytes <= 0 {
+								return v.Name
+							}
 							return v.Name + " · " + sizeLabel(v.Bytes)
 						}
 					}
@@ -255,12 +280,24 @@ func (m *Model) versionPicker(c ui.C) {
 		if len(models) > 0 {
 			ui.Select(c, &m.form.Model, models, modelName).FillWidth().Label(m.tr("机型"))
 			ui.Wrap(c, m.tr("当前原生准备支持 iPhone 16；这里只列出已核验的机型和系统组合。")).FillWidth().FontSize(design.FontCaption).Color(m.palette.Tertiary)
-		} else {
+		} else if m.busy {
 			ui.Text(c, m.tr("正在读取机型")).FontSize(design.FontSmall).Color(m.palette.Tertiary)
 		}
 	}
-	if len(m.form.Versions) > 0 && ui.Button(c, m.tr("刷新下载信息")).Link().Disabled(m.busy).Clicked() {
-		m.callCatalog(c)
+	if len(m.form.Versions) > 0 {
+		ui.Row(c).FillWidth().Gap(design.S8).Items(ui.Center).Children(func() {
+			label := m.tr("刷新下载信息")
+			if m.form.metadataOp != 0 {
+				m.activity(c, "link", design.Icon20, m.palette.Accent)
+				label = m.tr("正在获取下载大小…")
+			}
+			if ui.Button(c, label).Link().Disabled(m.form.metadataOp != 0).Clicked() {
+				c.After(m.refreshVersionSizes)
+			}
+			if m.form.metadataMessage != "" {
+				ui.Text(c, m.form.metadataMessage).FontSize(design.FontCaption).Color(m.palette.Secondary).Ellipsis().Grow(1)
+			}
+		})
 	}
 	if m.failed {
 		ui.Wrap(c, m.detail).FillWidth().FontSize(design.FontCaption).Color(m.palette.ErrorText)
@@ -294,11 +331,8 @@ func (m *Model) resourcePicker(c ui.C) {
 	ui.Row(c).FillWidth().Gap(design.S8).Items(ui.Center).Children(func() {
 		ui.Text(c, m.tr("性能")).FontSize(design.FontSmall).Weight(gfx.WeightSemibold).Grow(1)
 		if m.form.System == "ios" {
-			ui.Text(c, m.tr("显示倍率")).FontSize(design.FontSmall).Color(m.palette.Secondary)
-			ui.Select(c, &m.form.DisplayScale, []int{1, 2, 3}, func(scale int) string {
-				return fmt.Sprintf("%dx", scale)
-			}).Width(design.SelectMinWidth).Height(design.PathHeight).Label(m.tr("显示倍率"))
-			ui.Text(c, fmt.Sprintf("%d × %d px", 393*m.form.DisplayScale, 852*m.form.DisplayScale)).FontSize(design.FontCaption).Color(m.palette.Tertiary)
+			ui.Text(c, m.tr("分辨率")).FontSize(design.FontSmall).Color(m.palette.Secondary)
+			ui.Select(c, &m.form.DisplayScale, []int{1, 2, 3}, displayScaleLabel).Width(design.SelectMinWidth).Height(design.PathHeight).Label(m.tr("分辨率"))
 		}
 	})
 	ui.Row(c).FillWidth().Gap(design.S12).Children(func() {
@@ -381,6 +415,14 @@ func (m *Model) diskField(c ui.C) {
 	}
 }
 func (m *Model) confirmProvision(c ui.C) {
+	if m.form.spaceOp != 0 {
+		m.property(c, "磁盘空间", m.tr("检测中…"))
+	} else if m.form.spaceError != "" {
+		ui.Wrap(c, m.form.spaceError).FillWidth().FontSize(design.FontSmall).Color(m.palette.ErrorText)
+		if ui.Button(c, m.tr("重新检测")).Outline().Small().Clicked() {
+			c.After(m.checkWizardSpace)
+		}
+	}
 	if check := m.blockingEnvironmentCheck(); check != nil {
 		ui.Wrap(c, check.Detail).FillWidth().FontSize(design.FontSmall).Color(m.palette.ErrorText)
 		if ui.Button(c, m.tr("查看环境检测")).Outline().Small().Clicked() {
@@ -398,7 +440,7 @@ func (m *Model) confirmProvision(c ui.C) {
 		}
 		m.property(c, "系统", version)
 		if m.form.System == "ios" {
-			m.property(c, "显示倍率", displayScaleLabel(m.form.DisplayScale))
+			m.property(c, "分辨率", displayScaleLabel(m.form.DisplayScale))
 		}
 		m.property(c, "处理器", fmt.Sprintf(m.tr("%.0f 核"), m.form.CPU.Value))
 		m.property(c, "内存", fmt.Sprintf("%.0f GB", m.form.Memory.Value))
@@ -410,7 +452,10 @@ func (m *Model) confirmProvision(c ui.C) {
 		m.property(c, "位置", dir)
 	})
 	m.storageBar(c, design.StorageHeight)
-	size := m.tr("约 15 GB")
+	size := m.tr("下载大小未知")
+	if m.form.metadataOp != 0 {
+		size = m.tr("下载大小待确认")
+	}
 	for _, v := range m.form.Versions {
 		if v.ID == m.form.Version && v.Bytes > 0 {
 			size = sizeLabel(v.Bytes)
@@ -427,11 +472,11 @@ func (m *Model) confirmProvision(c ui.C) {
 			ui.Text(c, m.tr("首次准备")).FontSize(design.FontCaption).Color(m.palette.Tertiary)
 		})
 	})
-	m.callout(c, "ReimV 不分发任何 Apple 文件，系统由本机直接从 Apple 下载，补丁在本机生成。Apple 许可仅允许在 Apple 硬件上虚拟化，请仅用于个人学习与研究。")
+	m.callout(c, appleDistributionNotice)
 	ui.Checkbox(c, &m.form.Accepted, m.tr("我已了解"))
 }
 func displayScaleLabel(scale int) string {
-	return fmt.Sprintf("%dx · %d × %d px", scale, 393*scale, 852*scale)
+	return resolutionForScale(scale) + " px"
 }
 func (m *Model) property(c ui.C, name, value string) {
 	ui.Row(c).FillWidth().MinHeight(design.SpecRowHeight).Gap(design.S12).Items(ui.Center).Children(func() {

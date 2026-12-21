@@ -72,15 +72,15 @@ func TestAccessibilityMajorControlsAtSpecificationSizes(t *testing.T) {
 		controls []string
 	}{
 		{"library", []string{"新建设备", "网格视图", "列表视图"}},
-		{"empty", []string{"新建设备", "iPhone", "已有虚拟机？导入设备"}},
+		{"empty", []string{"新建设备", "导入设备"}},
 		{"tasks", []string{"日志", "暂停", "取消"}},
-		{"detail", []string{"设备", "概览", "硬件", "应用", "存储", "网络", "高级", "启动"}},
+		{"detail", []string{"设备", "硬件配置", "管理", "管理快照", "AI 通信", "更多", "启动"}},
 		{"detail-apps", []string{"或 选择文件…", "安装后打开"}},
 		{"runtimes", []string{"详细信息", "重新检测"}},
 		{"settings-appearance", []string{"浅色", "深色", "跟随系统", "减少动态效果", "语言"}},
 		{"settings-about", []string{"检查更新", "查看许可", "常见问题"}},
 		{"wizard-system", []string{"iPhone", "下一步", "取消"}},
-		{"wizard-config", []string{"系统版本", "机型", "显示倍率", "流畅", "均衡", "节省", "下一步"}},
+		{"wizard-config", []string{"系统版本", "机型", "分辨率", "流畅", "均衡", "节省", "下一步"}},
 		{"wizard-confirm", []string{"我已了解", "创建设备"}},
 		{"register", []string{"设备名称", "设备目录", "引擎目录", "连接地址"}},
 		{"onboarding-welcome", []string{"开始", "跳过"}},

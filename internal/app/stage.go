@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/Kuddev/mujica-ui/gfx"
 	"github.com/Kuddev/mujica-ui/ui"
@@ -16,7 +17,7 @@ import (
 type stageKey struct {
 	width, height, phone, laptop, progress float32
 	system, version, state, device         string
-	dark, wallpaper                        bool
+	dark, wallpaper, clean                 bool
 	revision                               uint32
 	bitmapID                               uint64
 }
@@ -27,10 +28,11 @@ type stagePaint struct {
 	model                    *Model
 	system, version, state   string
 	palette                  design.Palette
+	bootAt                   time.Duration
 	phoneHeight, laptopWidth float32
 	progress                 float32
 	bitmap                   gfx.Bitmap
-	wallpaper                bool
+	wallpaper, clean         bool
 	id                       gfx.ID
 	draw                     func(*ui.DrawContext)
 }
@@ -59,16 +61,28 @@ func (m *Model) hasWallpaper() bool {
 }
 
 func (m *Model) stage(c ui.C, key string, device *uiapi.Device, height, phone, laptop float32) ui.Box {
+	return m.renderStage(c, key, device, height, phone, laptop, false)
+}
+
+func (m *Model) stageClean(c ui.C, key string, device *uiapi.Device, height, phone, laptop float32) ui.Box {
+	return m.renderStage(c, key, device, height, phone, laptop, true)
+}
+
+func (m *Model) renderStage(c ui.C, key string, device *uiapi.Device, height, phone, laptop float32, clean bool) ui.Box {
 	s := m.stages[key]
 	if s == nil {
 		s = newStage()
 		s.model = m
 		m.stages[key] = s
 	}
+	if device.State == "starting" && (s.state != "starting" || s.deviceKey != device.ID || s.bitmap.Pix != nil) {
+		s.bootAt = c.Canvas().Now()
+	}
 	s.deviceKey = device.ID
 	s.system, s.version, s.state = device.System, device.Version, device.State
 	s.palette = m.palette
 	s.phoneHeight, s.laptopWidth = phone, laptop
+	s.clean = clean
 	oldProgress := s.progress
 	s.progress = device.Progress
 	if s.progress == 0 {
@@ -104,8 +118,15 @@ func deviceProgress(tasks []uiapi.Task, id string) float32 {
 	return 0
 }
 func (s *stagePaint) paint(d *ui.DrawContext) {
-	key := stageKey{width: d.Rect.Width, height: d.Rect.Height, phone: s.phoneHeight, laptop: s.laptopWidth, progress: s.progress, system: s.system, version: s.version, state: s.state, device: s.deviceKey, dark: s.palette.Dark, revision: s.bitmap.Version, bitmapID: s.bitmap.ID}
-	key.wallpaper = s.wallpaper
+	// Do not retain live thumbnails or animated boot spinners in the static cache.
+	if (s.clean && len(s.bitmap.Pix) != 0) || (s.state == "starting" && len(s.bitmap.Pix) == 0) {
+		s.paintStage(d)
+		if s.state == "starting" && len(s.bitmap.Pix) == 0 && !s.model.settings.ReduceMotion && !d.Canvas.ReduceMotion() {
+			d.Canvas.RequestFrameIn(design.BootSpinnerFrame)
+		}
+		return
+	}
+	key := stageKey{width: d.Rect.Width, height: d.Rect.Height, phone: s.phoneHeight, laptop: s.laptopWidth, progress: s.progress, system: s.system, version: s.version, state: s.state, device: s.deviceKey, dark: s.palette.Dark, wallpaper: s.wallpaper, clean: s.clean, revision: s.bitmap.Version, bitmapID: s.bitmap.ID}
 	cached := s.model.stageCache[key]
 	if cached == nil {
 		if len(s.model.stageCache) >= design.StageCacheLimit {
@@ -124,10 +145,12 @@ func (s *stagePaint) paint(d *ui.DrawContext) {
 }
 func (s *stagePaint) paintStage(d *ui.DrawContext) {
 	c, r, p := d.Canvas, d.Rect, s.palette
-	c.FillGradient(r, design.RLG, design.StageAngle, []gfx.GradientStop{gfx.Stop(0, p.StageTop), gfx.Stop(1, p.StageBottom)})
-	glow := gfx.Rect{X: r.X + r.Width*(design.One-design.StageGlowWidth)*design.Half, Y: r.Y + r.Height*(design.One-design.StageGlowHeight)*design.Half, Width: r.Width * design.StageGlowWidth, Height: r.Height * design.StageGlowHeight}
-	radial(c, glow, design.OSAccent[s.system].WithAlpha(design.StageGlowAlpha))
-	c.Fill(gfx.Rect{X: r.X + design.RLG, Y: r.Y, Width: r.Width - design.RLG*design.Two, Height: design.Hairline}, p.BodyHighlight)
+	if !s.clean {
+		c.FillGradient(r, design.RLG, design.StageAngle, []gfx.GradientStop{gfx.Stop(0, p.StageTop), gfx.Stop(1, p.StageBottom)})
+		glow := gfx.Rect{X: r.X + r.Width*(design.One-design.StageGlowWidth)*design.Half, Y: r.Y + r.Height*(design.One-design.StageGlowHeight)*design.Half, Width: r.Width * design.StageGlowWidth, Height: r.Height * design.StageGlowHeight}
+		radial(c, glow, design.OSAccent[s.system].WithAlpha(design.StageGlowAlpha))
+		c.Fill(gfx.Rect{X: r.X + design.RLG, Y: r.Y, Width: r.Width - design.RLG*design.Two, Height: design.Hairline}, p.BodyHighlight)
+	}
 	if s.system == "macos" || s.system == "windows" || s.system == "linux" {
 		s.laptop(c, r)
 	} else {
@@ -161,6 +184,27 @@ func (s *stagePaint) screen(c *gfx.Canvas, r gfx.Rect, radius float32) {
 		source.X, source.Y = (float32(s.bitmap.Width)-source.Width)*design.Half, (float32(s.bitmap.Height)-source.Height)*design.Half
 		c.DrawBitmapRegion(s.bitmap, source, r)
 		c.Unclip()
+		maskScreenCorners(c, r, radius, s.palette.Body)
+		return
+	}
+	if s.clean && s.system == "ios" && !isPreparingState(s.state) {
+		c.FillGradient(r, radius, design.WallpaperAngle, []gfx.GradientStop{gfx.Stop(0, s.palette.Body), gfx.Stop(1, design.Black)})
+		mark := min(design.S48, r.Width*design.Half)
+		logo := gfx.Rect{X: r.X + (r.Width-mark)*design.Half, Y: r.Y + (r.Height-mark)*design.Half - design.S12, Width: mark, Height: mark}
+		if s.state == "starting" {
+			elapsed := c.Now() - s.bootAt
+			if s.model.settings.ReduceMotion || c.ReduceMotion() {
+				elapsed = design.BootWaterRise
+			}
+			c.DrawBitmap(bootWaterBitmap(elapsed), logo)
+			caption := gfx.Rect{X: r.X, Y: logo.Y + mark + design.S12, Width: r.Width, Height: design.LineMicro}
+			c.LabelCenter(s.model.tr("正在启动"), caption, gfx.TextStyle{Size: design.FontMicro, Color: design.White.WithAlpha(design.BootVeilSubAlpha)})
+			return
+		}
+		c.DrawBitmap(sinapisBrandBitmap(), logo)
+		c.Rounded(logo, design.RNav, design.Black.WithAlpha(design.DeviceStoppedDim))
+		caption := gfx.Rect{X: r.X, Y: logo.Y + mark + design.S12, Width: r.Width, Height: design.LineMicro}
+		c.LabelCenter(shortOS(s.version, s.system), caption, gfx.TextStyle{Size: design.FontMicro, Color: design.White.WithAlpha(design.WallpaperLabelAlpha)})
 		return
 	}
 	if s.wallpaper {
@@ -186,12 +230,21 @@ func (s *stagePaint) screen(c *gfx.Canvas, r gfx.Rect, radius float32) {
 			label = "iOS 26"
 		}
 	}
+	if s.state == "stopped" {
+		c.Rounded(r, radius, design.Black.WithAlpha(design.DeviceStoppedDim))
+	}
 	if s.state == "preparing" || s.state == "provisioning" || s.state == "waiting" {
 		c.Rounded(r, radius, design.Black.WithAlpha(design.PreparingScrim))
 		side := min(design.RingMedium, r.Width-design.S8)
 		progressRect := gfx.Rect{X: r.X + (r.Width-side)*design.Half, Y: r.Y + (r.Height-side)*design.Half, Width: side, Height: side}
 		ring(c, progressRect, s.progress, design.RingMediumStroke, design.White.WithAlpha(design.RingTrackAlpha), design.White)
 		c.LabelCenter(s.progressLabel, progressRect, gfx.TextStyle{Size: design.FontMicro, Weight: gfx.WeightSemibold, Color: design.White})
+	} else if s.state == "starting" {
+		c.Rounded(r, radius, design.Black.WithAlpha(design.PreparingScrim))
+		side := min(design.RingMedium, r.Width-design.S8)
+		spinnerRect := gfx.Rect{X: r.X + (r.Width-side)*design.Half, Y: r.Y + (r.Height-side)*design.Half, Width: side, Height: side}
+		phase := bootSpinnerPhase(c.Now(), s.model.settings.ReduceMotion)
+		spinnerArc(c, spinnerRect, phase, design.RingMediumStroke, design.White.WithAlpha(design.BootSpinnerTrackAlpha), design.White)
 	} else if r.Width >= design.S48 {
 		c.LabelCenter(shortOS(label, s.system), gfx.Rect{X: r.X, Y: r.Y + r.Height*design.Half - design.LineMicro*design.Half, Width: r.Width, Height: design.LineMicro}, gfx.TextStyle{Size: design.FontMicro, Weight: gfx.WeightSemibold, Color: design.White.WithAlpha(design.WallpaperLabelAlpha)})
 	}
@@ -218,7 +271,13 @@ func (s *stagePaint) phone(c *gfx.Canvas, stage gfx.Rect) {
 	r := gfx.Rect{X: stage.X + (stage.Width-w)*design.Half, Y: stage.Y + (stage.Height-h)*design.Half, Width: w, Height: h}
 	radius := w * design.PhoneRadiusRatio
 	b := max(w*design.PhoneBorderRatio, design.S2)
-	radial(c, gfx.Rect{X: r.X + w*(design.One-design.ContactWidthRatio)*design.Half, Y: r.Y + h + design.S6 - design.ContactHeight*design.Half, Width: w * design.ContactWidthRatio, Height: design.ContactHeight}, s.palette.Contact)
+	if s.clean {
+		for _, shadow := range design.Shadow(2, s.palette.Dark) {
+			c.Shadow(r, radius, shadow.Style, shadow.Color)
+		}
+	} else {
+		radial(c, gfx.Rect{X: r.X + w*(design.One-design.ContactWidthRatio)*design.Half, Y: r.Y + h + design.S6 - design.ContactHeight*design.Half, Width: w * design.ContactWidthRatio, Height: design.ContactHeight}, s.palette.Contact)
+	}
 	c.RoundedBorder(r, radius, design.Hairline, s.palette.BodyBorder, s.palette.Body)
 	c.RoundedOutline(insetRect(r, design.Hairline), radius-design.Hairline, design.Hairline, s.palette.BodyHighlight)
 	s.screen(c, insetRect(r, b), radius-b)
@@ -276,5 +335,74 @@ func ring(c *gfx.Canvas, r gfx.Rect, value, width float32, track, fill gfx.Color
 		}
 	}
 	_ = center
+	c.DrawPath(b.Path(r.Width, r.Height), r, gfx.PathStyle{Stroke: fill, StrokeWidth: width, Cap: gfx.CapRound, Join: gfx.JoinRound})
+}
+
+// Fade the original mark above a moving waterline; never draw outside its
+// alpha mask. This is an activity cue, not a measured percentage. Reserve
+// the last sliver until the first actual guest frame replaces the mark.
+func bootWaterBitmap(elapsed time.Duration) gfx.Bitmap {
+	base := sinapisBrandBitmap()
+	pixels := make([]byte, len(base.Pix))
+	elapsed = max(0, elapsed)
+	level := .10 + .84*(1-math.Exp(-float64(elapsed)/float64(design.BootWaterRise)))
+	phase := 2 * math.Pi * float64(elapsed%design.BootWaterPeriod) / float64(design.BootWaterPeriod)
+	for x := 0; x < base.Width; x++ {
+		u := 2 * math.Pi * float64(x) / float64(base.Width)
+		line := float64(base.Height) * (1 - level + design.BootWaterAmplitude*(math.Sin(u-phase)+.35*math.Sin(2*u+phase)))
+		for y := 0; y < base.Height; y++ {
+			off := y*base.Stride + x*4
+			src, dst := base.Pix[off:off+4], pixels[off:off+4]
+			if src[3] == 0 {
+				continue
+			}
+			d := float64(y) - line
+			switch {
+			case d < -1:
+				// Unfilled part matches the dimmed, stopped device mark.
+				for k := range 3 {
+					dst[k] = byte(uint16(src[k]) * 3 / 8)
+				}
+			case d < 1.5:
+				dst[0], dst[1], dst[2] = src[3], byte(uint16(src[3])*4/5), byte(uint16(src[3])*3/5)
+			default:
+				// Make the liquid blue while preserving the underlying glyph.
+				dst[0] = byte((uint16(src[0]) + uint16(src[3])) / 2)
+				dst[1] = byte((uint16(src[1])*2 + uint16(src[3])) / 3)
+				dst[2] = byte(uint16(src[2]) * 3 / 4)
+			}
+			dst[3] = src[3]
+		}
+	}
+	return gfx.Bitmap{Pix: pixels, Width: base.Width, Height: base.Height, Stride: base.Stride}
+}
+
+func bootSpinnerPhase(now time.Duration, reduceMotion bool) float32 {
+	if reduceMotion || design.BootSpinnerPeriod <= 0 {
+		return 0
+	}
+	return float32(now%design.BootSpinnerPeriod) / float32(design.BootSpinnerPeriod)
+}
+
+func spinnerArc(c *gfx.Canvas, r gfx.Rect, phase, width float32, track, fill gfx.Color) {
+	c.RoundedOutline(r, r.Width*design.Half, width, track)
+	radius := (r.Width - width) * design.Half
+	if radius <= 0 {
+		return
+	}
+	start := -math.Pi/2 + 2*math.Pi*float64(phase)
+	sweep := 2 * math.Pi * float64(design.BootSpinnerSweep)
+	count := max(4, int(math.Round(float64(design.RingSegments)*float64(design.BootSpinnerSweep))))
+	b := c.PathBuilder()
+	for i := 0; i <= count; i++ {
+		a := start + sweep*float64(i)/float64(count)
+		x := r.Width*design.Half + float32(math.Cos(a))*radius
+		y := r.Height*design.Half + float32(math.Sin(a))*radius
+		if i == 0 {
+			b.MoveTo(x, y)
+		} else {
+			b.LineTo(x, y)
+		}
+	}
 	c.DrawPath(b.Path(r.Width, r.Height), r, gfx.PathStyle{Stroke: fill, StrokeWidth: width, Cap: gfx.CapRound, Join: gfx.JoinRound})
 }

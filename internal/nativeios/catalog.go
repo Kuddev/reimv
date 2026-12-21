@@ -40,9 +40,30 @@ func (d Driver) catalogInputs(r provision.Record) (Inputs, error) {
 		scale = 1
 	}
 	return Inputs{Schema: 1, CatalogID: v.ID, Version: v.Version, Model: v.Model, Runtime: directory,
-		FirmwareHelper: filepath.Join(directory, "sinapis-firmware"+suffix),
+		FirmwareHelper: findFirmwareHelper(d.Root, directory, suffix),
 		OpenAVB:        filepath.Join(directory, "OpenAVB.bin"), OpenSEP: filepath.Join(directory, "OpenSEP.bin"),
 		IPhone: Image{URL: v.URL}, CloudOS: Image{URL: v.PCC.URL}, Scale: scale, DisplayHz: engine.DefaultDisplayHz}, nil
+}
+
+// A portable FastQVM installation and the Swift firmware helper may come
+// from separate packages. Keep their DLLs isolated and never search PATH.
+func findFirmwareHelper(root, engineDir, suffix string) string {
+	name := "sinapis-firmware" + suffix
+	primary := filepath.Join(engineDir, name)
+	candidates := []string{primary, filepath.Join(engineDir, "firmware-tools", name)}
+	if filepath.IsAbs(root) {
+		candidates = append(candidates, filepath.Join(root, "engines", "sinapis-ios", name))
+	}
+	for _, p := range candidates {
+		info, err := os.Lstat(p)
+		if err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			return p
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return primary
+		}
+	}
+	return primary
 }
 
 func matchesSelection(p Inputs, r provision.Record) bool {

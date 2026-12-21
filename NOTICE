@@ -20,6 +20,8 @@ Upstream projects integrated through external runtime adapters and recipes:
   https://github.com/steelbrain/reims-vgpu
   https://github.com/YahiaAngelo/reims-vgpu
 
-ReimV does not redistribute Apple operating systems, firmware or ROMs.
+ReimV is independent of Apple Inc. It does not host, mirror or redistribute
+Apple proprietary source code, operating systems, firmware, ROMs or preinstalled
+virtual disks. See DISCLAIMER.md for details.
 Third-party source dependencies and icon licenses are listed in
 THIRD_PARTY_NOTICES.md and retained in vendor/ and assets/icons/.

@@ -88,6 +88,9 @@ func TestSpecNavigationAndWizard(t *testing.T) {
 	if err := d.Advance(time.Second); err != nil {
 		t.Fatal(err)
 	}
+	if m.form.System != "ios" || m.form.Step != 0 || m.form.Accepted {
+		t.Fatal("new device must preselect iPhone without skipping confirmation")
+	}
 	click(t, d, "iPhone")
 	if m.form.System != "ios" {
 		t.Fatal("system not selected")
@@ -215,7 +218,7 @@ func TestDownloadNumbersRemainSingleDuringUpdatesAndFocusChanges(t *testing.T) {
 		for _, label := range d.Snapshot().Labels {
 			if strings.Contains(label.Value, "/s") {
 				count++
-				if label.Value != m.stepVisuals[step.ID].current {
+				if !strings.Contains(label.Value, sizeLabel(int64(step.Rate))+"/s") || !strings.Contains(label.Value, m.formatStepETA(step.ETA)) {
 					t.Fatal("old download text is still visible", label.Value)
 				}
 			}
@@ -339,7 +342,7 @@ func TestPickerKeepsPathOnDeviceDetails(t *testing.T) {
 	}
 }
 
-func BenchmarkTaskTimelinePaint(b *testing.B) {
+func BenchmarkTaskDeckPaint(b *testing.B) {
 	m := configured(1)
 	m.page = "tasks"
 	d, err := native.NewDriver(m.Config(), nil)

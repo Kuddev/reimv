@@ -29,7 +29,17 @@ func (m *Model) settingsPage(c ui.C) {
 	}
 	ui.Row(c).FillWidth().Items(ui.Center).Gap(design.S12).Children(func() {
 		ui.Text(c, m.tr("设置")).FontSize(design.FontH1).LineHeight(design.LineH1).Bold().Grow(1)
-		if m.settingsSaved && m.now-m.savedAt < design.SavedHold {
+		switch {
+		case m.hasDirtySettingsText():
+			ui.Badge(c, m.tr("未保存"), ui.BadgeWarning)
+		case m.pendingSettings != nil:
+			ui.Badge(c, m.tr("等待保存"), ui.BadgeNeutral)
+		case m.busy && m.lastRequest.Action == "settings":
+			m.activity(c, "read", design.Icon18, m.palette.Accent)
+			ui.Text(c, m.tr("正在保存设置")).FontSize(design.FontSmall).Color(m.palette.Secondary)
+		case m.settingsSaveFailed:
+			ui.Badge(c, m.tr("保存失败"), ui.BadgeDanger)
+		case m.settingsSaved && m.now-m.savedAt < design.SavedHold:
 			rem := design.SavedHold - (m.now - m.savedAt)
 			c.Canvas().RequestFrameIn(rem)
 			ui.Badge(c, m.tr("已自动保存"), ui.BadgeSuccess)
@@ -58,11 +68,7 @@ func (m *Model) settingsPage(c ui.C) {
 						}
 					})
 				if active {
-					accent := m.palette.Accent
-					b.Background(m.palette.Selected).Border(design.Hairline, m.palette.Hairline).DrawOver(func(d *ui.DrawContext) {
-						iy := d.Rect.Y + (d.Rect.Height-design.NavIndicatorHeight)*design.Half
-						d.Canvas.Rounded(gfx.Rect{X: d.Rect.X, Y: iy, Width: design.NavIndicatorWidth, Height: design.NavIndicatorHeight}, design.NavIndicatorRadius, accent)
-					})
+					b.Background(m.palette.Selected).Border(design.Hairline, m.palette.Hairline)
 				}
 				if b.Clicked() {
 					c.After(func() {
@@ -135,6 +141,12 @@ func (m *Model) settingsGeneral(c ui.C) {
 			options := []string{"exit", "tray"}
 			if ui.Select(c, &m.settings.CloseBehavior, options, m.closeBehaviorLabel).Label(m.tr("关闭窗口时")).Changed() {
 				c.After(m.saveSettings)
+			}
+		})
+		ui.Divider(c)
+		m.settingRow(c, "环境检测", m.environmentLabel(), func() {
+			if ui.Button(c, m.tr("查看环境检测")).Outline().Small().Clicked() {
+				c.After(m.openDoctor)
 			}
 		})
 	})
@@ -305,19 +317,19 @@ func (m *Model) settingsNetwork(c ui.C) {
 }
 func (m *Model) settingsEngine(c ui.C) {
 	m.engineCard(c, "ios")
-	m.settingsGroup(c, "引擎", func() {
+	m.settingsGroup(c, "运行选项", func() {
 		m.settingSwitch(c, "自动更新引擎", "", &m.settings.AutoUpdateEngines)
-		threadDesc := m.tr("仅影响需要 ARM64 转译的设备")
+		threadDesc := m.tr("自动分配，或手动限制处理器占用")
 		if m.state.Environment.CPUs > 0 {
-			threadDesc = fmt.Sprintf(m.tr("仅影响需要 ARM64 转译的设备（本机 %d 核）"), m.state.Environment.CPUs)
+			threadDesc = fmt.Sprintf(m.tr("本机共 %d 核，建议使用自动分配"), m.state.Environment.CPUs)
 		}
-		m.settingRow(c, "转译线程", threadDesc, func() {
+		m.settingRow(c, "处理线程", threadDesc, func() {
 			if ui.Select(c, &m.settings.TranslationThreads, uiapi.TranslationThreadPresets(), func(v int) string {
 				if v == 0 {
 					return m.tr("自动")
 				}
 				return fmt.Sprint(v)
-			}).Label(m.tr("转译线程")).Changed() {
+			}).Label(m.tr("处理线程")).Changed() {
 				c.After(m.saveSettings)
 			}
 		})
@@ -339,37 +351,44 @@ func (m *Model) settingsPrivacy(c ui.C) {
 	})
 }
 func (m *Model) settingsAbout(c ui.C) {
-	m.settingsGroup(c, "关于", func() {
-		ui.Column(c).FillWidth().Pad(design.S20).Gap(design.S12).Children(func() {
+	compact := c.Bounds().Width < design.LinearInstallBreakpoint
+	ui.Text(c, m.tr("关于")).FontSize(design.FontH2).Bold()
+	ui.Column(c).FillWidth().PadY(design.S12).Gap(design.S12).Children(func() {
+		ui.Row(c).FillWidth().Items(ui.Center).Gap(design.S16).Children(func() {
 			ui.Slot(c).Size(design.Icon64, design.Icon64).Draw(drawSinapisMark)
-			ui.Row(c).Gap(design.S8).Items(ui.Center).Children(func() {
-				ui.Text(c, "ReimV").FontSize(design.FontH2).Bold()
-				ui.Badge(c, "v0.1.2-preview", ui.BadgeAccent)
+			ui.Column(c).Fluid().Gap(design.S4).Children(func() {
+				ui.Text(c, "ReimV").FontSize(design.DetailTitleSize).Bold()
+				ui.Text(c, "v0.1.2-preview").FontSize(design.FontSmall).Color(m.palette.Secondary).Mono()
 			})
-			ui.Row(c).Gap(design.S8).Children(func() {
-				if ui.Button(c, m.tr("检查更新")).Icon(lucide.ExternalLink).Outline().Clicked() {
-					c.After(func() { m.openURL(projectReleasesURL) })
-				}
-				if ui.Button(c, m.tr("查看许可")).Ghost().Clicked() {
-					m.call(c, "notices", "")
-				}
-			})
-			for _, label := range []string{"常见问题", "第三方许可", "项目主页"} {
-				label := label
-				if ui.Button(c, m.tr(label)).Link().Clicked() {
-					c.After(func() {
-						switch label {
-						case "常见问题":
-							m.navigate("help")
-						case "项目主页":
-							m.openURL(projectHomepageURL)
-						default:
-							m.run(uiapi.Request{Action: "notices"})
-						}
-					})
-				}
+			if !compact && ui.Button(c, m.tr("检查更新")).Outline().Icon(lucide.ExternalLink).Clicked() {
+				c.After(func() { m.openURL(projectReleasesURL) })
 			}
 		})
+		if compact && ui.Button(c, m.tr("检查更新")).Outline().Icon(lucide.ExternalLink).Clicked() {
+			c.After(func() { m.openURL(projectReleasesURL) })
+		}
+	})
+	ui.Column(c).FillWidth().Radius(design.RGroup).Background(m.palette.Surface).Border(design.Hairline, m.palette.Hairline).Clip().Children(func() {
+		link := func(label string, icon, arrow gfx.Icon, action func()) {
+			b := ui.ButtonBase(c.Key(label), m.tr(label)).FillWidth().Height(design.TimelineRowHeight).PadX(design.S20).Gap(design.S12).Items(ui.Center).Hover(ui.Look{}.Background(m.palette.Hover)).Focus(ui.Look{}.Ring(design.FocusWidth, m.palette.Accent))
+			b.Children(func() {
+				ui.Icon(c, icon).Size(design.Icon18, design.Icon18).Color(m.palette.Secondary)
+				ui.Text(c, m.tr(label)).FontSize(design.FontLabel).Grow(1)
+				ui.Icon(c, arrow).Size(design.Icon16, design.Icon16).Color(m.palette.Secondary)
+			})
+			if b.Clicked() {
+				c.After(action)
+			}
+		}
+		link("常见问题", lucide.CircleQuestionMark, lucide.ChevronRight, func() { m.navigate("help") })
+		ui.Divider(c)
+		link("查看许可", lucide.FileText, lucide.ChevronRight, func() { m.run(uiapi.Request{Action: "notices"}) })
+		ui.Divider(c)
+		link("项目主页", lucide.Globe, lucide.ExternalLink, func() { m.openURL(projectHomepageURL) })
+	})
+	ui.Column(c).FillWidth().Gap(design.S4).Children(func() {
+		ui.Text(c, m.tr("免责声明")).FontSize(design.FontSmall).Weight(gfx.WeightMedium)
+		ui.Wrap(c, m.tr(appleDistributionNotice)).FillWidth().FontSize(design.FontCaption).Color(m.palette.Secondary)
 	})
 }
 func (m *Model) openURL(raw string) {
@@ -377,6 +396,20 @@ func (m *Model) openURL(raw string) {
 		m.toasts.Show(m.tr("无法打开链接"), err.Error(), ui.ToastError)
 	}
 }
+func (m *Model) hasSettingsDraft() bool {
+	return m.settings != m.state.Settings || m.pendingSettings != nil || m.hasDirtySettingsText() ||
+		(m.busy && m.lastRequest.Action == "settings")
+}
+
+func (m *Model) hasDirtySettingsText() bool {
+	for _, field := range m.settingsFields {
+		if field.dirty {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Model) flushDirtySettings() {
 	dirty := false
 	for _, field := range m.settingsFields {
@@ -399,6 +432,7 @@ func (m *Model) savedText(c ui.C, value *string, label string, width float32) {
 	b := ui.TextField(c, value, m.tr(label), m.tr(label)).Width(width)
 	if b.Changed() {
 		field.dirty = true
+		m.settingsSaved = false
 	}
 	focused := b.State().Focused
 	if b.Submitted() || (field.focused && !focused && field.dirty) {
@@ -408,6 +442,7 @@ func (m *Model) savedText(c ui.C, value *string, label string, width float32) {
 	field.focused = focused
 }
 func (m *Model) saveSettings() {
+	m.settingsSaved = false
 	copy := m.settings
 	if m.busy {
 		m.pendingSettings = &copy
@@ -492,16 +527,25 @@ func (m *Model) onboard(c ui.C) {
 			case 1:
 				ui.Text(c, m.tr("检查这台电脑")).FontSize(design.FontH1).Bold()
 				if m.busy && len(m.state.Environment.Checks) == 0 {
-					ui.Row(c).FillWidth().Gap(design.S8).Items(ui.Center).Children(func() {
-						ui.Spinner(c).Size(design.Icon16, design.Icon16)
+					ui.Column(c).FillWidth().Gap(design.S12).Center().PadY(design.S24).Children(func() {
+						m.activity(c, "scan", design.Icon64, m.palette.Accent)
 						ui.Text(c, m.tr("正在检查这台电脑…")).FontSize(design.FontSmall).Color(m.palette.Secondary)
 					})
 				}
-				ui.Scroll(c).FillWidth().Grow(1).Shrink(1).Gap(design.S12).Children(func() {
-					for _, check := range m.state.Environment.Checks {
-						m.checkRow(c, check)
-					}
-				})
+				_, _, count := m.environmentCounts()
+				if count > 0 {
+					// A short checklist stays centered with its title and navigation.
+					// Only the list scrolls when the checks or repair details overflow.
+					height := float32(count)*(design.TimelineRowHeight+design.S12) + design.S12
+					available := max(design.TimelineRowHeight, c.Bounds().Height-design.TitlebarHeight-design.S40-design.LineH1-design.ButtonL-design.S64-design.S48)
+					ui.Scroll(c.Part("onboard-checklist")).FillWidth().Height(min(height, available)).Shrink(1).Gap(design.S12).PadRight(design.S12).Scrollbars().EdgeFade(design.S48).Children(func() {
+						for _, check := range m.state.Environment.Checks {
+							m.checkRow(c, check)
+						}
+					})
+				} else if !m.busy {
+					ui.Wrap(c, m.tr("暂未取得检测结果，可稍后在设置中重新检测。")).FillWidth().Color(m.palette.Secondary)
+				}
 				ui.Row(c).FillWidth().Children(func() {
 					if ui.Button(c, m.tr("上一步")).Outline().Large().Clicked() {
 						c.After(func() { m.onboarding = 0 })

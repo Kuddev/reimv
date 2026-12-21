@@ -38,9 +38,9 @@ func parseRange(value string) (start, end, total int64, err error) {
 	return
 }
 
-func (c *Cache) transferSequential(ctx context.Context, f *os.File, disk *cacheFiles, a Artifact, source string, m *partial, resumed *int64, notify func(string, int64, int64, int64)) error {
+func (c *Cache) transferSequential(ctx context.Context, f *os.File, disk *cacheFiles, a Artifact, source string, startDeadline time.Time, m *partial, resumed *int64, notify func(string, int64, int64, int64)) error {
 	limiter := &downloadLimiter{bytesPerSecond: c.LimitBytesPerSecond}
-	for range 1024 {
+	for attempt := range 1024 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -76,7 +76,22 @@ func (c *Cache) transferSequential(ctx context.Context, f *os.File, disk *cacheF
 				}
 			}
 		}
+		// Bound only the first GET through response headers, never the body or
+		// subsequent ranges of a progressing download.
+		var timer *time.Timer
+		if attempt == 0 && !startDeadline.IsZero() {
+			requestCtx, cancel := context.WithCancelCause(ctx)
+			defer cancel(nil)
+			req = req.WithContext(requestCtx)
+			timer = time.AfterFunc(time.Until(startDeadline), func() { cancel(context.DeadlineExceeded) })
+		}
 		resp, err := c.Client.Do(req)
+		if timer != nil && !timer.Stop() && err == nil {
+			// The deadline won the race with the headers; don't start writing
+			// from a response whose request is already being cancelled.
+			resp.Body.Close()
+			err = context.DeadlineExceeded
+		}
 		if err != nil {
 			return fmt.Errorf("连接下载源：%w", err)
 		}

@@ -31,6 +31,11 @@ type Controller interface {
 	Log(context.Context, string) (string, error)
 }
 
+type forceStopController interface {
+	CanForceStop(string) bool
+	ForceStop(context.Context, string, bool) (vm.Record, error)
+}
+
 type snapshotController interface {
 	Snapshot(context.Context, uiapi.Request) (any, error)
 }
@@ -173,11 +178,20 @@ func (b *Backend) Run(ctx context.Context, request uiapi.Request, emit func(uiap
 		}
 	case "register":
 		event, err = b.register(ctx, controller, request)
-	case "start", "start.warm", "start.cold", "stop", "pause", "resume":
+	case "start", "start.warm", "start.cold", "stop", "force-stop", "pause", "resume":
 		bounded, cancel := context.WithTimeout(ctx, 70*time.Second)
 		defer cancel()
 		var record vm.Record
-		if request.Action == "start.warm" {
+		if request.Action == "force-stop" {
+			if !request.Force || strings.TrimSpace(request.ID) == "" {
+				return finish(uiapi.Event{}, errors.New("强制关机需要明确确认并指定设备 ID"))
+			}
+			forced, ok := controller.(forceStopController)
+			if !ok {
+				return finish(uiapi.Event{}, ErrUnsupported)
+			}
+			record, err = forced.ForceStop(bounded, request.ID, request.Force)
+		} else if request.Action == "start.warm" {
 			warm, ok := controller.(interface {
 				StartWarm(context.Context, string, string) (vm.Record, error)
 			})
@@ -207,7 +221,7 @@ func (b *Backend) Run(ctx context.Context, request uiapi.Request, emit func(uiap
 		if err == nil {
 			b.upsert(record)
 			stage := "引擎启动请求已接受"
-			if request.Action == "stop" {
+			if request.Action == "stop" || request.Action == "force-stop" {
 				stage = "关机请求已处理"
 			}
 			if request.Action == "pause" {
@@ -218,7 +232,7 @@ func (b *Backend) Run(ctx context.Context, request uiapi.Request, emit func(uiap
 			}
 			event, err = b.snapshotEvent(ctx, stage)
 			event.Detail = record.Detail
-		} else if request.Action == "stop" {
+		} else if request.Action == "stop" || request.Action == "force-stop" {
 			var outcomeErr interface {
 				StopOutcomeJSON() ([]byte, string, string)
 			}
@@ -298,6 +312,10 @@ func (b *Backend) Run(ctx context.Context, request uiapi.Request, emit func(uiap
 	case "provision.plan":
 		if options.WSLDistro != "" {
 			err = ErrUnsupported
+			break
+		}
+		if request.System == "ios" {
+			err = checkWizardSpace(options.DataDir, request)
 			break
 		}
 		var plan nativemacos.Plan

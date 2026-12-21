@@ -127,8 +127,11 @@ func knownCardMetrics(device *uiapi.Device) bool {
 	return cpu && memory
 }
 func metricAvailability(state string) string {
-	if state == "running" {
+	switch state {
+	case "starting", "running":
 		return "等待采样"
+	case "paused":
+		return "已暂停"
 	}
 	return "未运行"
 }

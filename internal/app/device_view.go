@@ -230,6 +230,14 @@ func (m *Model) openDevice(id string) {
 	if !m.canDisplay(device) {
 		return
 	}
+	if m.openPopoutDevice(id) {
+		if m.deviceView.stream != nil && m.deviceView.stream.id == id {
+			m.stopDisplay()
+			m.deviceView.retireFrame()
+		}
+		m.selected = id
+		return
+	}
 	v := &m.deviceView
 	if m.page != "device" && m.nextPage != "device" {
 		v.returnPage = m.page
@@ -334,10 +342,13 @@ func (v *deviceView) paint(d *ui.DrawContext) {
 	c.RoundedOutline(insetRect(g.body, design.Hairline), g.radius-design.Hairline, design.Hairline, p.BodyHighlight)
 	c.Fill(g.screen, design.Black)
 	if v.frame == nil {
-		if v.model.hasWallpaper() {
-			drawCoverBitmap(c, design.DefaultWallpaper(true), g.screen)
+		// A host-side wallpaper and clock must never pass for an iOS frame.
+		if dev := v.model.currentDevice(); dev != nil && dev.State == "stopped" {
+			if v.model.hasWallpaper() {
+				drawCoverBitmap(c, design.DefaultWallpaper(true), g.screen)
+			}
+			drawStandbyPhoneChrome(c, g.screen, v.model.settings.Language == "en")
 		}
-		drawStandbyPhoneChrome(c, g.screen, v.model.settings.Language == "en")
 	} else {
 		progress := design.One
 		if v.revealAt >= 0 {
@@ -383,18 +394,27 @@ func (v *deviceView) paint(d *ui.DrawContext) {
 	}
 	maskScreenCorners(c, g.screen, max(design.Zero, g.radius-g.border), p.Body)
 	maskScreenCorners(c, g.body, g.radius, design.DeviceCanvas)
-	if v.pointerInside && !v.systemCursor && v.canInput(uiapi.InputTouch) {
+	if v.canInput(uiapi.InputTouch) {
+		v.paintTouchCursor(c)
+	}
+	if d.State.FocusVisible {
+		c.RoundedOutline(g.body, g.radius, design.FocusWidth, v.model.palette.Accent)
+	}
+}
+
+func (v *deviceView) paintTouchCursor(c *gfx.Canvas) {
+	if v.pointerInside && !v.systemCursor {
+		g := v.geometry
 		size, alpha := design.DeviceCursorSize, design.DeviceCursorFill
 		if v.input.touch {
 			size *= design.DeviceCursorPressed
 			alpha = design.DeviceCursorDownFill
 		}
+		outer := size + design.Hairline*design.Two
 		c.Clip(g.screen)
+		c.RoundedOutline(gfx.Rect{X: v.cursor.X - outer*design.Half, Y: v.cursor.Y - outer*design.Half, Width: outer, Height: outer}, outer*design.Half, design.Hairline, design.Black.WithAlpha(design.DeviceCursorOuter))
 		c.RoundedBorder(gfx.Rect{X: v.cursor.X - size*design.Half, Y: v.cursor.Y - size*design.Half, Width: size, Height: size}, size*design.Half, design.Stroke, design.White.WithAlpha(design.DeviceCursorStroke), design.White.WithAlpha(alpha))
 		c.Unclip()
-	}
-	if d.State.FocusVisible {
-		c.RoundedOutline(g.body, g.radius, design.FocusWidth, v.model.palette.Accent)
 	}
 }
 
@@ -640,7 +660,9 @@ func (m *Model) deviceOverlay(c ui.C, d *uiapi.Device) {
 	if v.unresponsive() {
 		label = "设备没有响应"
 	}
-	if v.err != "" {
+	if d.BootIssue == "root-mount" {
+		label = "无法读取启动盘"
+	} else if v.err != "" {
 		label = "画面连接已断开"
 	} else if label == "" && v.frame == nil {
 		label = "正在连接画面"
@@ -651,8 +673,8 @@ func (m *Model) deviceOverlay(c ui.C, d *uiapi.Device) {
 	r := v.geometry.screen
 	ui.Column(c).Absolute().Left(r.X - v.area.X + design.S16).Top(r.Y - v.area.Y).Width(max(design.Zero, r.Width-design.S32)).Height(r.Height).Center().Children(func() {
 		ui.Column(c).PadX(design.S20).PadY(design.S12).Radius(design.RXL).Background(design.Black.WithAlpha(design.DarkOverlayAlpha)).Border(design.Hairline, design.White.WithAlpha(design.SelectionAlpha)).Center().Gap(design.S8).Children(func() {
-			if (d.State == "starting" || d.State == "running") && v.frame == nil && v.err == "" {
-				ui.Spinner(c).Size(design.Icon20, design.Icon20).Color(design.White.WithAlpha(design.DeviceMutedAlpha))
+			if label == "正在连接画面" || label == "正在启动" {
+				m.activity(c, "link", design.Icon40, design.White)
 			}
 			ui.Wrap(c, m.tr(label)).FontSize(design.FontBody).Bold().Color(design.White).TextCenter()
 			if v.err != "" {
@@ -700,19 +722,30 @@ func (m *Model) deviceOverlay(c ui.C, d *uiapi.Device) {
 }
 
 var deviceButtons = []struct {
-	name, label, tooltip string
-	icon                 gfx.Icon
-	group                int
+	name, label, tooltip, capKey string
+	icon                         gfx.Icon
+	group                        int
 }{
-	{"home", "主屏幕", "主屏幕  Ctrl+Shift+H", lucide.House, 0}, {"multitask", "多任务", "多任务  双击 Ctrl+Shift+H", design.MultitaskIcon, 0},
-	{"lock", "锁定或唤醒", "锁定或唤醒  Ctrl+L", lucide.Lock, 1}, {"volume_up", "音量 +", "音量 +  Ctrl+↑", design.VolumeUpIcon, 1}, {"volume_down", "音量 −", "音量 −  Ctrl+↓", design.VolumeDownIcon, 1},
-	{"rotate_right", "旋转", "旋转  Ctrl+→", lucide.RotateCw, 2},
+	{"volume_up", "音量 +", "音量 +  Ctrl+↑", "button.volume_up", design.VolumeUpIcon, 0},
+	{"volume_down", "音量 −", "音量 −  Ctrl+↓", "button.volume_down", design.VolumeDownIcon, 0},
+	{"rotate_right", "旋转", "旋转  Ctrl+→", "button.rotate_right", lucide.RotateCw, 0},
+	{"lock", "锁定或唤醒", "锁定或唤醒  Ctrl+L", "button.lock", lucide.Lock, 0},
+	{"back", "上一级", "上一级 (返回)  Alt+←", uiapi.InputTouch, design.BackNavIcon, 1},
+	{"home", "主屏幕", "大退 (回到主屏)  Ctrl+Shift+H", "button.home", design.HomeNavIcon, 1},
+	{"multitask", "多任务", "后台 (多任务切换)  双击 Ctrl+Shift+H", "button.multitask", design.RecentsNavIcon, 1},
+}
+
+func deviceButtonAvailable(d *uiapi.Device, name, capKey string) bool {
+	if name == "back" {
+		return d.Capabilities[uiapi.InputTouch].Available && d.Capabilities["button.home"].Available
+	}
+	return d.Capabilities[capKey].Available
 }
 
 func (m *Model) deviceToolCount(d *uiapi.Device) int {
 	n := 0
 	for _, button := range deviceButtons {
-		if d.Capabilities["button."+button.name].Available {
+		if deviceButtonAvailable(d, button.name, button.capKey) {
 			n++
 		}
 	}
@@ -726,7 +759,7 @@ func (m *Model) deviceTools(c ui.C, d *uiapi.Device) {
 	v := &m.deviceView
 	groups, last, height := 0, -1, design.S12
 	for _, button := range deviceButtons {
-		if d.Capabilities["button."+button.name].Available {
+		if deviceButtonAvailable(d, button.name, button.capKey) {
 			height += design.DeviceToolSize
 			if button.group != last {
 				groups++
@@ -739,7 +772,7 @@ func (m *Model) deviceTools(c ui.C, d *uiapi.Device) {
 		last := -1
 		for _, button := range deviceButtons {
 			button := button
-			if !d.Capabilities["button."+button.name].Available {
+			if !deviceButtonAvailable(d, button.name, button.capKey) {
 				continue
 			}
 			if last >= 0 && last != button.group {
@@ -756,7 +789,16 @@ func (m *Model) deviceTools(c ui.C, d *uiapi.Device) {
 
 func (m *Model) deviceButton(name string) {
 	d := m.currentDevice()
-	if m.page != "device" || d == nil || !d.Capabilities["button."+name].Available {
+	if m.page != "device" || d == nil {
+		return
+	}
+	if name == "back" {
+		if m.deviceView.canInput(uiapi.InputTouch) {
+			m.deviceView.input.swipeBack()
+		}
+		return
+	}
+	if !d.Capabilities["button."+name].Available {
 		return
 	}
 	if name == "home" || name == "multitask" || name == "lock" {
@@ -786,6 +828,12 @@ func (m *Model) deviceShortcut(e gfx.KeyEvent) gfx.EventResult {
 	if e.Key == gfx.KeyEscape && !v.focused {
 		if !e.Release {
 			m.leaveDevice()
+		}
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	if e.Modifiers == gfx.ModifierAlt && e.Key == gfx.KeyLeft {
+		if !e.Release && !e.Repeat {
+			m.deviceButton("back")
 		}
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
@@ -842,10 +890,14 @@ func (m *Model) deviceShortcut(e gfx.KeyEvent) gfx.EventResult {
 }
 
 func (m *Model) captureDeviceScreenshot() {
-	d := m.currentDevice()
+	m.captureScreenshotFor(m.currentDevice())
+}
+
+func (m *Model) captureScreenshotFor(d *uiapi.Device) {
 	if d == nil || d.State != "running" {
 		return
 	}
+	id, endpoint := d.ID, d.Endpoint
 	path, err := native.SaveFile(native.SaveFileOptions{Title: m.tr("保存截图"), SuggestedName: d.Name + ".png", DefaultExtension: "png", Filters: []native.FileFilter{{Name: "PNG", Pattern: "*.png"}}})
 	if err != nil {
 		if err != native.ErrCanceled {
@@ -856,7 +908,7 @@ func (m *Model) captureDeviceScreenshot() {
 	if path == "" {
 		return
 	}
-	m.run(uiapi.Request{Action: "device.screenshot", ID: d.ID, Endpoint: d.Endpoint, Path: path})
+	m.run(uiapi.Request{Action: "device.screenshot", ID: id, Endpoint: endpoint, Path: path})
 }
 
 func (m *Model) deviceToolbar(c ui.C) {
@@ -867,7 +919,7 @@ func (m *Model) deviceToolbar(c ui.C) {
 	v := &m.deviceView
 	ui.Row(c.Part("toolbar")).FillWidth().Height(design.TitlebarHeight).PadX(design.S20).Gap(design.S8).Items(ui.Center).MovesWindow().Children(func() {
 		if m.collapsed && c.Bounds().Width >= design.DeviceCollapseWidth {
-			if ui.Button(c, m.tr("展开侧栏")).Icon(lucide.PanelLeftOpen).IconOnly().Ghost().Size(design.ButtonS, design.ButtonS).Tooltip(m.tr("展开侧栏  Ctrl+B")).Clicked() {
+			if ui.Button(c, m.tr("展开侧栏")).Icon(design.SidebarExpandIcon).IconOnly().Ghost().Color(m.palette.Secondary).Size(design.ButtonS, design.ButtonS).Tooltip(m.tr("展开侧栏  Ctrl+B")).Clicked() {
 				c.After(func() { m.collapsed = false })
 			}
 		}
@@ -924,9 +976,11 @@ func (m *Model) chooseDeviceIPA(d *uiapi.Device) {
 	if m.busy || m.loading || d.State != "running" || !d.Capabilities["app.install"].Available {
 		return
 	}
-	m.ipaPath = ""
-	m.chooseIPA()
-	if m.ipaPath != "" {
-		m.run(uiapi.Request{Action: "install", ID: d.ID, Endpoint: d.Endpoint, Path: m.ipaPath, Launch: m.launchAfter})
+	id, endpoint := d.ID, d.Endpoint
+	if m.selected == id {
+		m.ipaPath = ""
+	}
+	if path := m.chooseIPAFor(id); path != "" {
+		m.run(uiapi.Request{Action: "install", ID: id, Endpoint: endpoint, Path: path, Launch: m.launchAfter})
 	}
 }

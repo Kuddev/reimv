@@ -143,6 +143,22 @@ func (i *deviceInput) cancelTouch() {
 	i.wheelPosX, i.wheelPosY = 0, 0
 }
 
+// swipeBack synthesizes a smooth iOS left-edge swipe-right back navigation gesture
+// so the bottom-right "上一级" (Back) key works natively without requiring custom guest firmware hooks.
+func (i *deviceInput) swipeBack() {
+	i.cancelTouch()
+	i.mode = 0
+	steps := design.SwipeBackSteps
+	startX, endX, y := design.SwipeBackStartX, design.SwipeBackEndX, design.SwipeBackY
+	i.fingers(agentv1.Touch_BEGIN, gfx.Point{X: startX, Y: y})
+	for s := 1; s < steps; s++ {
+		t := float32(s) / float32(steps)
+		x := startX + (endX-startX)*t
+		i.fingers(agentv1.Touch_MOVE, gfx.Point{X: x, Y: y})
+	}
+	i.fingers(agentv1.Touch_END, gfx.Point{X: endX, Y: y})
+}
+
 // ScrollEvent deltas have already been normalized by Mujica to logical pixels;
 // a non-precise notch is 48 on Windows/X11. Precise deltas are guest points.
 func (i *deviceInput) scroll(e gfx.ScrollEvent, screen gfx.Rect, width, height int, pixelsPerPoint float32, now time.Duration) bool {

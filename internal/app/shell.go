@@ -17,14 +17,6 @@ var navigation = []struct {
 	icon      gfx.Icon
 }{{"library", "设备", design.DevicesIcon}, {"tasks", "任务", lucide.Download}}
 
-func pageIndex(page string) int {
-	for i, n := range navigation {
-		if n.id == page {
-			return i
-		}
-	}
-	return 0
-}
 func (m *Model) view(c ui.C) {
 	m.now = c.Canvas().Now()
 	if !m.loadStarted && m.backend != nil {
@@ -44,6 +36,7 @@ func (m *Model) view(c ui.C) {
 	}
 	if !m.loading && !m.settings.Onboarded {
 		m.onboard(c)
+		m.exitDialog(c)
 		return
 	}
 	m.advanceNavigation(c)
@@ -90,8 +83,10 @@ func (m *Model) view(c ui.C) {
 	m.engineDrawer(c)
 	m.doctorDrawer(c)
 	m.licenseDialog(c)
+	m.forceStopDialog(c)
+	m.exitDialog(c)
 	ui.Toasts(c, &m.toasts)
-	if m.page != "device" {
+	if m.page != "device" && !m.exit.open {
 		if ui.Shortcut(c, ui.Primary, "n") {
 			c.After(func() { m.openWizard("") })
 		}
@@ -124,20 +119,14 @@ func (m *Model) sidebar(c ui.C) {
 	if compact {
 		width = design.SidebarCompact
 	}
-	m.sidebarID = ui.ID(c.Part("selected-row"))
 	ui.Column(c.Part("sidebar")).Width(width).FillHeight().Background(m.palette.Sidebar).Border(design.Hairline, m.palette.Hairline).Draw(m.sidebarDraw).DrawOver(m.sidebarEntrance.after).Children(func() {
 		ui.Row(c).Height(design.TitlebarHeight).FillWidth().PadX(design.S16).Gap(design.S6).Items(ui.Center).MovesWindow().Children(func() {
 			ui.Slot(c).Size(design.SpecChipHeight, design.SpecChipHeight).Draw(drawSinapisMark)
 			if !compact {
 				ui.Text(c, "ReimV").FontSize(design.FontH3).Bold()
-				ui.Text(c, "vphone · FastQVM").FontSize(design.FontMicro).Color(m.palette.Tertiary)
 				ui.Spacer(c)
 			}
-			icon := lucide.PanelLeftClose
-			if compact {
-				icon = lucide.PanelLeftOpen
-			}
-			if !compact && ui.Button(c, m.tr("收起侧栏")).Icon(icon).IconOnly().Ghost().Size(design.ButtonS, design.ButtonS).Tooltip(m.tr("收起侧栏  Ctrl+B")).Clicked() {
+			if !compact && ui.Button(c, m.tr("收起侧栏")).Icon(design.SidebarCollapseIcon).IconOnly().Ghost().Color(m.palette.Secondary).Size(design.ButtonS, design.ButtonS).Tooltip(m.tr("收起侧栏  Ctrl+B")).Clicked() {
 				c.After(func() { m.collapsed = true })
 			}
 		})
@@ -175,66 +164,30 @@ func (m *Model) sidebar(c ui.C) {
 			m.deviceDock(c, compact)
 		})
 		ui.Spacer(c)
-		ui.Column(c).FillWidth().Pad(design.S12).Gap(design.S8).Children(func() {
-			label := m.environmentLabel()
-			envState := m.environmentState()
-			envBG, envBorder, envText := m.palette.Surface, m.palette.Hairline, m.palette.Text
-			switch envState {
-			case "failed":
-				envBG, envBorder, envText = m.palette.Danger, m.palette.Error, m.palette.DangerText
-			case "paused":
-				envBG, envBorder, envText = m.palette.Warning, m.palette.Paused, m.palette.WarningText
+		ui.Column(c).FillWidth().Pad(design.S12).Children(func() {
+			justify, pad := ui.Start, design.S12
+			if compact {
+				justify, pad = ui.Center, design.Zero
 			}
-			b := ui.ButtonBase(c, m.tr(label)).Height(design.SidebarEnvironmentHeight).FillWidth().PadX(design.S12).Gap(design.S8).Radius(design.RNav).Background(envBG).Border(design.Hairline, envBorder).Children(func() {
-				m.led(c, envState, false)
+			active := m.page == "settings"
+			b := ui.ButtonBase(c, m.tr("设置")).FillWidth().Height(design.NavHeight).PadX(pad).Gap(design.NavGap).Radius(design.RNav).Items(ui.Center).Justify(justify).Hover(ui.Look{}.Background(m.palette.Hover)).Focus(ui.Look{}.Ring(design.FocusWidth, m.palette.Accent)).Tooltip(m.tr("设置"))
+			ink, icon := m.palette.Secondary, m.palette.Tertiary
+			if active {
+				b.Background(m.palette.Selected).Border(design.Hairline, m.palette.Hairline)
+				ink, icon = m.palette.Text, m.palette.Accent
+			}
+			b.Children(func() {
+				ui.Icon(c, lucide.Settings).Size(design.NavIcon, design.NavIcon).Color(icon)
 				if !compact {
-					ui.Text(c, m.tr(label)).FontSize(design.FontSmall).Color(envText).Grow(1)
-					ui.Icon(c, lucide.ChevronRight).Size(design.Icon14, design.Icon14).Color(envText)
+					txt := ui.Text(c, m.tr("设置")).FontSize(design.FontSmall).Color(ink)
+					if active {
+						txt.Bold()
+					}
 				}
 			})
 			if b.Clicked() {
-				c.After(m.openDoctor)
+				c.After(func() { m.navigate("settings") })
 			}
-			ui.Column(c).FillWidth().Gap(design.S2).Children(func() {
-				for _, item := range []struct {
-					label, page string
-					icon        gfx.Icon
-				}{{"设置", "settings", lucide.Settings}, {"帮助与关于", "help", lucide.CircleQuestionMark}} {
-					item := item
-					justify := ui.Start
-					padX := design.S12
-					if compact {
-						justify = ui.Center
-						padX = design.Zero
-					}
-					activeBottom := m.page == item.page
-					b := ui.ButtonBase(c, m.tr(item.label)).FillWidth().Height(design.NavHeight).PadX(padX).Gap(design.NavGap).Radius(design.RNav).Items(ui.Center).Justify(justify).Hover(ui.Look{}.Background(m.palette.Hover)).Focus(ui.Look{}.Ring(design.FocusWidth, m.palette.Accent)).Tooltip(m.tr(item.label)).Children(func() {
-						ic := m.palette.Tertiary
-						tc := m.palette.Secondary
-						if activeBottom {
-							ic = m.palette.Accent
-							tc = m.palette.Text
-						}
-						ui.Icon(c, item.icon).Size(design.NavIcon, design.NavIcon).Color(ic)
-						if !compact {
-							txt := ui.Text(c, m.tr(item.label)).FontSize(design.FontSmall).Color(tc)
-							if activeBottom {
-								txt.Bold()
-							}
-						}
-					})
-					if activeBottom {
-						accent := m.palette.Accent
-						b.Background(m.palette.Selected).Border(design.Hairline, m.palette.Hairline).DrawOver(func(d *ui.DrawContext) {
-							iy := d.Rect.Y + (d.Rect.Height-design.NavIndicatorHeight)*design.Half
-							d.Canvas.Rounded(gfx.Rect{X: d.Rect.X, Y: iy, Width: design.NavIndicatorWidth, Height: design.NavIndicatorHeight}, design.NavIndicatorRadius, accent)
-						})
-					}
-					if b.Clicked() {
-						c.After(func() { m.navigate(item.page) })
-					}
-				}
-			})
 		})
 	})
 }
@@ -245,12 +198,12 @@ func (m *Model) toolbar(c ui.C) {
 	}
 	ui.Row(c.Part("toolbar")).FillWidth().Height(design.TitlebarHeight).PadX(design.S20).Gap(design.S12).Items(ui.Center).MovesWindow().Children(func() {
 		if m.collapsed && c.Bounds().Width >= design.CompactWidth {
-			if ui.Button(c, m.tr("展开侧栏")).Icon(lucide.PanelLeftOpen).IconOnly().Ghost().Clicked() {
+			if ui.Button(c, m.tr("展开侧栏")).Icon(design.SidebarExpandIcon).IconOnly().Ghost().Color(m.palette.Secondary).Tooltip(m.tr("展开侧栏  Ctrl+B")).Clicked() {
 				c.After(func() { m.collapsed = false })
 			}
 		}
 		ui.Spacer(c)
-		if ui.Button(c, m.tr("新建设备")).Icon(lucide.Plus).Solid().Clicked() {
+		if m.page != "detail" && !(m.page == "library" && m.dockCount == 0) && ui.Button(c, m.tr("新建设备")).Icon(lucide.Plus).Solid().Clicked() {
 			c.After(func() { m.openWizard("") })
 		}
 		ui.Slot(c).Width(design.ToolbarCaptionWidth).Height(design.TitlebarHeight)
@@ -301,7 +254,7 @@ func (m *Model) feedback(c ui.C) {
 				c.After(func() { m.run(req) })
 			}
 		}
-		if ui.Button(c, m.tr("重试")).Outline().Small().Disabled(m.busy).Clicked() {
+		if m.lastRequest.Action != "force-stop" && ui.Button(c, m.tr("重试")).Outline().Small().Disabled(m.busy).Clicked() {
 			c.After(func() { m.run(m.lastRequest) })
 		}
 		if ui.Button(c, m.tr("关闭")).Icon(lucide.X).IconOnly().Ghost().Size(design.ButtonS, design.ButtonS).Clicked() {
@@ -332,7 +285,7 @@ func (m *Model) commandPalette(c ui.C) {
 				matches++
 				device := device
 				if ui.Button(c.Key(device.ID), device.Name).Ghost().FillWidth().Clicked() {
-					c.After(func() { m.selected = device.ID; m.navigate("detail"); m.commandOpen = false })
+					c.After(func() { m.showOverview(device.ID); m.commandOpen = false })
 				}
 			}
 		})
@@ -348,6 +301,10 @@ func (m *Model) activeTasks() int {
 	return n
 }
 func (m *Model) call(c ui.C, action, id string) {
+	if action == "force-stop" {
+		c.After(func() { m.forceStopID, m.forceStopOpen = id, true })
+		return
+	}
 	c.After(func() { m.run(uiapi.Request{Action: action, ID: id}) })
 }
 func (m *Model) updateTaskCaption() {
@@ -371,6 +328,10 @@ func pageMotionKey(page string) string {
 	}
 }
 func (m *Model) navigate(page string) {
+	if page == "detail" {
+		m.detailTab = "overview"
+		m.detailMenuOpen = false
+	}
 	if page == m.page {
 		return
 	}

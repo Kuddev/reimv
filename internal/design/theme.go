@@ -8,8 +8,8 @@ import (
 type Appearance string
 
 const (
-	Light        Appearance = "芥绿 · 浅色"
-	Dark         Appearance = "芥绿 · 深色"
+	Light        Appearance = "冰川 · 浅色"
+	Dark         Appearance = "冰川 · 深色"
 	ClassicLight Appearance = "Classic · 浅色"
 	ClassicDark  Appearance = "Classic · 深色"
 )
@@ -28,7 +28,7 @@ func Colors(appearance Appearance, reduced bool) Palette {
 	t.Border, t.Input, t.Hover = p.Hairline, p.Strong, p.Hover.Over(p.Surface)
 	t.Primary, t.PrimaryHover, t.PrimaryForeground = p.Accent, p.AccentHover, White
 	if p.Dark {
-		t.PrimaryForeground = darkAccentText()
+		t.PrimaryForeground = White
 	}
 	t.Tonal, t.TonalForeground, t.Secondary, t.SecondaryForeground = p.Tonal, p.TonalText, p.Tonal, p.TonalText
 	t.Accent, t.AccentForeground, t.Ring = p.Selected, p.Text, p.Accent

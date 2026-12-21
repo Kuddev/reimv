@@ -80,11 +80,11 @@ func TestWizardDisplayScaleSelectionDispatches(t *testing.T) {
 	if err := d.Advance(time.Second); err != nil {
 		t.Fatal(err)
 	}
-	click(t, d, "显示倍率")
+	click(t, d, "分辨率")
 	if err := d.Advance(time.Second); err != nil {
 		t.Fatal(err)
 	}
-	click(t, d, "2x")
+	click(t, d, "786 × 1704 px")
 	if m.form.DisplayScale != 2 {
 		t.Fatalf("selected display scale = %d", m.form.DisplayScale)
 	}
@@ -92,7 +92,7 @@ func TestWizardDisplayScaleSelectionDispatches(t *testing.T) {
 	if err := d.Advance(time.Second); err != nil {
 		t.Fatal(err)
 	}
-	confirmation := "2x · 786 × 1704 px"
+	confirmation := "786 × 1704 px"
 	confirmed := false
 	for _, label := range d.Snapshot().Labels {
 		if label.Value == confirmation {

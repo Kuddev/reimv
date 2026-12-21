@@ -75,17 +75,6 @@ func (e *entrance) begin(d *ui.DrawContext) {
 	p = gfx.EaseStandard.At(p)
 	e.group = d.Canvas.BeginVisualGroup(gfx.VisualTransform{Fade: true, Opacity: p, Translate: gfx.Point{X: slide.X * (design.One - p), Y: slide.Y * (design.One - p)}}, gfx.Point{})
 }
-func (m *Model) sidebarSelection(d *ui.DrawContext) {
-	if m.page != "library" && m.page != "tasks" {
-		return
-	}
-	motion := design.Snappy.Motion()
-	if m.settings.ReduceMotion {
-		motion = gfx.Motion{}
-	}
-	y := d.Canvas.Animate(m.sidebarID, 0, design.NavStart+float32(pageIndex(m.page))*design.NavStride, motion)
-	d.Canvas.Rounded(gfx.Rect{X: d.Rect.X + design.S12, Y: d.Rect.Y + y + (design.NavHeight-design.NavIndicatorHeight)*design.Half, Width: design.NavIndicatorWidth, Height: design.NavIndicatorHeight}, design.NavIndicatorRadius, m.palette.Accent)
-}
 func (m *Model) brand(d *ui.DrawContext) {
 	if !m.brandStarted {
 		m.brandStarted = true

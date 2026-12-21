@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -20,6 +21,8 @@ const (
 	compatibilityURL = "https://raw.githubusercontent.com/YahiaAngelo/vphone-linux/" + LinuxCommit + "/setup/data/compatibility.json"
 	firmwareURL      = "https://raw.githubusercontent.com/Lakr233/vphone-cli/" + CLICommit + "/VPhoneKit/VPhoneCoreKit/Firmware/VPhoneFirmwareCatalog.swift"
 	maxSourceBytes   = 1 << 20
+	metadataBudget   = 4 * time.Second
+	metadataTTL      = 5 * time.Minute
 )
 
 var (
@@ -40,9 +43,9 @@ const (
 	ChecksumProvided ChecksumState = "sha256-provided"
 )
 
-// Image contains metadata obtained from its official Apple HEAD response.
+// Image contains metadata from Apple HEAD and optional one-byte size probes.
 // Bytes is -1 when the server did not provide a length. SHA256 is empty unless
-// the server supplied an explicit SHA-256 Digest or Content-Digest.
+// HEAD supplied an explicit SHA-256 Digest or Content-Digest.
 type Image struct {
 	URL           string        `json:"url"`
 	SHA256        string        `json:"sha256,omitempty"`
@@ -81,7 +84,16 @@ func (v Version) DownloadBytes() (int64, bool) {
 	return v.Bytes + v.PCC.Bytes, true
 }
 
-type Client struct{ http *http.Client }
+type cachedImage struct {
+	image   Image
+	expires time.Time
+}
+
+type Client struct {
+	http  *http.Client
+	mu    sync.Mutex
+	cache map[string]cachedImage
+}
 
 // New retains the supplied transport (for a configured proxy or tests) while
 // bounding requests and validating every redirect. nil uses Go's default HTTP
@@ -115,7 +127,7 @@ func New(client *http.Client) *Client {
 		}
 		return nil
 	}
-	return &Client{http: &copy}
+	return &Client{http: &copy, cache: make(map[string]cachedImage)}
 }
 
 func List(ctx context.Context, system, hostOS, hostArch string) ([]Version, error) {
@@ -176,34 +188,48 @@ func configureHost(versions []Version, hostOS string, mac bool) {
 // matrix. Callers can keep displaying their already available choices.
 func (c *Client) Metadata(ctx context.Context, versions []Version) ([]Version, error) {
 	versions = append([]Version(nil), versions...)
-	// Shared cloudOS images are probed once. Four concurrent HEAD requests keep
-	// a slow CDN from serially delaying every choice in the wizard.
+	// Share one deadline across queued probes, HEAD and any range fallback.
+	// Unlike caller cancellation, a slow CDN must not hide offline choices.
+	probeCtx, cancel := context.WithTimeout(ctx, metadataBudget)
+	defer cancel()
 	images := make(map[string]Image)
 	for _, version := range versions {
 		images[version.URL] = version.Image
 		images[version.PCC.URL] = version.PCC
 	}
-	var mu sync.Mutex
+	urls := make([]string, 0, len(images))
+	c.mu.Lock()
+	now := time.Now()
+	maps.DeleteFunc(c.cache, func(_ string, entry cachedImage) bool { return !now.Before(entry.expires) })
+	for url := range images {
+		if entry, ok := c.cache[url]; ok {
+			images[url] = entry.image
+		} else {
+			urls = append(urls, url)
+		}
+	}
+	c.mu.Unlock()
+
 	var wait sync.WaitGroup
 	slots := make(chan struct{}, 4)
-	urls := make([]string, 0, len(images))
-	for url := range images {
-		urls = append(urls, url)
-	}
 	for _, url := range urls {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
+			var image Image
 			select {
 			case slots <- struct{}{}:
 				defer func() { <-slots }()
-			case <-ctx.Done():
-				return
+				image = c.head(probeCtx, url)
+			case <-probeCtx.Done():
+				image = Image{URL: url, Bytes: -1, Checksum: ChecksumMissing, MetadataError: probeCtx.Err().Error()}
 			}
-			image := c.head(ctx, url)
-			mu.Lock()
+			c.mu.Lock()
 			images[url] = image
-			mu.Unlock()
+			if image.MetadataError == "" && image.Bytes > 0 {
+				c.cache[url] = cachedImage{image, time.Now().Add(metadataTTL)}
+			}
+			c.mu.Unlock()
 		}()
 	}
 	wait.Wait()

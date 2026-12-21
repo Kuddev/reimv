@@ -442,6 +442,7 @@ func (f *frame) paintSelect(n *node) {
 	if visible < count {
 		control.AddScrollDown(d.scope.At(count+4), first+visible >= count)
 	}
+	control.End()
 }
 
 // Part is where option i of an open SelectBase's list is, valid once the select has been painted

@@ -18,11 +18,23 @@ const (
 	DeviceToolbarWidth    float32 = 48
 	DeviceToolSize        float32 = 36
 	DeviceOverlayWidth    float32 = 280
-	DeviceCursorSize      float32 = 28
+	DeviceCursorSize      float32 = 22
 	DeviceCursorPressed   float32 = .86
-	DeviceCursorFill      float32 = .22
-	DeviceCursorDownFill  float32 = .35
-	DeviceCursorStroke    float32 = .55
+	DeviceCursorFill      float32 = .55
+	DeviceCursorDownFill  float32 = .8
+	DeviceCursorStroke    float32 = 1
+	DeviceCursorOuter     float32 = .28
+	BootWaterPeriod               = 2300 * time.Millisecond
+	BootWaterRise                 = 38 * time.Second
+	BootWaterAmplitude    float64 = .034
+	BootSpinnerPeriod             = 1100 * time.Millisecond
+	BootSpinnerFrame              = 33 * time.Millisecond
+	BootSpinnerSweep      float32 = .28
+	BootSpinnerTrackAlpha float32 = .22
+	BootVeilBarWidth      float32 = 160
+	BootVeilBarHeight     float32 = 3
+	BootVeilBarThumb      float32 = .38
+	BootVeilSubAlpha      float32 = .72
 	DeviceGlowAlpha       float32 = .03
 	DeviceGlowRadius      float32 = .6
 	DeviceOverlayAlpha    float32 = .55
@@ -40,6 +52,78 @@ const (
 	DeviceInstallHold             = 1200 * time.Millisecond
 	DeviceInstallHeight   float32 = 64
 	DeviceDropAlpha       float32 = .45
+	PopoutTitlebarHeight  float32 = 34
+	PopoutRailWidth       float32 = 42
+	PopoutToolSize        float32 = 32
+	PopoutToolCompactSize float32 = 26
+	PopoutMinWidth                = 340
+	PopoutMinHeight               = 420
+	PopoutDefaultHeight           = 816
+	PopoutLandscapeWidth          = 854
+	PopoutLandscapeHeight float32 = 440
+	PopoutPinBadgeAlpha   float32 = .18
+	SwipeBackStartX       float32 = .012
+	SwipeBackEndX         float32 = .58
+	SwipeBackY            float32 = .50
+	SwipeBackSteps                = 5
+)
+
+// Linear layered-assembly installation stage geometry and motion tokens.
+const (
+	LinearInstallStageHeight      float32 = 252
+	LinearInstallCompactHeight    float32 = 156
+	LinearInstallBreakpoint       float32 = 880
+	LinearInstallMaxWidth         float32 = 852
+	LinearInstallPhoneColWidth    float32 = 212
+	LinearInstallMetricsColWidth  float32 = 184
+	LinearInstallTrackHeight      float32 = 156
+	LinearInstallGridStep         float32 = 44
+	LinearInstallGridAlpha        float32 = .035
+	LinearInstallGhostAlpha       float32 = .16
+	LinearInstallGuideAlpha       float32 = .09
+	LinearInstallAssembledAlpha   float32 = .56
+	LinearInstallStrongAlpha      float32 = .88
+	LinearInstallStrokeThin       float32 = 1.0
+	LinearInstallStrokeMid        float32 = 1.2
+	LinearInstallStrokeBase       float32 = 1.45
+	LinearInstallStrokeHero       float32 = 1.75
+	LinearInstallStrokeTrack      float32 = 2.0
+	LinearInstallPhoneW           float32 = 76
+	LinearInstallPhoneH           float32 = 152
+	LinearInstallPhoneR           float32 = 16
+	LinearInstallLayerGap         float32 = 21
+	LinearInstallCubeSize         float32 = 16
+	LinearInstallCubeRadius       float32 = 3.8
+	LinearInstallCubeInner        float32 = 6.8
+	LinearInstallCubeInnerR       float32 = 1.7
+	LinearInstallCurveRise        float32 = 26
+	LinearInstallCurveWave        float32 = 11
+	LinearInstallCurvePadX        float32 = 14
+	LinearInstallPctSize          float32 = 44
+	LinearInstallPctLine          float32 = 52
+	LinearInstallStackLayerInsetX float32 = 16
+	LinearInstallStackLayerStepY  float32 = 12
+	TaskCompletionHold                    = 900 * time.Millisecond
+	LinearInstallCyclePeriod              = 5800 * time.Millisecond
+	LinearInstallCycleOffset              = 2400 * time.Millisecond
+	LinearInstallCubePeriod               = 500 * time.Millisecond
+	LinearInstallRippleAlpha      float32 = .48
+	LinearInstallRippleMaxR       float32 = 13
+	LinearInstallNodeRadius       float32 = 2.2
+	DetailCleanStageWidth         float32 = 254
+	DetailCleanStageHeight        float32 = 452
+	DetailCleanPhoneHeight        float32 = 420
+	DetailCleanGap                float32 = 36
+	DetailWorkspaceWidth          float32 = 812
+	DetailStackWidth              float32 = 808
+	DetailCompactWidth            float32 = 124
+	DetailCompactHeight           float32 = 216
+	DetailPreviewHeight                   = 852
+	DetailPreviewInterval                 = 250 * time.Millisecond
+	DetailMicroStepSize           float32 = 22
+	DetailTitleSize               float32 = 24
+	DetailTitleLine               float32 = 30
+	DetailSpecNumSize             float32 = 17
 )
 
 const (
@@ -55,11 +139,11 @@ const (
 	DoctorReportLifetime         = 10 * time.Minute
 )
 
-var DeviceCanvas = gfx.RGB24(0x0c0e11)
-var DeviceTools = gfx.RGB24(0x16191d).WithAlpha(.94)
-var DeviceInstallSurface = gfx.RGB24(0x16191d).WithAlpha(.82)
-var DeviceToolBorder = gfx.RGBA(255, 255, 255, .08)
-var DeviceToolText = gfx.RGBA(255, 255, 255, .80)
+var DeviceCanvas = gfx.RGB24(0x070A10)
+var DeviceTools = gfx.RGB24(0x111622).WithAlpha(.96)
+var DeviceInstallSurface = gfx.RGB24(0x111622).WithAlpha(.88)
+var DeviceToolBorder = gfx.RGBA(219, 230, 250, .10)
+var DeviceToolText = gfx.RGBA(239, 244, 252, .86)
 
 const (
 	Zero                      float32 = 0
@@ -226,7 +310,6 @@ const (
 	StepSlide                 float32 = 16
 	PresetHeight              float32 = 84
 	SheetWidth                float32 = 520
-	TaskListWidth             float32 = 280
 	TimelineRowHeight         float32 = 56
 	TimelineMarker            float32 = 20
 	TimelineMarkerWidth       float32 = 24
@@ -267,11 +350,10 @@ const (
 	OnboardRing1              float32 = 28
 	OnboardRing2              float32 = 52
 	OnboardChip               float32 = 40
-	EmptyWidth                float32 = 760
-	EmptyArtworkWidth         float32 = 360
-	EmptyArtworkHeight        float32 = 180
-	EmptyTop                  float32 = 56
-	EmptyTitleGap             float32 = 28
+	EmptyWidth                float32 = 380
+	EmptyArtworkWidth         float32 = 82
+	EmptyArtworkHeight        float32 = 164
+	EmptyArtworkRadius        float32 = 22
 	EmptyTileWidth            float32 = 340
 	DropHeight                float32 = 120
 	AppCellWidth              float32 = 96
@@ -436,9 +518,9 @@ var (
 	Black      = gfx.RGB24(0x000000)
 	CameraLens = gfx.RGB24(0x162238)
 	OSSpectrum = map[string][3]gfx.Color{
-		"ios": {gfx.RGB24(0x6D8BFF), gfx.RGB24(0xA274FF), gfx.RGB24(0xFF8AD8)}, "macos": {gfx.RGB24(0x38D3C5), gfx.RGB24(0x4C8DFF), gfx.RGB24(0x6A5CFF)},
+		"ios": {gfx.RGB24(0x8CB1F4), gfx.RGB24(0x3B66F0), gfx.RGB24(0x102458)}, "macos": {gfx.RGB24(0x38D3C5), gfx.RGB24(0x4C8DFF), gfx.RGB24(0x6A5CFF)},
 		"android": {gfx.RGB24(0xB6F36B), gfx.RGB24(0x2FD08A), gfx.RGB24(0x1BA4E8)}, "windows": {gfx.RGB24(0x5CC8FF), gfx.RGB24(0x2F6BFF), gfx.RGB24(0x1B2E8C)}, "linux": {gfx.RGB24(0xFFD25C), gfx.RGB24(0xFF8A3D), gfx.RGB24(0xE5484D)}}
-	OSAccent = map[string]gfx.Color{"ios": gfx.RGB24(0x8B5CF6), "macos": gfx.RGB24(0x3B82F6), "android": gfx.RGB24(0x22C55E), "windows": gfx.RGB24(0x0EA5E9), "linux": gfx.RGB24(0xF97316)}
+	OSAccent = map[string]gfx.Color{"ios": gfx.RGB24(0x2852F4), "macos": gfx.RGB24(0x3B82F6), "android": gfx.RGB24(0x22C55E), "windows": gfx.RGB24(0x0EA5E9), "linux": gfx.RGB24(0xF97316)}
 	Snappy   = gfx.SpringToken{Stiffness: 420, Damping: 34}
 	Gentle   = gfx.SpringToken{Stiffness: 220, Damping: 26}
 )
@@ -456,39 +538,39 @@ type Palette struct {
 }
 
 func palette(dark bool) Palette {
-	p := Palette{Dark: dark, Camera: gfx.RGB24(0x0B0D10)}
+	p := Palette{Dark: dark, Camera: gfx.RGB24(0x05070B)}
 	if !dark {
-		p.Canvas, p.Sidebar, p.Surface, p.Surface2, p.Raised = White, gfx.RGB24(0xF5F7FB), White, gfx.RGB24(0xF7F9FC), White
-		p.Text, p.Secondary, p.Tertiary, p.Disabled = gfx.RGB24(0x0F172A), gfx.RGB24(0x475569), gfx.RGB24(0x64748B), gfx.RGB24(0x94A3B8)
-		p.Hairline, p.Strong, p.Divider = p.Text.WithAlpha(.07), p.Text.WithAlpha(.13), p.Text.WithAlpha(.055)
-		p.Hover, p.Pressed, p.Selected, p.Chip = p.Text.WithAlpha(.04), p.Text.WithAlpha(.075), White, p.Text.WithAlpha(.045)
-		p.Accent, p.AccentHover, p.AccentPressed = gfx.RGB24(0x0E7C63), gfx.RGB24(0x0B6B55), gfx.RGB24(0x095C49)
-		p.Tonal, p.TonalText = gfx.RGB24(0xE6F6F1), gfx.RGB24(0x0A5E4B)
-		p.Running, p.Paused, p.Stopped, p.Error = gfx.RGB24(0x16A34A), gfx.RGB24(0xD97706), gfx.RGB24(0x94A3B8), gfx.RGB24(0xDC2626)
-		p.RunningText, p.PausedText, p.ErrorText = gfx.RGB24(0x15803D), gfx.RGB24(0xB45309), gfx.RGB24(0xB91C1C)
-		p.Info, p.InfoText, p.InfoIcon = gfx.RGB24(0xEFF6FF), gfx.RGB24(0x1E3A8A), gfx.RGB24(0x2563EB)
+		p.Canvas, p.Sidebar, p.Surface, p.Surface2, p.Raised = gfx.RGB24(0xFAFBFD), gfx.RGB24(0xF2F5FA), White, gfx.RGB24(0xF3F6FB), White
+		p.Text, p.Secondary, p.Tertiary, p.Disabled = gfx.RGB24(0x0D1E48), gfx.RGB24(0x5A6A87), gfx.RGB24(0x93A2BC), gfx.RGB24(0xA9B6CC)
+		p.Hairline, p.Strong, p.Divider = p.Text.WithAlpha(.075), p.Text.WithAlpha(.135), p.Text.WithAlpha(.06)
+		p.Hover, p.Pressed, p.Selected, p.Chip = p.Text.WithAlpha(.045), p.Text.WithAlpha(.08), White, p.Text.WithAlpha(.05)
+		p.Accent, p.AccentHover, p.AccentPressed = gfx.RGB24(0x2852F4), gfx.RGB24(0x1E44DE), gfx.RGB24(0x1737BD)
+		p.Tonal, p.TonalText = gfx.RGB24(0xE8EEFE), gfx.RGB24(0x1D43D8)
+		p.Running, p.Paused, p.Stopped, p.Error = gfx.RGB24(0x1A8B4B), gfx.RGB24(0xC27803), gfx.RGB24(0x93A2BC), gfx.RGB24(0xC53030)
+		p.RunningText, p.PausedText, p.ErrorText = gfx.RGB24(0x157840), gfx.RGB24(0xA36100), gfx.RGB24(0xB22626)
+		p.Info, p.InfoText, p.InfoIcon = gfx.RGB24(0xEEF4FF), gfx.RGB24(0x0D1E48), gfx.RGB24(0x2852F4)
 		p.Warning, p.WarningText, p.Danger, p.DangerText = gfx.RGB24(0xFEF3C7), gfx.RGB24(0x92400E), gfx.RGB24(0xFEE2E2), gfx.RGB24(0x991B1B)
 		p.Scrim = p.Text.WithAlpha(OverlayAlpha)
-		p.StageTop, p.StageBottom = gfx.RGB24(0xF6F8FC), gfx.RGB24(0xECEFF6)
-		p.Body, p.BodyBorder, p.BodyHighlight, p.Base = gfx.RGB24(0x1E2227), Black.WithAlpha(.25), White.WithAlpha(.08), gfx.RGB24(0xC8CDD5)
-		p.Contact = p.Text.WithAlpha(.22)
+		p.StageTop, p.StageBottom = gfx.RGB24(0xEEF3FB), gfx.RGB24(0xE4ECF8)
+		p.Body, p.BodyBorder, p.BodyHighlight, p.Base = gfx.RGB24(0x182032), Black.WithAlpha(.26), White.WithAlpha(.10), gfx.RGB24(0xC8D2E3)
+		p.Contact = p.Text.WithAlpha(.20)
 		p.Toolbar = White.WithAlpha(ToolAlpha)
 	} else {
-		p.Canvas, p.Sidebar, p.Surface, p.Surface2, p.Raised = gfx.RGB24(0x0C0E11), gfx.RGB24(0x101317), gfx.RGB24(0x15181D), gfx.RGB24(0x1B1F25), gfx.RGB24(0x1E2228)
-		p.Text, p.Secondary, p.Tertiary, p.Disabled = gfx.RGB24(0xF1F5F9), gfx.RGB24(0xA7B0BE), gfx.RGB24(0x8892A2), gfx.RGB24(0x5B6472)
-		p.Hairline, p.Strong, p.Divider = White.WithAlpha(.07), White.WithAlpha(.12), White.WithAlpha(.05)
-		p.Hover, p.Pressed, p.Selected, p.Chip = White.WithAlpha(.05), White.WithAlpha(.09), White.WithAlpha(.08), White.WithAlpha(.06)
-		p.Accent, p.AccentHover, p.AccentPressed = gfx.RGB24(0x2BC39A), gfx.RGB24(0x3DD4AB), gfx.RGB24(0x22A884)
-		p.Tonal, p.TonalText = p.Accent.WithAlpha(.14), gfx.RGB24(0x6EE7C5)
-		p.Running, p.Paused, p.Stopped, p.Error = gfx.RGB24(0x22C55E), gfx.RGB24(0xF59E0B), gfx.RGB24(0x6B7280), gfx.RGB24(0xEF4444)
-		p.RunningText, p.PausedText, p.ErrorText = gfx.RGB24(0x4ADE80), gfx.RGB24(0xFBBF24), gfx.RGB24(0xF87171)
-		p.Info, p.InfoText, p.InfoIcon = gfx.RGB24(0x60A5FA).WithAlpha(.10), gfx.RGB24(0xBFDBFE), gfx.RGB24(0x60A5FA)
-		p.Warning, p.WarningText, p.Danger, p.DangerText = gfx.RGB24(0xF59E0B).WithAlpha(.12), gfx.RGB24(0xFCD34D), gfx.RGB24(0xEF4444).WithAlpha(.12), gfx.RGB24(0xFCA5A5)
+		p.Canvas, p.Sidebar, p.Surface, p.Surface2, p.Raised = gfx.RGB24(0x0E131D), gfx.RGB24(0x131926), gfx.RGB24(0x182030), gfx.RGB24(0x141B29), gfx.RGB24(0x1D2638)
+		p.Text, p.Secondary, p.Tertiary, p.Disabled = gfx.RGB24(0xEFF4FC), gfx.RGB24(0x97A6C2), gfx.RGB24(0x60708E), gfx.RGB24(0x475570)
+		p.Hairline, p.Strong, p.Divider = gfx.RGB24(0xDBE6FA).WithAlpha(.08), gfx.RGB24(0xDBE6FA).WithAlpha(.145), gfx.RGB24(0xDBE6FA).WithAlpha(.06)
+		p.Hover, p.Pressed, p.Selected, p.Chip = gfx.RGB24(0xDBE6FA).WithAlpha(.058), gfx.RGB24(0xDBE6FA).WithAlpha(.10), gfx.RGB24(0x1C2538), gfx.RGB24(0xDBE6FA).WithAlpha(.07)
+		p.Accent, p.AccentHover, p.AccentPressed = gfx.RGB24(0x3B66FF), gfx.RGB24(0x4F77FF), gfx.RGB24(0x2E54E5)
+		p.Tonal, p.TonalText = p.Accent.WithAlpha(.16), gfx.RGB24(0x9AB8FF)
+		p.Running, p.Paused, p.Stopped, p.Error = gfx.RGB24(0x34C770), gfx.RGB24(0xF0AD3E), gfx.RGB24(0x60708E), gfx.RGB24(0xF2726C)
+		p.RunningText, p.PausedText, p.ErrorText = gfx.RGB24(0x52D98A), gfx.RGB24(0xF5BE62), gfx.RGB24(0xF78D88)
+		p.Info, p.InfoText, p.InfoIcon = gfx.RGB24(0x3B66FF).WithAlpha(.14), gfx.RGB24(0xC7D9FF), gfx.RGB24(0x6B91FF)
+		p.Warning, p.WarningText, p.Danger, p.DangerText = gfx.RGB24(0xF0AD3E).WithAlpha(.14), gfx.RGB24(0xFCD34D), gfx.RGB24(0xF2726C).WithAlpha(.14), gfx.RGB24(0xFCA5A5)
 		p.Scrim = Black.WithAlpha(DarkOverlayAlpha)
-		p.StageTop, p.StageBottom = gfx.RGB24(0x1C2026), gfx.RGB24(0x16191E)
-		p.Body, p.BodyBorder, p.BodyHighlight, p.Base = gfx.RGB24(0x2A2F36), White.WithAlpha(.10), White.WithAlpha(.08), gfx.RGB24(0x3A4049)
-		p.Contact = Black.WithAlpha(.5)
-		p.Toolbar = gfx.RGB24(0x16191D).WithAlpha(ToolAlpha)
+		p.StageTop, p.StageBottom = gfx.RGB24(0x182236), gfx.RGB24(0x121928)
+		p.Body, p.BodyBorder, p.BodyHighlight, p.Base = gfx.RGB24(0x232D42), gfx.RGB24(0xDBE6FA).WithAlpha(.12), gfx.RGB24(0xDBE6FA).WithAlpha(.08), gfx.RGB24(0x323E57)
+		p.Contact = Black.WithAlpha(.52)
+		p.Toolbar = gfx.RGB24(0x131926).WithAlpha(ToolAlpha)
 	}
 	p.Placeholder, p.SuccessForeground = p.Tertiary, p.RunningText
 	return p

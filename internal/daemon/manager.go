@@ -27,6 +27,7 @@ type process struct {
 	command          *exec.Cmd
 	done             chan struct{}
 	qmp              string
+	stopTimeoutQMP   string // control monitor of this child when graceful shutdown timed out; protected by Manager.mu
 	channels         *nativeChannels
 	desktop          *displaySession
 	readiness        *readyCheck
@@ -47,6 +48,7 @@ type process struct {
 	cancelTrim       func()
 	reclaim          *diskReclaim
 	bootLog          os.FileInfo
+	coldLog          os.FileInfo // before spawn; unlike bootLog, never grants migration control
 	bootStart        time.Time
 	bootTiming       *phoneBootTiming
 	bootCaches       BootCaches
@@ -101,6 +103,9 @@ func (m *Manager) List() ([]vm.Record, error) {
 	records, err := m.listStates()
 	// Filesystem allocation queries must not hold the process control mutex.
 	for i := range records {
+		if records[i].State == "stopped" || records[i].State == "failed" {
+			resolvePortablePhone(m.library.Root, &records[i].Spec)
+		}
 		records[i].DiskUsage = vm.MeasureDiskUsage(records[i].Directory)
 	}
 	return records, err
@@ -269,10 +274,15 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 		return vm.Record{}, err
 	}
 	fmt.Fprintf(log, "\n[%s] start %s\n", time.Now().UTC().Format(time.RFC3339), spec.Name)
-	var bootLog os.FileInfo
+	var bootLog, coldLog os.FileInfo
+	if first || (channels != nil && effectiveWarm == "" && spec.NativeGuestID() == vm.IOSARM64) {
+		if st, statErr := log.Stat(); statErr == nil && st.Mode().IsRegular() {
+			coldLog = st
+		}
+	}
 	if first {
-		bootLog, err = log.Stat()
-		if err != nil || !bootLog.Mode().IsRegular() {
+		bootLog = coldLog
+		if bootLog == nil {
 			log.Close()
 			return vm.Record{}, errors.New("无法定位首次启动的引擎日志")
 		}
@@ -339,6 +349,7 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 	if spec.Engine == "sinapis-ios" && len(cmd.Args) >= 3 && cmd.Args[1] == "-accel" && cmd.Args[2] == "whpx" {
 		p.record.Accelerator = "whpx"
 	}
+	p.coldLog = coldLog
 	p.bootLog, p.bootStart, p.bootCaches = bootLog, bootStart, caches
 	if bootTimingEnabled {
 		p.bootTiming = newPhoneBootTimingWithOrigin(os.Stderr, requestStart, engineCreated, child.Pid, true)
@@ -373,7 +384,9 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		p.stopIdleTrim()
+		issue := p.record.BootIssue
 		p.cancelGenerationLocked()
+		p.record.BootIssue = issue
 		p.background = false
 		p.highLoad = false
 		p.record.State = "stopped"
@@ -504,6 +517,9 @@ func (s *preparedStart) prepare(ctx context.Context, library vm.Library, spec *v
 	if !reflect.DeepEqual(current, *spec) {
 		return errStartSpecChanged
 	}
+	// Resolve only after comparing the original on-disk registration. The
+	// regular validation and interrupted-run checks below remain mandatory.
+	resolvePortablePhone(library.Root, spec)
 	// Validate before writing even the owner lock into the external bundle.
 	if err := engine.Validate(*spec); err != nil {
 		return err
@@ -1044,6 +1060,12 @@ func stoppedRecord(record vm.Record) (vm.Record, error) {
 }
 
 func (m *Manager) Stop(ctx context.Context, id string) (vm.Record, error) {
+	return m.stopMatching(ctx, id, nil)
+}
+
+// A failed boot may request a normal shutdown only for the original child.
+// Never apply a delayed notification to a replacement with the same VM ID.
+func (m *Manager) stopMatching(ctx context.Context, id string, failedBoot *process) (vm.Record, error) {
 	resolved, readErr := m.library.Read(id)
 	if readErr != nil {
 		return vm.Record{}, readErr
@@ -1051,6 +1073,10 @@ func (m *Manager) Stop(ctx context.Context, id string) (vm.Record, error) {
 	id = resolved.ID
 	m.mu.Lock()
 	p, ok := m.active[id]
+	if failedBoot != nil && !m.canCleanFailedBootLocked(id, failedBoot) {
+		m.mu.Unlock()
+		return vm.Record{}, context.Canceled
+	}
 	if !ok || p.record.State == "stopped" || p.record.State == "failed" {
 		var lastState, lastDetail string
 		if ok {
@@ -1081,13 +1107,20 @@ func (m *Manager) Stop(ctx context.Context, id string) (vm.Record, error) {
 	if p.record.State == "stopping" {
 		// Repeated stop while already stopping: wait without re-sending signals,
 		// force-killing, deleting locks, or copying live disks.
-		done := p.done
+		done, qmp := p.done, p.qmp
 		m.mu.Unlock()
 		select {
 		case <-done:
 		case <-ctx.Done():
 		}
 		m.mu.Lock()
+		// A previous wait may have been cancelled rather than timing out.
+		if p.stopTimeoutQMP == "" && p.control.TryLock() {
+			if m.noteStopTimeoutLocked(ctx, id, p, qmp) && m.OnState != nil {
+				m.OnState(p.record)
+			}
+			p.control.Unlock()
+		}
 		record := p.record
 		m.mu.Unlock()
 		if record.State == "stopped" || record.State == "failed" {
@@ -1155,7 +1188,9 @@ func (m *Manager) Stop(ctx context.Context, id string) (vm.Record, error) {
 	m.mu.Lock()
 	if p.record.State == "starting" || p.record.State == "running" || p.record.State == "paused" {
 		p.record.State = "stopping"
+		issue := p.record.BootIssue
 		p.cancelGenerationLocked()
+		p.record.BootIssue = issue
 		p.wakeResumeWaiters()
 		p.record.GuestReady = false
 		if p.channels != nil {
@@ -1181,6 +1216,7 @@ func (m *Manager) Stop(ctx context.Context, id string) (vm.Record, error) {
 		return stoppedRecord(record)
 	}
 	if m.active[id] == p && p.record.State == "stopping" {
+		m.noteStopTimeoutLocked(ctx, id, p, qmp)
 		p.record.Detail = "等待关机已中断，引擎尚未确认退出。请勿启动共享此磁盘的设备。"
 		if m.OnState != nil {
 			m.OnState(p.record)

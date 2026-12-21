@@ -4,9 +4,9 @@
 
 # ReimV
 
-**ReimV纳须弥 —— 基于 Go 与 Mujica 构建的跨平台原生虚拟机启动器**
+**基于 Go 与 Mujica UI 的原生虚拟机启动器**
 
-便携启动器 <= 40 MB · 搭载 [FastQVM](https://github.com/Kuddev/fastqvm) 引擎 · 支持 Windows x64、Linux 与 macOS Apple Silicon
+Windows x64 预览版 · [下载 ReimV](https://github.com/Kuddev/reimv/releases/tag/v0.1.2-preview) · [FastQVM 引擎源码](https://github.com/Kuddev/fastqvm)
 
 <p>
   <a href="https://reimv.ketty.ccwu.cc/?lang=zh"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-reimv.ketty.ccwu.cc-0023FB?style=for-the-badge" alt="官方网站" /></a>
@@ -33,40 +33,39 @@
 
 ---
 
-ReimV是基于 Go 与 [Mujica UI](https://github.com/Kuddev/mujica-ui) 构建的跨平台原生虚拟机启动器，取“ReimV纳须弥”之意：安装包保持轻巧，运行时与系统镜像按需准备。`v0.1.2-preview` 优先面向原生 Windows x64，兼顾 Linux x64 与 macOS Apple Silicon。
-
-配合独立虚拟化引擎 [FastQVM](https://github.com/Kuddev/fastqvm)，ReimV 可管理已置备的完整 iOS 虚拟机，支持会话恢复与多指手势输入、通过 `vphoned` 执行 IPA 构建安装启动闭环、使用 `qcow2` 快照隔离测试基线，并内置 stdio MCP 服务器供 AI Agent 执行语义化 UI 自动化。
-
-- **官方网站：** [reimv.ketty.ccwu.cc](https://reimv.ketty.ccwu.cc/?lang=zh)
-- **Windows 安装与验收：** [docs/windows-test.md](docs/windows-test.md)
-- **Windows iOS 应用开发循环：** [docs/windows-ios-devloop.md](docs/windows-ios-devloop.md)
-
 <p align="center">
-  <img src="docs/screenshots/v2/library-dark-1280x800.png" alt="ReimV 空间焦点台（深色）" width="1040" />
+  <img src="docs/screenshots/preview/workspace.jpg" width="1040" alt="Windows 上的 ReimV 设备概览和 iPhone 16 独立竖屏窗口" />
 </p>
 
+**在独立窗口里操作已有的 iOS 设备。** 从设备页启动手机，从屏幕底部上滑解锁，在侧边工具栏截屏或管理快照。切回主窗口，设备概览会同步显示当前画面。
+
+[**下载 Windows x64 启动器**](https://github.com/Kuddev/reimv/releases/download/v0.1.2-preview/reimv-0.1.2-preview-windows-amd64.zip) · [安装与验收](docs/windows-test.md) · [IPA 开发指南](docs/windows-ios-devloop.md)
+
+> **下载前请确认：** 本次发布的是未签名的 Windows x64 启动器预览版。运行 iOS 需要自行准备有权使用的完整虚拟机和兼容的 [FastQVM](https://github.com/Kuddev/fastqvm) 引擎。启动器不含引擎。部分创建组件的下载地址目前返回 404，本版暂不支持从零完成整套安装。
+>
+> **免责声明：** ReimV 是独立项目，与 Apple Inc. 无隶属关系。项目不托管、不镜像、不分发 Apple 专有源代码、系统镜像、固件、ROM 或预装系统。需要获取 Apple 固件时，由用户的电脑直接向 Apple 请求。请仅在适用许可允许的设备和用途范围内使用。[完整声明](DISCLAIMER.md)
+
+## 安装过程
+
 <p align="center">
-  <img src="docs/screenshots/v2/detail-apps-dark-1280x800.png" alt="ReimV 空间焦点台与 IPA 应用管理" width="1040" />
+  <img src="docs/screenshots/preview/install.gif" width="918" alt="安装进度从 0% 到 100%，手机随步骤逐层组装" />
 </p>
+
+最前面的卡片显示当前步骤、百分比和传输速度，其他设备叠放在后面。动图由 [ReimV Studio](docs/studio.md) 使用示例进度渲染，不代表实际固件安装耗时。
 
 <details>
-  <summary>更多界面预览（非对称设备集画廊与浅色 Swiss Paper 主题）</summary>
-  <br />
-  <p align="center">
-    <img src="docs/screenshots/v2/live-stage-dark-1280x800.png" alt="ReimV 非对称设备集画廊" width="1040" />
-  </p>
-  <p align="center">
-    <img src="docs/screenshots/v2/library-light-1280x800.png" alt="ReimV 空间焦点台（浅色 Swiss Paper）" width="1040" />
-  </p>
+  <summary>查看开机、解锁桌面及深浅色界面</summary>
+  <p><img src="docs/screenshots/preview/boot-to-home.jpg" width="1040" alt="iPhone 16 从白苹果、锁屏到上滑进入桌面的真实画面" /></p>
+  <p>开机与桌面图来自 Windows x64 上同一台已配置的 iOS 26.6.2 虚拟机，按不同时间点的实际截图排版。下方两张界面图使用示例数据。</p>
+  <p><img src="docs/screenshots/preview/device-dark.jpg" width="1040" alt="深色设备概览，关机后可调整硬件和显示设置" /></p>
+  <p><img src="docs/screenshots/preview/queue.jpg" width="1040" alt="浅色安装界面，设备名右侧和叠层任务卡片同步显示进度" /></p>
 </details>
-
-*以上为 ReimV 桌面端空间焦点台界面设计预览（无图标纯排印左轨 + 实机聚焦非对称布局），手机屏幕为 Windows x64 下 FastQVM 实机直出的 iOS 26.6.2 帧总线画面，设备列表与任务进度为示例数据。*
 
 ## 核心能力
 
-- **原生 Mujica 桌面与统一 CLI：** 覆盖设备资料库、新建向导、任务时间线、设备视图、运行时管理、环境检测与设置；内置芥绿浅/深色主题、Classic 风格、跟随系统、中英双语、减少动态效果与完整键盘操作。
+- **原生桌面与命令行：** 在设备页管理手机，创建前检查磁盘空间，关机后直接调整分辨率与刷新率。基于 Go 和 [Mujica UI](https://github.com/Kuddev/mujica-ui)，支持深浅色主题、中英文和减少动态效果。
 - **高密度虚拟化界面：** 1000 设备资料库在预热后的原生渲染帧耗时约 0.50 ms 且零堆分配，配备有界命令搜索、日志抽屉、可取消任务与诊断包导出。
-- **独立常驻后台守护进程：** 关闭桌面窗口后运行中的虚拟机保持存活；提供设备登记、正常关机、防双写运行锁、启动/恢复后的时间与时区同步，以及恢复亮屏与解锁回执的明确区分。
+- **关机保护：** 关闭主窗口时可以选择如何处理运行中的设备。引擎退出前保留磁盘锁，只有正常关机超时且用户再次确认后，才能执行强制关机。
 - **低延迟设备输入与音频：** 120 Hz 输入调度队列，保留双指末次位移并处理滚轮续接与输入目标切换；搭配签名客体 HAL 支持经 DirectSound 的 VirtIO 音频与欠载恢复。
 - **IPA 开发闭环：** 支持 XML/binary plist 校验、流式上传安装、启动与崩溃日志收集，分别回报安装状态、进程 PID 与 RunningBoard 前台确认。
 - **基线快照与 AI MCP 自动化：** 基于 `qcow2` 外部写层与 SHA-256 校验管理快拆快照；内置基于 `virtio-vsock` 的 stdio MCP JSON-RPC 2.0 服务（`reimv mcp`），提供 `ios_ui_snapshot`、`ios_ui_query`、`ios_ui_click`、`ios_ui_fill`、`ios_ui_wait_for`、`ios_ui_assert`、`ios_ui_diff` 等语义元素树工具。
@@ -99,14 +98,14 @@ ReimV是基于 Go 与 [Mujica UI](https://github.com/Kuddev/mujica-ui) 构建的
 
 ```powershell
 .\reimvctl.exe doctor
-.\reimvctl.exe vm create --engine reimv-ios --name iPhone16 --directory 'D:\ReimVVMs\iPhone16' --runtime "$PWD\engine" --cpus 4 --memory-gib 4 --disk-gib 32 --cid 3
+.\reimvctl.exe vm create --engine sinapis-ios --name iPhone16 --directory 'D:\ReimVVMs\iPhone16' --runtime "$PWD\engine" --cpus 4 --memory-gib 4 --disk-gib 32 --cid 3
 .\reimvctl.exe vm list
 .\reimvctl.exe vm start VM_ID
 .\reimvctl.exe vm status VM_ID
 .\reimv.exe
 ```
 
-在设备视图中解锁客体，待代理就绪后即可安装 IPA；使用 `.\reimvctl.exe vm stop VM_ID` 正常关机。关闭桌面窗口会保留后台运行中的虚拟机。详见 [Windows 安装与验收](docs/windows-test.md) 与 [Windows iOS 开发循环](docs/windows-ios-devloop.md)。
+在设备视图中解锁客体，待代理就绪后即可安装 IPA；使用 `.\reimvctl.exe vm stop VM_ID` 正常关机。关闭主窗口时，可选择关闭设备或让它继续在后台运行。详见 [Windows 安装与验收](docs/windows-test.md) 与 [Windows iOS 开发循环](docs/windows-ios-devloop.md)。
 
 ### Linux / WSL CLI
 
