@@ -16,5 +16,9 @@ steelbrain/metal2vulkan commits 4c6a29c40926a1a2bb6cdfa5d76c3bd37329d982
 and b8bb06bcacbe9c6fa6da6d598d198054a2464584 to the pinned iOS runtime.
 Their original GPL-2.0-or-later OR LGPL-3.0-or-later license applies.
 
+The AMD driver selection in patches/metal2vulkan/0010 adapts the whole-pipeline
+policy documented in https://github.com/steelbrain/metal2vulkan/pull/65 to the
+pinned runtime. The generated-command fallback addresses Kuddev/reimv#1.
+
 Distributions must include the applicable licenses, these notices, the pinned
 source, the patch files and the overlay corresponding to the binary.

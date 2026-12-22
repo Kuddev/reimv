@@ -26,6 +26,43 @@ and hashes in `../windows-graphics.json`. Changing the patches alone does not
 update that binary. Verify both archives before advancing the pin. Retain
 upstream licensing and keep guest images, firmware and GPU captures out of Git.
 
+## AMD Vulkan compatibility (#1)
+
+Patch `0010` selects features by Vulkan `driverID`, not the PCI vendor or OS.
+[Issue #1](https://github.com/Kuddev/reimv/issues/1) reports that AMD's
+proprietary driver 26.11.2 rejected the generated execution-set/dispatch
+layout during device initialization on an RX 6900 XT (`VK_ERROR_UNKNOWN`, -13).
+On `AMD_PROPRIETARY` the runtime now leaves
+`VK_EXT_device_generated_commands` disabled and uses its existing host step.
+Vulkan rendering stays enabled. This does not suppress other Vulkan errors.
+
+Following [metal2vulkan #65](https://github.com/steelbrain/metal2vulkan/pull/65),
+`AMD_PROPRIETARY` and `AMD_OPEN_SOURCE` (AMDVLK) build whole graphics pipelines
+instead of fast-linking libraries. This avoids the path implicated in multi-pass
+queue hangs and AMDVLK fragment errors. AMDVLK retains normal generated-command
+selection. RADV, other drivers and missing driver IDs keep both capability checks.
+
+From the repository root, test with Git, Python 3 and Rust (no GPU or Cargo build):
+
+```sh
+mkdir -p tmp
+curl -fsS https://raw.githubusercontent.com/YahiaAngelo/metal2vulkan/6adfad109541dcfe2a103569eabdfb34bc7c4cf0/crates/metal2vulkan-runtime/src/device/create.rs -o tmp/create.rs
+RUSTUP_TOOLCHAIN=nightly-2026-11-03 python3 scripts/ios-engine/renderer/test-driver-policy.py tmp/create.rs
+```
+
+The test checks the pristine file digest, applies and reverse-checks the patch
+in a temporary directory, then compiles the patched Rust selectors with fake
+device capabilities. It checks generated commands and pipeline libraries for
+AMD proprietary, AMDVLK, RADV, NVIDIA, an unknown ID and no ID. Earlier patches
+do not touch `create.rs`.
+
+This test does not verify a DLL or hardware. `package-windows.py` loads the DLL
+and checks all eight required exports. The Windows engine workflow verifies both
+same-run archives and packages the DLL with the **engine**, not the launcher.
+Its lavapipe smoke test cannot verify AMD hardware. On an affected system,
+separately check device creation and sustained multi-pass rendering with the
+rebuilt engine.
+
 ## Pipeline cache
 
 For graphical launches the daemon derives a directory from the VM identity

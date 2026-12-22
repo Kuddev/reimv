@@ -1,0 +1,39 @@
+diff --git a/crates/metal2vulkan-runtime/src/device/create.rs b/crates/metal2vulkan-runtime/src/device/create.rs
+--- a/crates/metal2vulkan-runtime/src/device/create.rs
++++ b/crates/metal2vulkan-runtime/src/device/create.rs
+@@ -48,6 +48,7 @@ use metal2vulkan::device::{
+     ApiVersion, DeviceDescription, DevicePolicy, EnableSet, VkExtension, VkFeature,
+ };
+ use metal2vulkan::error::{Feature, Unsupported};
++use metal2vulkan::vk::DriverId;
+ use sha2::Digest;
+ use std::collections::BTreeSet;
+ use std::ffi::{c_char, c_void, CStr, CString};
+@@ -1280,7 +1281,10 @@ pub(crate) fn generated_commands(
+     set: &mut EnableSet,
+ ) -> bool {
+     let maintenance5 = (VkExtension::KhrMaintenance5, VkFeature::Maintenance5);
+-    let enabled = description.generated_commands.is_some()
++    // AMD proprietary 26.11.2 rejects the primer's execution-set + dispatch layout
++    // with VK_ERROR_UNKNOWN. Select the host step before enabling the extension.
++    let enabled = description.driver_id != Some(DriverId::AMD_PROPRIETARY)
++        && description.generated_commands.is_some()
+         && !options.withhold_generated_commands
+         && set.features.contains(&VkFeature::BufferDeviceAddress)
+         && description.extensions.contains(&maintenance5.0)
+@@ -1737,9 +1741,14 @@ fn create_on(
+     // The runtime's own need, outside the vocabulary, where the device lists the extensions and
+     // links libraries fast: its render pipelines are linked from libraries of their parts
+     // (`pipeline/libraries.rs`).
+-    let graphics_pipeline_library = graphics_pipeline_library(&listed, || {
++    // Use whole pipelines on AMD's proprietary driver (multi-pass queue hangs)
++    // and AMDVLK (incorrect fragment demotion), not RADV. See steelbrain/metal2vulkan#65.
++    let graphics_pipeline_library = !matches!(
++        enabled.driver_id,
++        Some(DriverId::AMD_PROPRIETARY | DriverId::AMD_OPEN_SOURCE)
++    ) && graphics_pipeline_library(&listed, || {
+         // SAFETY: `physical` was enumerated from the instance, made at Vulkan 1.2, and lists the
+         // extensions.
+         unsafe { graphics_pipeline_library_supported(&instance.raw, physical) }
+     });
+     if graphics_pipeline_library {
