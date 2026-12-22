@@ -56,6 +56,36 @@ func TestBaseImport(t *testing.T) {
 	}
 }
 
+func TestBaseImportUnalignedGap(t *testing.T) {
+	// Force a direct bufio write ending mid-page, then a zero-only buffer.
+	// Both data bytes bordering the gap must survive reclamation.
+	const split = (128 << 10) + 513
+	const next = split + (1 << 20)
+	data := make([]byte, 2<<20)
+	data[split-1], data[next] = 1, 2
+	b := BaseImport{int64(len(data)), int64(len(data)), fmt.Sprintf("%x", sha256.Sum256(data))}
+	dir := t.TempDir()
+	err := b.WriteBase(t.Context(), dir, func(w io.Writer) error {
+		for _, part := range [][]byte{data[:split], data[split:next], data[next:]} {
+			if _, err := w.Write(part); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "Disk.img")
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatal("changed unaligned sector stream", err)
+	}
+	if n := diskFileUsage(path).bytes; n == nil || *n >= next-split {
+		t.Fatal("expected a sparse gap between data writes")
+	}
+}
+
 func TestBaseImportAbort(t *testing.T) {
 	for _, reason := range []string{"short", "overrun", "digest", "upstream", "cancel", "AEA1", "koly", "QFI\xfb"} {
 		t.Run(reason, func(t *testing.T) {

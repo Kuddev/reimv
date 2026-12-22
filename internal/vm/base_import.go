@@ -71,9 +71,7 @@ func (b BaseImport) WriteBase(ctx context.Context, stage string, produce func(io
 	if err = buf.Flush(); err != nil {
 		return err
 	}
-	// Extend to VirtualBytes only after streaming sparse writes so writes
-	// past skipped zero runs advance EOF and preserve holes on APFS as well
-	// as ext4 and NTFS.
+	// A trailing zero run and any extra virtual capacity need no data write.
 	if err = f.Truncate(b.VirtualBytes); err != nil {
 		return err
 	}
@@ -124,16 +122,19 @@ func (s *baseSink) Write(p []byte) (int, error) {
 	return n, err
 }
 
+const basePageSize = 4096
+
 type sectorWriter struct {
-	ctx    context.Context
-	file   *os.File
-	offset int64
+	ctx     context.Context
+	file    *os.File
+	offset  int64
+	lastEnd int64 // End of the last data write, even across zero-only buffers.
 }
 
 // Coalesce adjacent nonzero pages into one write, leaving zero runs
 // unallocated even when a decompressor emits a single large buffer.
 func (w *sectorWriter) Write(p []byte) (int, error) {
-	var zero [4096]byte
+	var zero [basePageSize]byte
 	done := 0
 	for done < len(p) {
 		if err := w.ctx.Err(); err != nil {
@@ -148,10 +149,18 @@ func (w *sectorWriter) Write(p []byte) (int, error) {
 			done += n
 		}
 		if start < done {
-			n, err := w.file.WriteAt(p[start:done], w.offset+int64(start))
+			off := w.offset + int64(start)
+			n, err := w.file.WriteAt(p[start:done], off)
 			if err != nil {
 				return start + n, err
 			}
+			// The gap is inside EOF only after the following data write.
+			if off > w.lastEnd {
+				if err := reclaimBaseGap(w.file, w.lastEnd, off); err != nil {
+					return done, err
+				}
+			}
+			w.lastEnd = off + int64(n)
 		}
 		done += min(len(zero), len(p)-done)
 	}
