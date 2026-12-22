@@ -6,7 +6,7 @@
 
 **基于 Go 与 Mujica UI 的原生虚拟机启动器**
 
-Windows x64 预览版 · [下载 ReimV](https://github.com/Kuddev/reimv/releases/tag/v0.1.2-preview) · [FastQVM 引擎源码](https://github.com/Kuddev/fastqvm)
+Windows x64 预览版 · [下载 ReimV](https://github.com/Kuddev/reimv/releases/tag/v0.1.3-preview) · [FastQVM 引擎源码](https://github.com/Kuddev/fastqvm)
 
 <p>
   <a href="https://reimv.ketty.ccwu.cc/?lang=zh"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-reimv.ketty.ccwu.cc-0023FB?style=for-the-badge" alt="官方网站" /></a>
@@ -39,7 +39,9 @@ Windows x64 预览版 · [下载 ReimV](https://github.com/Kuddev/reimv/releases
 
 **在独立窗口里操作已有的 iOS 设备。** 从设备页启动手机，从屏幕底部上滑解锁，在侧边工具栏截屏或管理快照。切回主窗口，设备概览会同步显示当前画面。
 
-[**下载 Windows x64 启动器**](https://github.com/Kuddev/reimv/releases/download/v0.1.2-preview/reimv-0.1.2-preview-windows-amd64.zip) · [安装与验收](docs/windows-test.md) · [IPA 开发指南](docs/windows-ios-devloop.md)
+[**下载 Windows x64 启动器**](https://github.com/Kuddev/reimv/releases/download/v0.1.3-preview/reimv-0.1.3-preview-windows-amd64.zip) · [安装与验收](docs/windows-test.md) · [IPA 开发指南](docs/windows-ios-devloop.md)
+
+**AMD Vulkan 更新：** [渲染器更新包](https://github.com/Kuddev/reimv/releases/tag/v0.1.3-preview)与启动器分开提供。只更新 `reimv.exe` 不会替换已有引擎中的渲染器，请参阅[更新步骤](docs/windows-test.md#renderer-update)。
 
 > **下载前请确认：** 本次发布的是未签名的 Windows x64 启动器预览版。运行 iOS 需要自行准备有权使用的完整虚拟机和兼容的 [FastQVM](https://github.com/Kuddev/fastqvm) 引擎。启动器不含引擎。部分创建组件的下载地址目前返回 404，本版暂不支持从零完成整套安装。
 >

@@ -15,7 +15,7 @@ Windows 启动器、后台服务、FastQVM 和渲染器均运行在本机。控�
 在 PowerShell 中核对 ZIP 与随包 SHA-256 清单，再运行环境检查：
 
 ```powershell
-Get-FileHash .\reimv-0.1.2-preview-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\reimv-0.1.3-preview-windows-amd64.zip -Algorithm SHA256
 Set-Location D:\Apps\ReimV
 $env:SINAPIS_DATA_DIR = 'D:\ReimVData'
 .\reimvctl.exe doctor
@@ -24,6 +24,14 @@ $env:SINAPIS_DATA_DIR = 'D:\ReimVData'
 
 两个入口使用同一个数据目录。关闭主窗口时可以选择如何处理仍在运行的设备。
 开发包未签名，版本和源提交以各自的 `BUILD.json`、引擎清单为准。
+
+<a id="renderer-update"></a>
+
+## 更新 AMD Vulkan 渲染器
+
+启动器不内置渲染器。针对 [#1](https://github.com/Kuddev/reimv/issues/1)，请在虚拟机正常关机、引擎完全退出后核对同一预览版的渲染器压缩包与 `SHA256SUMS.txt`。仅使用与现有 Apple-PV 接口兼容的 Windows x64 引擎。使用引擎清单管理的安装应更新整套配套引擎，不要单独改写已校验的文件。
+
+对手动维护的兼容引擎，先在独立目录备份原文件及清单，解压渲染器包，将 `bin/reims_vgpu_c.dll` 放在对应的引擎可执行文件旁，并保留随附的许可和来源说明。不兼容时恢复备份。只更新启动器不会应用此修复。实际显卡和驱动的验证范围见[验证记录](validation.md)。
 
 ## 登记准备好的 VM
 

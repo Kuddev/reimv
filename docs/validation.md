@@ -1,4 +1,10 @@
-# ReimV v0.1.2-preview · Windows x64 validation
+# ReimV v0.1.3-preview · Windows x64 validation
+
+The AMD compatibility change is in the separately packaged Apple-PV renderer, not the launcher. The pinned Rust toolchain passed the patched device-selection matrix (six driver classes, 816 combinations). A Windows build of the renderer at `307ca15` loaded the DLL and verified all eight required exports. The [native engine run](https://github.com/Kuddev/reimv/actions/runs/51007609468) passed the Windows graphics and relocated-package checks with the software test driver. These checks do not exercise a physical AMD card.
+
+The [issue reporter](https://github.com/Kuddev/reimv/issues/1) verified the driver workaround on an RX 6900 XT with 26.11.2. A physical-device retest of the packaged preview, cold boot, and IPA launch are not claimed for this revision.
+
+## Previous v0.1.2-preview observations
 
 The launcher and the engine are separate. This test used a locally prepared iPhone 16 VM with iOS 26.6.2, 4 virtual CPUs, 4 GiB RAM and a compatible FastQVM build. It did not create or redistribute a guest system.
 

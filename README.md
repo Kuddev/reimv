@@ -6,7 +6,7 @@
 
 **A lightweight, native cross-platform virtual machine launcher built with Go and Mujica UI**
 
-Windows x64 preview · [Download ReimV](https://github.com/Kuddev/reimv/releases/tag/v0.1.2-preview) · [FastQVM engine source](https://github.com/Kuddev/fastqvm)
+Windows x64 preview · [Download ReimV](https://github.com/Kuddev/reimv/releases/tag/v0.1.3-preview) · [FastQVM engine source](https://github.com/Kuddev/fastqvm)
 
 <p>
   <a href="https://reimv.ketty.ccwu.cc"><img src="https://img.shields.io/badge/Website-reimv.ketty.ccwu.cc-0023FB?style=for-the-badge" alt="Website" /></a>
@@ -39,7 +39,9 @@ Windows x64 preview · [Download ReimV](https://github.com/Kuddev/reimv/releases
 
 **Run an existing iOS device in its own window.** Start it from the library, swipe up from the bottom of the screen, and use the side toolbar for screenshots and other controls. The overview stays in sync with the device window.
 
-[**Download the Windows x64 launcher**](https://github.com/Kuddev/reimv/releases/download/v0.1.2-preview/reimv-0.1.2-preview-windows-amd64.zip) · [Setup guide](docs/windows-test.md) · [IPA development](docs/windows-ios-devloop.md)
+[**Download the Windows x64 launcher**](https://github.com/Kuddev/reimv/releases/download/v0.1.3-preview/reimv-0.1.3-preview-windows-amd64.zip) · [Setup guide](docs/windows-test.md) · [IPA development](docs/windows-ios-devloop.md)
+
+**AMD Vulkan update:** The [renderer update](https://github.com/Kuddev/reimv/releases/tag/v0.1.3-preview) is separate from the launcher. Updating `reimv.exe` alone does not replace the renderer in an existing engine. See the [upgrade instructions](docs/windows-test.md#renderer-update).
 
 > **Before you download:** This unsigned preview is for users who already have a prepared, authorized VM and a compatible [FastQVM](https://github.com/Kuddev/fastqvm) build. The launcher does not include the engine. Some component downloads currently return HTTP 404, so creating a new device from scratch is not supported in this release.
 >
