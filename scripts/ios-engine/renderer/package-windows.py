@@ -42,6 +42,12 @@ shutil.copy2(root / 'NOTICE', stage / 'NOTICE')
 for path in list(source.glob('*LICENSE*')) + list(source.glob('COPYING*')):
     if path.is_file():
         shutil.copy2(path, stage / path.name)
+# The root LICENSE is a short dual-license notice. Preserve the relative
+# LICENSES/ paths it references in the standalone renderer archive as well.
+for name in ('GPL-2.0-or-later.txt', 'GPL-3.0-or-later.txt', 'LGPL-3.0-or-later.txt'):
+    if not (source / 'LICENSES' / name).is_file():
+        raise SystemExit(f'Missing renderer license: {name}')
+shutil.copytree(source / 'LICENSES', stage / 'LICENSES')
 manifest = {'schema': 1, 'component': 'sinapis-ios-renderer', 'platform': 'windows-amd64',
             'sources': json.loads((root / 'sources.json').read_text(encoding='utf-8')),
             'apple_pv_symbols_verified': True, 'dll_loaded': True, 'ios_boot_verified': False,

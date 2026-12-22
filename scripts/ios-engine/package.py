@@ -109,6 +109,8 @@ def main():
     shutil.copy2(args.work / 'lzfse/LICENSE', license_dir / 'LZFSE-LICENSE')
     for name in ('LICENSE', 'NOTICE'):
         shutil.copy2(args.renderer / name, license_dir / ('renderer-' + name))
+    # renderer-LICENSE points at LICENSES/ relative to this directory.
+    shutil.copytree(args.renderer / 'LICENSES', license_dir / 'LICENSES')
     (license_dir / 'VC-Runtime.txt').write_text(
         'Microsoft Visual C++ Runtime (x64), copied from the Windows build host.\n'
         'Redistributable licensing: https://visualstudio.microsoft.com/license-terms/\n', encoding='utf-8')
