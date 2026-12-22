@@ -25,14 +25,26 @@ type preparationRun struct {
 
 func (b *Backend) runPreparation(ctx context.Context, store provision.Store, id string, run *preparationRun, emit func(uiapi.Task)) (provision.Record, error) {
 	key := filepath.Join(store.Root, id)
+	var publishFinal bool
 	defer func() {
 		b.mu.Lock()
 		delete(b.preparations, key)
 		b.mu.Unlock()
+		if publishFinal && emit != nil {
+			emit(run.record.Task.Clone())
+		}
+		// A waiting cancel/pause caller may immediately submit the next run.
 		close(run.done)
 	}()
 
 	progress := func(task uiapi.Task) {
+		// Store.Run still holds the task lock here. A CLI waiting for the
+		// final event must be able to retry immediately, after both the lock
+		// and the in-process reservation have been released.
+		if task.State != "running" {
+			publishFinal = true
+			return
+		}
 		// 刷新资料库读取同一份实时进度，避免窗口激活时回到磁盘上的阶段起点。
 		run.mu.Lock()
 		run.latest = task.Clone()
@@ -50,6 +62,7 @@ func (b *Backend) runPreparation(ctx context.Context, store provision.Store, id 
 		cancelled, run.cancelErr = store.Cancel(context.WithoutCancel(ctx), id)
 		if run.cancelErr == nil {
 			record = cancelled
+			publishFinal = true
 		} else {
 			err = errors.Join(err, run.cancelErr)
 		}

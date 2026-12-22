@@ -55,25 +55,49 @@ func TestTaskCLIResumesPersistedNativePreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, logs bytes.Buffer
-	for _, action := range []string{"resume", "retry"} {
+	// Capture a fresh cursor before each command. The acknowledgement and the
+	// checkpoint can both still describe the previous attempt's identical error.
+	runAndWait := func(action string) uiapi.Task {
+		t.Helper()
+		ctx, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		if _, err := client.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
 		out.Reset()
+		logs.Reset()
 		if err := Run(ctx, []string{"task", action, "--data-dir", root, "--no-start", r.Task.ID}, &out, &logs); err != nil {
 			t.Fatal(action, err)
 		}
 		if !strings.Contains(out.String(), r.Task.ID) {
 			t.Fatalf("accepted task ID missing from CLI result: %s", out.String())
 		}
-		var actual provision.Record
-		deadline = time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			actual, err = store.Read(r.Task.ID)
-			if err == nil && (actual.Task.State == "waiting" || actual.Task.State == "failed") && strings.Contains(actual.Task.Error, input) {
-				break
+		var final *uiapi.Task
+		started := false
+		err := client.Watch(ctx, func(e uiapi.Event) {
+			if e.Stage != "" || e.Task == nil || e.Task.ID != r.Task.ID {
+				return // Ignore command replies and unrelated workers.
 			}
-			time.Sleep(time.Millisecond)
+			if e.Task.State == "running" {
+				started = true
+			} else if started {
+				final = e.Task
+				stop()
+			}
+		})
+		if final == nil {
+			t.Fatalf("%s: no worker result for %s (started=%t): %v", action, r.Task.ID, started, err)
 		}
-		if err != nil || (actual.Task.State != "waiting" && actual.Task.State != "failed") || !strings.Contains(actual.Task.Error, input) {
-			t.Fatalf("wrong persisted result: %+v, %v, %s", actual.Task, err, out.String())
+		actual, err := store.Read(r.Task.ID)
+		if err != nil || actual.Task.State != final.State || !actual.Task.Updated.Equal(final.Updated) || actual.Task.Error != final.Error {
+			t.Fatalf("%s: worker result %+v does not match checkpoint %+v: %v", action, final, actual.Task, err)
+		}
+		return actual.Task
+	}
+	for _, action := range []string{"resume", "retry"} {
+		actual := runAndWait(action)
+		if (actual.State != "waiting" && actual.State != "failed") || !strings.Contains(actual.Error, input) {
+			t.Fatalf("wrong persisted result: %+v, %s", actual, out.String())
 		}
 	}
 	out.Reset()
@@ -98,22 +122,8 @@ func TestTaskCLIResumesPersistedNativePreparation(t *testing.T) {
 	if err := os.WriteFile(input, []byte("invalid native input document"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	out.Reset()
-	logs.Reset()
-	if err := Run(ctx, []string{"task", "retry", "--data-dir", root, "--no-start", r.Task.ID}, &out, &logs); err == nil {
-		deadline = time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			actual, err = store.Read(r.Task.ID)
-			if err == nil && actual.Task.State == "failed" {
-				break
-			}
-			time.Sleep(time.Millisecond)
-		}
-		if err != nil || actual.Task.State != "failed" {
-			t.Fatalf("malformed native inputs did not fail in background: %+v %v", actual.Task, err)
-		}
-	} else {
-		t.Fatalf("malformed native inputs were rejected before worker start: %v", err)
+	if failed := runAndWait("retry"); failed.State != "failed" {
+		t.Fatalf("malformed native inputs did not fail in background: %+v", failed)
 	}
 	var accepted struct{ Task *uiapi.Task }
 	if err := json.Unmarshal(out.Bytes(), &accepted); err != nil || accepted.Task == nil || accepted.Task.ID != r.Task.ID {
