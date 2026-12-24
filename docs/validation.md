@@ -1,6 +1,8 @@
 # ReimV v0.1.3-preview · Windows x64 validation
 
-The AMD compatibility change is in the separately packaged Apple-PV renderer, not the launcher. The pinned Rust toolchain passed the patched device-selection matrix (six driver classes, 816 combinations). A Windows build of the renderer at `307ca15` loaded the DLL and verified all eight required exports. The [native engine run](https://github.com/Kuddev/reimv/actions/runs/51007609468) passed the Windows graphics and relocated-package checks with the software test driver. These checks do not exercise a physical AMD card.
+The AMD compatibility change is in the separately packaged Apple-PV renderer, not the launcher. The pinned Rust toolchain passed the patched device-selection matrix (six driver classes, 816 combinations). A Windows build of the renderer loaded the DLL and verified all eight required exports. The [native engine run](https://github.com/Kuddev/reimv/actions/runs/51482511679) passed the Windows graphics and relocated `fastqvm.exe` checks with the software test driver. These checks do not exercise a physical AMD card.
+
+The Windows launcher validation also resolved the elevated-host `0xc0000142` (`STATUS_DLL_INIT_FAILED`) failure by updating `TokenOwner` and `TokenDefaultDacl` on the restricted engine token, fixed UI task `Engine` population for `task attach-install`, aligned packaged engine naming to `fastqvm.exe`, isolated firmware helper lookup to avoid overwriting the engine `manifest.json`, and made TCG Auto-Lock Never polling/retrying non-blocking.
 
 The [issue reporter](https://github.com/Kuddev/reimv/issues/1) verified the driver workaround on an RX 6900 XT with 26.11.2. A physical-device retest of the packaged preview, cold boot, and IPA launch are not claimed for this revision.
 

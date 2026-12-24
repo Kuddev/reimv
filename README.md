@@ -43,7 +43,7 @@ Windows x64 preview · [Download ReimV](https://github.com/Kuddev/reimv/releases
 
 **AMD Vulkan update:** The [renderer update](https://github.com/Kuddev/reimv/releases/tag/v0.1.3-preview) is separate from the launcher. Updating `reimv.exe` alone does not replace the renderer in an existing engine. See the [upgrade instructions](docs/windows-test.md#renderer-update).
 
-> **Before you download:** This unsigned preview is for users who already have a prepared, authorized VM and a compatible [FastQVM](https://github.com/Kuddev/fastqvm) build. The launcher does not include the engine. Some component downloads currently return HTTP 404, so creating a new device from scratch is not supported in this release.
+> **Before you download:** This unsigned preview ships the Windows x64 launcher. Open-source host components (the FastQVM engine package with `fastqvm.exe` and the AMD Vulkan renderer fix, restore helpers, and firmware helper) are published under [`native-components`](https://github.com/Kuddev/reimv/releases/tag/native-components); any Apple firmware or authorized guest materials must be supplied by the user.
 >
 > **Apple software disclaimer:** ReimV is independent of Apple Inc. It does not host, mirror or distribute Apple proprietary source code, OS images, firmware, ROMs or preinstalled systems. When requested, your computer retrieves Apple firmware directly from Apple. Use only software and hardware authorized by the applicable licenses. [Full disclaimer](DISCLAIMER.md)
 

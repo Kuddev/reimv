@@ -43,7 +43,7 @@ Windows x64 预览版 · [下载 ReimV](https://github.com/Kuddev/reimv/releases
 
 **AMD Vulkan 更新：** [渲染器更新包](https://github.com/Kuddev/reimv/releases/tag/v0.1.3-preview)与启动器分开提供。只更新 `reimv.exe` 不会替换已有引擎中的渲染器，请参阅[更新步骤](docs/windows-test.md#renderer-update)。
 
-> **下载前请确认：** 本次发布的是未签名的 Windows x64 启动器预览版。运行 iOS 需要自行准备有权使用的完整虚拟机和兼容的 [FastQVM](https://github.com/Kuddev/fastqvm) 引擎。启动器不含引擎。部分创建组件的下载地址目前返回 404，本版暂不支持从零完成整套安装。
+> **下载前请确认：** 本次发布的是未签名的 Windows x64 启动器预览版。开源宿主组件（含 `fastqvm.exe` 与 AMD Vulkan 兼容渲染器的引擎包、恢复工具与固件助手）统一发布在 [`native-components`](https://github.com/Kuddev/reimv/releases/tag/native-components)；运行或完成新机安装所需的 Apple 固件及合法授权客体材料须由用户自行准备。
 >
 > **免责声明：** ReimV 是独立项目，与 Apple Inc. 无隶属关系。项目不托管、不镜像、不分发 Apple 专有源代码、系统镜像、固件、ROM 或预装系统。需要获取 Apple 固件时，由用户的电脑直接向 Apple 请求。请仅在适用许可允许的设备和用途范围内使用。[完整声明](DISCLAIMER.md)
 

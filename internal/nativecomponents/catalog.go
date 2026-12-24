@@ -45,13 +45,25 @@ func bootROMsPackage(platform string) Package {
 // while the embedded SHA-256 digests remain the trust anchor.
 // Each call returns independent values so callers cannot mutate the built-ins.
 func WindowsPackages() []Package {
-	engine := Package{ID: "ios-engine", Platform: "windows-amd64", Required: []string{"manifest.json", "qemu-system-aarch64.exe", "qemu-img.exe", "reims_vgpu_c.dll", "vulkan-1.dll", "licenses/QEMU-COPYING"}, Sources: []Source{{
-		Artifact: store.Artifact{ID: "ios-engine", Name: "原生 iOS 引擎", Version: "30e0966", Size: 380071282, SHA256: "f245ca872545f7dd5d4349d54050a5dba278a935b79802849c66d19f4fd58a9a", URLs: []string{releaseURL("sinapis-engine-ios-windows-amd64-graphics.zip", defaultReleaseBaseURL+"/sinapis-engine-ios-windows-amd64-graphics.zip"), "https://nightly.link/Kuddev/sinapis/actions/runs/47599714780/sinapis-engine-ios-windows-amd64-graphics.zip"}},
-		ZIPEntry: "sinapis-engine-ios-windows-amd64-graphics.zip",
+	engine := Package{ID: "ios-engine", Platform: "windows-amd64", Required: []string{"manifest.json", "fastqvm.exe", "qemu-img.exe", "reims_vgpu_c.dll", "vulkan-1.dll", "licenses/QEMU-COPYING"}, Sources: []Source{{
+		Artifact: store.Artifact{
+			ID:      "ios-engine",
+			Name:    "原生 iOS 引擎",
+			Version: "2ec43ed",
+			Size:    27024568,
+			SHA256:  "7de1b43dc6221da058269f3b21a5370d9e8acd38b4fa2f46c5fa4008e01f5a02",
+			URLs:    []string{releaseURL("sinapis-engine-ios-windows-amd64-graphics.zip", defaultReleaseBaseURL+"/sinapis-engine-ios-windows-amd64-graphics.zip")},
+		},
 	}}}
 	restore := Package{ID: "ios-restore", Platform: "windows-amd64", Required: []string{"manifest.json", "sinapis-restore-core.exe", "NOTICE"}, Sources: []Source{{
-		Artifact: store.Artifact{ID: "ios-restore", Name: "iOS 恢复工具", Version: "d5417a9", Size: 8213431, SHA256: "01240f2eefc737e35adf6b254cd864167d88f3ef5e7fdfd5d175b273a49a1e0a", URLs: []string{releaseURL("sinapis-native-restore-windows-amd64.zip", defaultReleaseBaseURL+"/sinapis-native-restore-windows-amd64.zip"), "https://nightly.link/Kuddev/sinapis/actions/runs/47640889258/sinapis-native-restore-windows-amd64.zip"}},
-		ZIPEntry: "sinapis-native-restore-windows-amd64.zip",
+		Artifact: store.Artifact{
+			ID:      "ios-restore",
+			Name:    "iOS 恢复工具",
+			Version: "286d086",
+			Size:    7105851,
+			SHA256:  "03d6231e6e702f814320a82b06f86abfb6f73270ea5f4d3f86a6d2f1c3cb6d31",
+			URLs:    []string{releaseURL("sinapis-native-restore-windows-amd64.zip", defaultReleaseBaseURL+"/sinapis-native-restore-windows-amd64.zip")},
+		},
 	}}}
 	return []Package{engine, restore, bootROMsPackage("windows-amd64")}
 }
