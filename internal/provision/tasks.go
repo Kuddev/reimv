@@ -177,6 +177,9 @@ func (s Store) CreateRecipe(ctx context.Context, r uiapi.Request, definition Def
 	defer lock.Close()
 	now := time.Now().UTC()
 	r.Action = "provision"
+	if r.System == "ios" && r.Engine == "" {
+		r.Engine = uiapi.NativeIOSEngine
+	}
 	r.Settings = nil
 	record := Record{Recipe: &definition, RecipeSHA256: digest, Schema: 1, Request: r, Task: uiapi.Task{ID: id, Name: r.Name + " · 首次准备", DeviceID: id, System: r.System, Version: r.Version, Model: r.Model, State: "waiting", Started: now, Updated: now, CanResume: true, CanCancel: true, Steps: recipe(r.System)}}
 	record.Task.Steps = nil

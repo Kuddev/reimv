@@ -24,7 +24,7 @@ func (d Driver) BindInstall(ctx context.Context, r provision.Record, inputPath s
 	if err != nil || len(id) != 16 || strings.ToLower(r.Task.ID) != r.Task.ID || !absolute(d.Root) || !absolute(inputPath) || !absolute(r.Request.Directory) {
 		return errors.New("invalid guest installation task or input path")
 	}
-	if r.Request.System != "ios" || r.Request.Engine != uiapi.NativeIOSEngine {
+	if r.Request.System != "ios" || (r.Request.Engine != "" && r.Request.Engine != uiapi.NativeIOSEngine) {
 		return errors.New("guest installation inputs require a native iOS preparation task")
 	}
 	install := -1

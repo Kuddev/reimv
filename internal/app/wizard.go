@@ -112,10 +112,12 @@ func (m *Model) newDevice(c ui.C) {
 		} else if ui.Button(c, m.tr("创建设备")).Solid().Disabled(!m.form.Accepted || strings.TrimSpace(m.form.Name) == "" || !m.canAdvance() || m.busy || m.wizardSpaceBlocked() || m.blockingEnvironmentCheck() != nil).Clicked() {
 			c.After(func() {
 				displayScale := 0
+				engineID := ""
 				if m.form.System == "ios" {
 					displayScale = m.form.DisplayScale
+					engineID = uiapi.NativeIOSEngine
 				}
-				request := uiapi.Request{Action: "provision", System: m.form.System, Name: strings.TrimSpace(m.form.Name), Version: m.form.Version, Model: m.form.Model, Directory: strings.TrimSpace(m.form.Directory), Resources: uiapi.Resources{CPUs: int(m.form.CPU.Value), MemoryGiB: int(m.form.Memory.Value), DiskGiB: int(m.form.Disk.Value), DisplayScale: displayScale}}
+				request := uiapi.Request{Action: "provision", Engine: engineID, System: m.form.System, Name: strings.TrimSpace(m.form.Name), Version: m.form.Version, Model: m.form.Model, Directory: strings.TrimSpace(m.form.Directory), Resources: uiapi.Resources{CPUs: int(m.form.CPU.Value), MemoryGiB: int(m.form.Memory.Value), DiskGiB: int(m.form.Disk.Value), DisplayScale: displayScale}}
 				m.run(request)
 				m.closeWizard()
 				m.navigate("tasks")

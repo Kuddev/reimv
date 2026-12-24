@@ -284,6 +284,18 @@ func TestInstallationRechecksRestoreAndBoundManifestBeforePinning(t *testing.T) 
 	}
 }
 
+func TestBindInstallAcceptsLegacyTaskWithEmptyEngine(t *testing.T) {
+	d, _, r, inputPath := bindInstallFixture(t)
+	r.Request.Engine = ""
+	if err := d.BindInstall(context.Background(), r, inputPath); err != nil {
+		t.Fatalf("BindInstall rejected legacy iOS task with empty Engine: %v", err)
+	}
+	r.Request.Engine = "other-engine"
+	if err := d.BindInstall(context.Background(), r, inputPath); err == nil {
+		t.Fatal("BindInstall accepted non-native engine")
+	}
+}
+
 func TestBindInstallRejectsTaskBeforeRestore(t *testing.T) {
 	d, store, r, inputPath := bindInstallFixture(t)
 	r.Task.Steps[5].State = "waiting"
