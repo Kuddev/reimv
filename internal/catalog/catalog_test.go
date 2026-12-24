@@ -100,8 +100,8 @@ func TestListUsesTestedPairingsForEachHost(t *testing.T) {
 		runtime  string
 		wsl      bool
 	}{
-		{"linux", "amd64", 2, "vphone-linux", false},
-		{"windows", "amd64", 2, "vphone-linux", true},
+		{"linux", "amd64", 2, "sinapis-ios", false},
+		{"windows", "amd64", 2, "sinapis-ios", false},
 		{"darwin", "arm64", 3, "vphone-cli", false},
 	} {
 		t.Run(host.os, func(t *testing.T) {

@@ -174,6 +174,12 @@ func (d Driver) install(ctx context.Context, r provision.Record, work string, in
 	if err = errors.Join(err, owner.Close()); err != nil {
 		return err
 	}
+	if inputs.GuestInstall == nil && !d.DisableAutoInstall {
+		inputs, err = d.autoPrepareInstall(ctx, r, work, bundle, inputs, progress)
+		if err != nil {
+			return err
+		}
+	}
 	payload, pin, key, password, err := loadInstall(ctx, work, inputs)
 	if err != nil {
 		return err

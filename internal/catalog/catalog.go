@@ -176,8 +176,8 @@ func supportedHost(system, hostOS, hostArch string) (bool, error) {
 
 func configureHost(versions []Version, hostOS string, mac bool) {
 	for i := range versions {
-		versions[i].Runtime = "vphone-linux"
-		versions[i].RequiresWSL = hostOS == "windows"
+		versions[i].Runtime = "sinapis-ios"
+		versions[i].RequiresWSL = false
 		if mac {
 			versions[i].Runtime = "vphone-cli"
 		}

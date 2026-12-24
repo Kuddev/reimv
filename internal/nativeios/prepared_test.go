@@ -41,6 +41,7 @@ func preparedFixture(t *testing.T) (Driver, provision.Store, provision.Record, I
 		return run(ctx, "127.0.0.1:1")
 	}
 	d.Restore = func(context.Context, iosbuild.RestoreOptions, func(iosbuild.RestoreProgress)) error { return nil }
+	d.DisableAutoInstall = true
 	return d, tasks, r, inputs
 }
 

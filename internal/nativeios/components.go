@@ -98,6 +98,32 @@ func (d Driver) installForPlatform(ctx context.Context, work string, p Inputs, g
 	if paths.RestoreHelper != "" {
 		p.RestoreHelper = paths.RestoreHelper
 	}
+	if d.InstallComponents == nil && p.PreparedRestore == "" && !isRegularNonEmpty(p.FirmwareHelper) {
+		if pkg, rel, ok := nativecomponents.FirmwarePackageFor(goos, arch); ok {
+			cache, cacheErr := d.downloadCache()
+			if cacheErr != nil {
+				return p, cacheErr
+			}
+			defer cache.Close()
+			installer := nativecomponents.Installer{Root: filepath.Join(d.Root, "engines", "components"), Cache: cache}
+			if installed, fwErr := installer.Ensure(ctx, pkg, func(update store.Progress) {
+				label := "下载固件补丁工具"
+				switch update.Stage {
+				case "verify":
+					label = "校验固件补丁工具"
+				case "install":
+					label = "安装固件补丁工具"
+				case "installed":
+					label = "固件补丁工具已安装"
+				}
+				progress(label+" · "+update.ID, update.Bytes, update.Total)
+			}); fwErr == nil {
+				p.FirmwareHelper = filepath.Join(installed.Directory, filepath.FromSlash(rel))
+			} else {
+				return p, fwErr
+			}
+		}
+	}
 	if err = p.validate(); err != nil {
 		return p, err
 	}

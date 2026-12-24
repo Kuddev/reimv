@@ -37,8 +37,9 @@ type Driver struct {
 	Patch                 func(context.Context, iosbuild.FirmwareOptions, func(iosbuild.FirmwareProgress)) error
 	Recovery              func(context.Context, daemon.RecoveryOptions, func(context.Context, string) error) error
 	Restore               func(context.Context, iosbuild.RestoreOptions, func(iosbuild.RestoreProgress)) error
-	OfflineAPFS           OfflineAPFSOpener
-	Controller            BootController
+	OfflineAPFS        OfflineAPFSOpener
+	Controller         BootController
+	DisableAutoInstall bool
 }
 
 type imageReceipt struct {

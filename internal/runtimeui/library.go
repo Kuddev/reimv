@@ -365,10 +365,10 @@ func (b *Backend) register(ctx context.Context, controller Controller, request u
 }
 
 func systemRoutes() []uiapi.System {
-	ios := uiapi.System{ID: "ios", Name: "iPhone", Engine: "vphone-linux", Method: "TCG · 实验性", Detail: provisionReason("ios"), Resources: uiapi.Resources{CPUs: 4, MemoryGiB: 6, DiskGiB: 64}}
+	ios := uiapi.System{ID: "ios", Name: "iPhone", Engine: uiapi.NativeIOSEngine, Method: "原生模拟 · 无需 WSL", Detail: provisionReason("ios"), Resources: uiapi.Resources{CPUs: 4, MemoryGiB: 6, DiskGiB: 64}}
 	mac := uiapi.System{ID: "macos", Name: "Mac", Engine: "reims", Method: "KVM", Detail: provisionReason("macos"), Resources: uiapi.Resources{CPUs: 4, MemoryGiB: 8, DiskGiB: 100}}
 	if runtime.GOOS == "windows" {
-		ios.Method = "WSL2 · 实验性 · 较慢"
+		ios.Method = "原生模拟 · 无需 WSL"
 		mac.Method = "WHP"
 	}
 	if runtime.GOOS == "darwin" {
@@ -381,12 +381,12 @@ func systemRoutes() []uiapi.System {
 func provisionReason(system string) string {
 	if system == "ios" {
 		if runtime.GOOS == "windows" {
-			return "需要 WSL2、vphone-linux 和已置备的 iOS VM；固件目录可浏览；自动恢复步骤尚未接入，可先登记已有设备。"
+			return "使用 ReimV 原生 iOS 引擎与本地工具链自动准备，无需安装 WSL2。"
 		}
 		if runtime.GOOS == "darwin" {
-			return "需要 Apple Silicon、研究模式和 vphone-cli；固件目录可浏览；自动恢复步骤尚未接入，可先登记已有设备。"
+			return "需要 Apple Silicon、研究模式和 vphone-cli；固件目录可浏览；可先登记已有设备。"
 		}
-		return "需要 vphone-linux 及受支持的主机环境；固件目录可浏览；自动恢复步骤尚未接入，可先登记已有设备。"
+		return "使用 ReimV 原生 iOS 引擎与本地工具链自动准备，无需额外虚拟层。"
 	}
 	if system == "macos" {
 		return "需要对应平台的 reims 或 VZ 运行时；Apple 安装器目录、解包和系统安装步骤尚未接入。"

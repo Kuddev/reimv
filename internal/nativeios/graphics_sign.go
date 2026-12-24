@@ -41,7 +41,7 @@ func signGraphics(ctx context.Context, dir, signer, bundle string) (string, erro
 			defer os.RemoveAll(parent)
 		}
 		out := filepath.Join(parent, filepath.Base(bundle))
-		cmd := exec.CommandContext(ctx, signer, "-C", "/dev/null", "sign", src, out)
+		cmd := exec.CommandContext(ctx, signer, "-C", os.DevNull, "sign", src, out)
 		hideProcessWindow(cmd)
 		cmd.Dir = dir
 		cmd.Env = []string{"RAYON_NUM_THREADS=2", "TEMP=" + dir, "TMP=" + dir, "TMPDIR=" + dir}

@@ -43,7 +43,16 @@ func ConnectRamdiskSSH(ctx context.Context, o RamdiskSSHOptions) (*RamdiskSSH, e
 		deadline = end
 	}
 	conn.SetDeadline(deadline)
-	config := &ssh.ClientConfig{User: "root", Auth: []ssh.AuthMethod{ssh.Password(o.Password)}, HostKeyCallback: ssh.FixedHostKey(o.HostKey)}
+	hostKeyAlgos := []string{o.HostKey.Type()}
+	if o.HostKey.Type() == ssh.KeyAlgoRSA {
+		hostKeyAlgos = []string{ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSA}
+	}
+	config := &ssh.ClientConfig{
+		User:              "root",
+		Auth:              []ssh.AuthMethod{ssh.Password(o.Password)},
+		HostKeyCallback:   ssh.FixedHostKey(o.HostKey),
+		HostKeyAlgorithms: hostKeyAlgos,
+	}
 	client, chans, requests, err := ssh.NewClientConn(conn, fmt.Sprintf("sinapis-ramdisk-%x", o.ECID), config)
 	if err != nil {
 		stop()
