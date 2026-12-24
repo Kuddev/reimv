@@ -70,9 +70,9 @@ def main():
         raise SystemExit('Package staging directory already exists; use a fresh build directory.')
     stage.mkdir()
     queue = []
-    for name in ['qemu-system-aarch64.exe', 'qemu-img.exe']:
-        target = stage / name
-        shutil.copy2(args.work / 'build' / name, target)
+    for src_name, dst_name in [('qemu-system-aarch64.exe', 'fastqvm.exe'), ('qemu-img.exe', 'qemu-img.exe')]:
+        target = stage / dst_name
+        shutil.copy2(args.work / 'build' / src_name, target)
         queue.append(target)
     shutil.copy2(library, stage / library.name)
     queue.append(stage / library.name)
@@ -129,7 +129,7 @@ def main():
     clean_env = dict(os.environ, PATH=str(system))
     for graphics_mode, name in [(False, 'relocated-smoke.json'), (True, 'relocated-apple-pv-smoke.json')]:
         command = [sys.executable, str(args.repo / 'scripts/ios-engine/smoke.py'),
-                   '--qemu', str(stage / 'qemu-system-aarch64.exe'), '--out', str(stage / name)]
+                   '--qemu', str(stage / 'fastqvm.exe'), '--out', str(stage / name)]
         if graphics_mode:
             command.append('--graphics')
         subprocess.run(command, cwd=stage, env=clean_env, check=True)

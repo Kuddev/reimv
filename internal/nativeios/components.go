@@ -43,14 +43,30 @@ func (d Driver) installForPlatform(ctx context.Context, work string, p Inputs, g
 			return p, err
 		}
 		// 已固定的旧组件只包含 QEMU。不能下载后覆盖现有 FastQVM，或把旧程序改名使用。
-		var localRuntime string
+		// 新版组件包已直接提供 FastQVM；如果用户本地已放置完整引擎或恢复工具，也优先复用。
+		var local nativecomponents.Base
 		for _, pkg := range packages {
-			if pkg.ID == "ios-engine" && (slices.Contains(pkg.Required, "qemu-system-aarch64.exe") ||
-				slices.Contains(pkg.Required, "qemu-system-aarch64")) {
+			if pkg.ID != "ios-engine" {
+				continue
+			}
+			if slices.Contains(pkg.Required, "qemu-system-aarch64.exe") ||
+				slices.Contains(pkg.Required, "qemu-system-aarch64") {
 				if err := checkEngine(p.Runtime); err != nil {
 					return p, waiting("当前下载包不包含 FastQVM，请将完整引擎放入 %s 后重试（%v）", p.Runtime, err)
 				}
-				localRuntime = p.Runtime
+				local.Runtime = p.Runtime
+			} else if checkEngine(p.Runtime) == nil {
+				local.Runtime = p.Runtime
+			}
+		}
+		if goos == "windows" {
+			if p.RestoreHelper != "" {
+				if info, err := os.Lstat(p.RestoreHelper); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+					local.RestoreHelper = p.RestoreHelper
+				}
+			}
+			if local.RestoreHelper == "" {
+				local.RestoreHelper = findLocalRestoreHelper(d.Root, p.Runtime, ".exe")
 			}
 		}
 		cache, err := d.downloadCache()
@@ -60,7 +76,7 @@ func (d Driver) installForPlatform(ctx context.Context, work string, p Inputs, g
 		defer cache.Close()
 		installer := nativecomponents.Installer{Root: filepath.Join(d.Root, "engines", "components"), Cache: cache}
 		install = func(ctx context.Context, emit func(store.Progress)) (nativecomponents.Base, error) {
-			return installer.EnsureBase(ctx, goos+"-"+arch, localRuntime, packages, emit)
+			return installer.EnsureBaseWithLocal(ctx, goos+"-"+arch, local, packages, emit)
 		}
 	}
 	paths, err := install(ctx, func(update store.Progress) {

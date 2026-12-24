@@ -18,6 +18,10 @@ type Base struct {
 }
 
 func (i Installer) EnsureBase(ctx context.Context, platform, localRuntime string, packages []Package, emit func(store.Progress)) (Base, error) {
+	return i.EnsureBaseWithLocal(ctx, platform, Base{Runtime: localRuntime}, packages, emit)
+}
+
+func (i Installer) EnsureBaseWithLocal(ctx context.Context, platform string, local Base, packages []Package, emit func(store.Progress)) (Base, error) {
 	var result Base
 	needed := map[string]bool{"ios-engine": true, "ios-boot-roms": true}
 	switch platform {
@@ -40,9 +44,13 @@ func (i Installer) EnsureBase(ctx context.Context, platform, localRuntime string
 		}
 	}
 	for _, p := range packages {
-		// 使用随包提供的 FastQVM 时仍需独立校验和安装恢复工具与引导 ROM。
-		if p.ID == "ios-engine" && localRuntime != "" {
-			result.Runtime = localRuntime
+		// 使用随包提供或手动安装的组件时，仍需独立校验和安装剩余受管组件。
+		if p.ID == "ios-engine" && local.Runtime != "" {
+			result.Runtime = local.Runtime
+			continue
+		}
+		if p.ID == "ios-restore" && local.RestoreHelper != "" {
+			result.RestoreHelper = local.RestoreHelper
 			continue
 		}
 		installed, err := i.Ensure(ctx, p, emit)

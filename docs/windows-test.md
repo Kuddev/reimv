@@ -7,10 +7,16 @@ Windows 启动器、后台服务、FastQVM 和渲染器均运行在本机。控�
 ## 解压开发包
 
 启动器 ZIP 包含 `reimv.exe`、终端入口 `reimvctl.exe`、`BUILD.json` 和许可证。
-完整解压到可写目录，例如 `D:\Apps\ReimV`。本次预览不附带引擎。另将兼容的 [FastQVM](https://github.com/Kuddev/fastqvm) 构建放到
-`D:\Apps\ReimV\engine`，保留其 DLL、`manifest.json`、来源及许可证。
+完整解压到可写目录，例如 `D:\Apps\ReimV`。将兼容的 [FastQVM](https://github.com/Kuddev/fastqvm) 构建（或 `native-components` 预发布中的 Windows 引擎包）解压到
+`D:\Apps\ReimV\engine`（或 `<data_dir>\engines\sinapis-ios`），保留其 DLL、`manifest.json`、来源及许可证。
 引擎目录包含 `fastqvm.exe`、`qemu-img.exe`、`reims_vgpu_c.dll` 和 Vulkan loader；
 显卡的 Vulkan 驱动由宿主提供。
+
+如需手动放置其他开源宿主组件，请保持目录隔离，避免互相覆盖 `manifest.json`：
+
+- 恢复工具（`sinapis-native-restore-windows-amd64.zip`）：在线新建会自动下载校验；离线自编译可解压到 `<data_dir>\engines\ios-restore\`（保留 `sinapis-restore-core.exe`、`manifest.json` 及全部 DLL）。
+- 固件助手（`sinapis-firmware-windows-amd64.zip`）：请解压到 `D:\Apps\ReimV\engine\firmware-tools\` 或 `<data_dir>\engines\sinapis-firmware\`，**切勿直接覆盖引擎根目录的 `manifest.json`**（否则会丢失 `graphics` 能力字段导致无法启动显示组件）。
+- ReimV 仅分发上述开源宿主组件，不托管或分发含 Apple 专有文件的 SSH 恢复树、CFW payload 或预装系统镜像。
 
 在 PowerShell 中核对 ZIP 与随包 SHA-256 清单，再运行环境检查：
 
@@ -104,8 +110,8 @@ $endpoint = '替换为本次启动的 endpoint'
 
 | 现象 | 检查 |
 | --- | --- |
-| 原生引擎显示组件尚未就绪 | 核对是否使用同批引擎及其完整 capability 清单 |
-| 缺少 DLL 或 Vulkan 初始化失败 | 保留引擎全部文件，核对宿主显卡驱动；查看引擎日志 |
+| 原生引擎显示组件尚未就绪 | 核对是否使用同批引擎及其完整 capability 清单；若曾将固件助手解压到引擎根目录，请恢复引擎原 `manifest.json` 并将固件助手移至 `firmware-tools` 子目录 |
+| 缺少 DLL 或 Vulkan 初始化失败（含旧 NVIDIA 驱动 `out of Device memory`） | 保留引擎全部文件，核对宿主显卡驱动并更新至受支持版本（例如 Pascal 架构 GTX 10 系列需升级至 582.x 安全分支驱动，勿使用不支持 Pascal 的新 Game Ready）；查看引擎日志 |
 | 有画面但点击无效 | 查看客体触屏枚举与重连错误；启动器会恢复原内置 USB 端口 |
 | 启动后仍为 starting | 查看串口/引擎日志和客体健康响应，确认不是磁盘写满 |
 | 安装完成但启动未确认 | 单独查询前台，再使用 launch 重试，保留安装成功状态 |

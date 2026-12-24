@@ -1,7 +1,8 @@
 # Sinapis native iOS engine
 
 This package builds `qemu-system-aarch64.exe` directly for Windows x86-64 with
-MSYS2 CLANG64. It contains the `vresearch101` board, Apple GXF/SPRR CPU model,
+MSYS2 CLANG64 and packages the executable as `fastqvm.exe` to match the launcher.
+It contains the `vresearch101` board, Apple GXF/SPRR CPU model,
 virtual USB restore transport, Apple-PV renderer and a loopback QMP control channel.
 Source revisions are fixed in `sources.json`; each package
 contains a manifest and accompanies the exact patched QEMU source archive.

@@ -144,3 +144,43 @@ func TestLinuxComponentsPinBeforeDownloadAndReuseVerifiedCache(t *testing.T) {
 		t.Fatalf("lost portable FastQVM or verified ROMs: %+v %v", got, err)
 	}
 }
+
+func TestFindFirmwareHelperPrefersIsolatedDirectories(t *testing.T) {
+	root := t.TempDir()
+	engineDir := filepath.Join(root, "engines", "sinapis-ios")
+	if got := findFirmwareHelper(root, engineDir, ".exe"); got != filepath.Join(engineDir, "firmware-tools", "sinapis-firmware.exe") {
+		t.Fatalf("default path = %q", got)
+	}
+	legacy := filepath.Join(engineDir, "sinapis-firmware.exe")
+	write(t, legacy, []byte("legacy"))
+	if got := findFirmwareHelper(root, engineDir, ".exe"); got != legacy {
+		t.Fatalf("legacy fallback = %q, want %q", got, legacy)
+	}
+	isolated := filepath.Join(root, "engines", "sinapis-firmware", "sinapis-firmware.exe")
+	write(t, isolated, []byte("isolated"))
+	if got := findFirmwareHelper(root, engineDir, ".exe"); got != isolated {
+		t.Fatalf("isolated dir = %q, want %q", got, isolated)
+	}
+	nested := filepath.Join(engineDir, "firmware-tools", "sinapis-firmware.exe")
+	write(t, nested, []byte("nested"))
+	if got := findFirmwareHelper(root, engineDir, ".exe"); got != nested {
+		t.Fatalf("firmware-tools = %q, want %q", got, nested)
+	}
+}
+
+func TestFindLocalRestoreHelperRecognizesManualDirectory(t *testing.T) {
+	root := t.TempDir()
+	engineDir := filepath.Join(root, "engines", "sinapis-ios")
+	if got := findLocalRestoreHelper(root, engineDir, ".exe"); got != "" {
+		t.Fatalf("unexpected helper: %q", got)
+	}
+	helper := filepath.Join(root, "engines", "ios-restore", "sinapis-restore-core.exe")
+	write(t, helper, []byte("restore"))
+	if got := findLocalRestoreHelper(root, engineDir, ".exe"); got != "" {
+		t.Fatalf("accepted restore helper without manifest: %q", got)
+	}
+	write(t, filepath.Join(root, "engines", "ios-restore", "manifest.json"), []byte(`{"schema":1}`))
+	if got := findLocalRestoreHelper(root, engineDir, ".exe"); got != helper {
+		t.Fatalf("manual restore helper = %q, want %q", got, helper)
+	}
+}

@@ -46,11 +46,19 @@ func (d Driver) catalogInputs(r provision.Record) (Inputs, error) {
 }
 
 // A portable FastQVM installation and the Swift firmware helper may come
-// from separate packages. Keep their DLLs isolated and never search PATH.
+// from separate packages. Prefer isolated sibling directories so extracting the
+// firmware helper never overwrites the engine's manifest.json, and never search PATH.
 func findFirmwareHelper(root, engineDir, suffix string) string {
 	name := "sinapis-firmware" + suffix
-	primary := filepath.Join(engineDir, name)
-	candidates := []string{primary, filepath.Join(engineDir, "firmware-tools", name)}
+	preferred := filepath.Join(engineDir, "firmware-tools", name)
+	candidates := []string{preferred}
+	if filepath.IsAbs(root) {
+		candidates = append(candidates,
+			filepath.Join(root, "engines", "sinapis-firmware", name),
+			filepath.Join(root, "engines", "firmware-tools", name),
+		)
+	}
+	candidates = append(candidates, filepath.Join(engineDir, name))
 	if filepath.IsAbs(root) {
 		candidates = append(candidates, filepath.Join(root, "engines", "sinapis-ios", name))
 	}
@@ -60,10 +68,32 @@ func findFirmwareHelper(root, engineDir, suffix string) string {
 			return p
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return primary
+			return preferred
 		}
 	}
-	return primary
+	return preferred
+}
+
+func findLocalRestoreHelper(root, engineDir, suffix string) string {
+	name := "sinapis-restore-core" + suffix
+	var candidates []string
+	if filepath.IsAbs(root) {
+		candidates = append(candidates, filepath.Join(root, "engines", "ios-restore", name))
+	}
+	if filepath.IsAbs(engineDir) {
+		candidates = append(candidates, filepath.Join(engineDir, "restore-tools", name))
+	}
+	for _, p := range candidates {
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			continue
+		}
+		manifest, err := os.Lstat(filepath.Join(filepath.Dir(p), "manifest.json"))
+		if err == nil && manifest.Mode().IsRegular() && manifest.Size() > 0 {
+			return p
+		}
+	}
+	return ""
 }
 
 func matchesSelection(p Inputs, r provision.Record) bool {
