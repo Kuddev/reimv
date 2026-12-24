@@ -1,4 +1,4 @@
-# ReimV v0.1.3-preview · Windows x64 validation
+# ReimV v0.1.3 · Windows x64 validation
 
 The AMD compatibility change is in the separately packaged Apple-PV renderer, not the launcher. The pinned Rust toolchain passed the patched device-selection matrix (six driver classes, 816 combinations). A Windows build of the renderer loaded the DLL and verified all eight required exports. The [native engine run](https://github.com/Kuddev/reimv/actions/runs/51482511679) passed the Windows graphics and relocated `fastqvm.exe` checks with the software test driver. These checks do not exercise a physical AMD card.
 

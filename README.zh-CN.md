@@ -6,7 +6,7 @@
 
 **基于 Go 与 Mujica UI 的原生虚拟机启动器**
 
-Windows x64 预览版 · [下载 ReimV](https://github.com/Kuddev/reimv/releases/tag/v0.1.3-preview) · [FastQVM 引擎源码](https://github.com/Kuddev/fastqvm)
+Windows x64 正式版 · [下载 ReimV v0.1.3](https://github.com/Kuddev/reimv/releases/tag/v0.1.3) · [FastQVM 引擎源码](https://github.com/Kuddev/fastqvm)
 
 <p>
   <a href="https://reimv.ketty.ccwu.cc/?lang=zh"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-reimv.ketty.ccwu.cc-0023FB?style=for-the-badge" alt="官方网站" /></a>
@@ -17,7 +17,7 @@ Windows x64 预览版 · [下载 ReimV](https://github.com/Kuddev/reimv/releases
 
 <p>
   <a href="https://github.com/Kuddev/reimv/stargazers"><img src="https://img.shields.io/github/stars/Kuddev/reimv?style=flat-square&logo=github&color=060E31" alt="GitHub Stars" /></a>
-  <a href="https://github.com/Kuddev/reimv/releases"><img src="https://img.shields.io/github/v/release/Kuddev/reimv?include_prereleases&style=flat-square&label=Release&color=0023FB" alt="最新预览版" /></a>
+  <a href="https://github.com/Kuddev/reimv/releases"><img src="https://img.shields.io/github/v/release/Kuddev/reimv?style=flat-square&label=Release&color=0023FB" alt="最新版本" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Kuddev/reimv?style=flat-square&color=060E31" alt="许可证" /></a>
 </p>
 
@@ -39,11 +39,11 @@ Windows x64 预览版 · [下载 ReimV](https://github.com/Kuddev/reimv/releases
 
 **在独立窗口里操作已有的 iOS 设备。** 从设备页启动手机，从屏幕底部上滑解锁，在侧边工具栏截屏或管理快照。切回主窗口，设备概览会同步显示当前画面。
 
-[**下载 Windows x64 启动器**](https://github.com/Kuddev/reimv/releases/download/v0.1.3-preview/reimv-0.1.3-preview-windows-amd64.zip) · [安装与验收](docs/windows-test.md) · [IPA 开发指南](docs/windows-ios-devloop.md)
+[**下载 Windows x64 启动器**](https://github.com/Kuddev/reimv/releases/download/v0.1.3/reimv-0.1.3-windows-amd64.zip) · [安装与验收](docs/windows-test.md) · [IPA 开发指南](docs/windows-ios-devloop.md)
 
-**AMD Vulkan 更新：** [渲染器更新包](https://github.com/Kuddev/reimv/releases/tag/v0.1.3-preview)与启动器分开提供。只更新 `reimv.exe` 不会替换已有引擎中的渲染器，请参阅[更新步骤](docs/windows-test.md#renderer-update)。
+**AMD Vulkan 更新：** [渲染器更新包](https://github.com/Kuddev/reimv/releases/tag/v0.1.3)与启动器分开提供。只更新 `reimv.exe` 不会替换已有引擎中的渲染器，请参阅[更新步骤](docs/windows-test.md#renderer-update)。
 
-> **下载前请确认：** 本次发布的是未签名的 Windows x64 启动器预览版。开源宿主组件（含 `fastqvm.exe` 与 AMD Vulkan 兼容渲染器的引擎包、恢复工具与固件助手）统一发布在 [`native-components`](https://github.com/Kuddev/reimv/releases/tag/native-components)；运行或完成新机安装所需的 Apple 固件及合法授权客体材料须由用户自行准备。
+> **下载前请确认：** 本次发布的是未签名的 Windows x64 启动器正式版。开源宿主组件（含 `fastqvm.exe` 与 AMD Vulkan 兼容渲染器的引擎包、恢复工具与固件助手）统一发布在 [`native-components`](https://github.com/Kuddev/reimv/releases/tag/native-components)；运行或完成新机安装所需的 Apple 固件及合法授权客体材料须由用户自行准备。
 >
 > **免责声明：** ReimV 是独立项目，与 Apple Inc. 无隶属关系。项目不托管、不镜像、不分发 Apple 专有源代码、系统镜像、固件、ROM 或预装系统。需要获取 Apple 固件时，由用户的电脑直接向 Apple 请求。请仅在适用许可允许的设备和用途范围内使用。[完整声明](DISCLAIMER.md)
 

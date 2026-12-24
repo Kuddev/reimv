@@ -21,7 +21,7 @@ Windows 启动器、后台服务、FastQVM 和渲染器均运行在本机。控�
 在 PowerShell 中核对 ZIP 与随包 SHA-256 清单，再运行环境检查：
 
 ```powershell
-Get-FileHash .\reimv-0.1.3-preview-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\reimv-0.1.3-windows-amd64.zip -Algorithm SHA256
 Set-Location D:\Apps\ReimV
 $env:SINAPIS_DATA_DIR = 'D:\ReimVData'
 .\reimvctl.exe doctor

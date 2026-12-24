@@ -6,7 +6,7 @@
 
 **A lightweight, native cross-platform virtual machine launcher built with Go and Mujica UI**
 
-Windows x64 preview · [Download ReimV](https://github.com/Kuddev/reimv/releases/tag/v0.1.3-preview) · [FastQVM engine source](https://github.com/Kuddev/fastqvm)
+Windows x64 release · [Download ReimV v0.1.3](https://github.com/Kuddev/reimv/releases/tag/v0.1.3) · [FastQVM engine source](https://github.com/Kuddev/fastqvm)
 
 <p>
   <a href="https://reimv.ketty.ccwu.cc"><img src="https://img.shields.io/badge/Website-reimv.ketty.ccwu.cc-0023FB?style=for-the-badge" alt="Website" /></a>
@@ -17,7 +17,7 @@ Windows x64 preview · [Download ReimV](https://github.com/Kuddev/reimv/releases
 
 <p>
   <a href="https://github.com/Kuddev/reimv/stargazers"><img src="https://img.shields.io/github/stars/Kuddev/reimv?style=flat-square&logo=github&color=060E31" alt="GitHub Stars" /></a>
-  <a href="https://github.com/Kuddev/reimv/releases"><img src="https://img.shields.io/github/v/release/Kuddev/reimv?include_prereleases&style=flat-square&label=Release&color=0023FB" alt="Release" /></a>
+  <a href="https://github.com/Kuddev/reimv/releases"><img src="https://img.shields.io/github/v/release/Kuddev/reimv?style=flat-square&label=Release&color=0023FB" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Kuddev/reimv?style=flat-square&color=060E31" alt="License" /></a>
 </p>
 
@@ -39,11 +39,11 @@ Windows x64 preview · [Download ReimV](https://github.com/Kuddev/reimv/releases
 
 **Run an existing iOS device in its own window.** Start it from the library, swipe up from the bottom of the screen, and use the side toolbar for screenshots and other controls. The overview stays in sync with the device window.
 
-[**Download the Windows x64 launcher**](https://github.com/Kuddev/reimv/releases/download/v0.1.3-preview/reimv-0.1.3-preview-windows-amd64.zip) · [Setup guide](docs/windows-test.md) · [IPA development](docs/windows-ios-devloop.md)
+[**Download the Windows x64 launcher**](https://github.com/Kuddev/reimv/releases/download/v0.1.3/reimv-0.1.3-windows-amd64.zip) · [Setup guide](docs/windows-test.md) · [IPA development](docs/windows-ios-devloop.md)
 
-**AMD Vulkan update:** The [renderer update](https://github.com/Kuddev/reimv/releases/tag/v0.1.3-preview) is separate from the launcher. Updating `reimv.exe` alone does not replace the renderer in an existing engine. See the [upgrade instructions](docs/windows-test.md#renderer-update).
+**AMD Vulkan update:** The [renderer update](https://github.com/Kuddev/reimv/releases/tag/v0.1.3) is separate from the launcher. Updating `reimv.exe` alone does not replace the renderer in an existing engine. See the [upgrade instructions](docs/windows-test.md#renderer-update).
 
-> **Before you download:** This unsigned preview ships the Windows x64 launcher. Open-source host components (the FastQVM engine package with `fastqvm.exe` and the AMD Vulkan renderer fix, restore helpers, and firmware helper) are published under [`native-components`](https://github.com/Kuddev/reimv/releases/tag/native-components); any Apple firmware or authorized guest materials must be supplied by the user.
+> **Before you download:** This unsigned release ships the Windows x64 launcher. Open-source host components (the FastQVM engine package with `fastqvm.exe` and the AMD Vulkan renderer fix, restore helpers, and firmware helper) are published under [`native-components`](https://github.com/Kuddev/reimv/releases/tag/native-components); any Apple firmware or authorized guest materials must be supplied by the user.
 >
 > **Apple software disclaimer:** ReimV is independent of Apple Inc. It does not host, mirror or distribute Apple proprietary source code, OS images, firmware, ROMs or preinstalled systems. When requested, your computer retrieves Apple firmware directly from Apple. Use only software and hardware authorized by the applicable licenses. [Full disclaimer](DISCLAIMER.md)
 
