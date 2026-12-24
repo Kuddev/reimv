@@ -14,8 +14,8 @@ Windows 启动器、后台服务、FastQVM 和渲染器均运行在本机。控�
 
 如需手动放置其他开源宿主组件，请保持目录隔离，避免互相覆盖 `manifest.json`：
 
-- 恢复工具（`sinapis-native-restore-windows-amd64.zip`）：在线新建会自动下载校验；离线自编译可解压到 `<data_dir>\engines\ios-restore\`（保留 `sinapis-restore-core.exe`、`manifest.json` 及全部 DLL）。
-- 固件助手（`sinapis-firmware-windows-amd64.zip`）：请解压到 `D:\Apps\ReimV\engine\firmware-tools\` 或 `<data_dir>\engines\sinapis-firmware\`，**切勿直接覆盖引擎根目录的 `manifest.json`**（否则会丢失 `graphics` 能力字段导致无法启动显示组件）。
+- 恢复工具（`reimv-restore-windows-amd64.zip`）：在线新建会自动下载校验；离线自编译可解压到 `<data_dir>\engines\ios-restore\`（保留 `sinapis-restore-core.exe`、`manifest.json` 及全部 DLL）。
+- 固件助手（`reimv-firmware-windows-amd64.zip`）：请解压到 `D:\Apps\ReimV\engine\firmware-tools\` 或 `<data_dir>\engines\sinapis-firmware\`，**切勿直接覆盖引擎根目录的 `manifest.json`**（否则会丢失 `graphics` 能力字段导致无法启动显示组件）。
 - ReimV 仅分发上述开源宿主组件，不托管或分发含 Apple 专有文件的 SSH 恢复树、CFW payload 或预装系统镜像。
 
 在 PowerShell 中核对 ZIP 与随包 SHA-256 清单，再运行环境检查：

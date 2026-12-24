@@ -106,12 +106,12 @@ manifest = {
     'tss_trust': json.loads((root / 'tss-trust.json').read_text()),
 }
 (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-archive = args.output / f'sinapis-native-restore-{args.platform}.zip'
+archive = args.output / f'reimv-restore-{args.platform}.zip'
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
     for p in stage.rglob('*'):
         if p.is_file():
             z.write(p, p.relative_to(stage))
-source_archive = args.output / 'sinapis-native-restore-source.zip'
+source_archive = args.output / 'reimv-restore-source.zip'
 with zipfile.ZipFile(source_archive, 'w', zipfile.ZIP_DEFLATED) as z:
     for base, label in [(root, 'sinapis-build'), (args.sources, 'upstream'), (args.build / 'restore', 'patched-restore')]:
         for p in base.rglob('*'):

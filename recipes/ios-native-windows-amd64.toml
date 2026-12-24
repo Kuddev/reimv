@@ -7,25 +7,23 @@ note = "下载并校验原生 Windows x64 iOS 引擎、恢复核心与 OpenAVB/O
 
 [[artifacts]]
 id = "ios-engine-windows-amd64"
-name = "sinapis-engine-ios-windows-amd64-graphics.zip"
-version = "30e0966"
+name = "reimv-engine-ios-windows-amd64-graphics.zip"
+version = "2ec43ed"
 urls = [
-  "https://github.com/Kuddev/reimv/releases/download/native-components/sinapis-engine-ios-windows-amd64-graphics.zip",
-  "https://nightly.link/Kuddev/sinapis/actions/runs/47599714780/sinapis-engine-ios-windows-amd64-graphics.zip",
+  "https://github.com/Kuddev/reimv/releases/download/native-components/reimv-engine-ios-windows-amd64-graphics.zip",
 ]
-sha256 = "f245ca872545f7dd5d4349d54050a5dba278a935b79802849c66d19f4fd58a9a"
-size = 380071282
+sha256 = "7de1b43dc6221da058269f3b21a5370d9e8acd38b4fa2f46c5fa4008e01f5a02"
+size = 27024568
 
 [[artifacts]]
 id = "ios-restore-windows-amd64"
-name = "sinapis-native-restore-windows-amd64.zip"
-version = "d5417a9"
+name = "reimv-restore-windows-amd64.zip"
+version = "286d086"
 urls = [
-  "https://github.com/Kuddev/reimv/releases/download/native-components/sinapis-native-restore-windows-amd64.zip",
-  "https://nightly.link/Kuddev/sinapis/actions/runs/47640889258/sinapis-native-restore-windows-amd64.zip",
+  "https://github.com/Kuddev/reimv/releases/download/native-components/reimv-restore-windows-amd64.zip",
 ]
-sha256 = "01240f2eefc737e35adf6b254cd864167d88f3ef5e7fdfd5d175b273a49a1e0a"
-size = 8213431
+sha256 = "03d6231e6e702f814320a82b06f86abfb6f73270ea5f4d3f86a6d2f1c3cb6d31"
+size = 7105851
 
 [[artifacts]]
 id = "ios-openavb"

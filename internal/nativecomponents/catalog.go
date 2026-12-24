@@ -52,7 +52,7 @@ func WindowsPackages() []Package {
 			Version: "2ec43ed",
 			Size:    27024568,
 			SHA256:  "7de1b43dc6221da058269f3b21a5370d9e8acd38b4fa2f46c5fa4008e01f5a02",
-			URLs:    []string{releaseURL("sinapis-engine-ios-windows-amd64-graphics.zip", defaultReleaseBaseURL+"/sinapis-engine-ios-windows-amd64-graphics.zip")},
+			URLs:    []string{releaseURL("reimv-engine-ios-windows-amd64-graphics.zip", defaultReleaseBaseURL+"/reimv-engine-ios-windows-amd64-graphics.zip")},
 		},
 	}}}
 	restore := Package{ID: "ios-restore", Platform: "windows-amd64", Required: []string{"manifest.json", "sinapis-restore-core.exe", "NOTICE"}, Sources: []Source{{
@@ -62,7 +62,7 @@ func WindowsPackages() []Package {
 			Version: "286d086",
 			Size:    7105851,
 			SHA256:  "03d6231e6e702f814320a82b06f86abfb6f73270ea5f4d3f86a6d2f1c3cb6d31",
-			URLs:    []string{releaseURL("sinapis-native-restore-windows-amd64.zip", defaultReleaseBaseURL+"/sinapis-native-restore-windows-amd64.zip")},
+			URLs:    []string{releaseURL("reimv-restore-windows-amd64.zip", defaultReleaseBaseURL+"/reimv-restore-windows-amd64.zip")},
 		},
 	}}}
 	return []Package{engine, restore, bootROMsPackage("windows-amd64")}

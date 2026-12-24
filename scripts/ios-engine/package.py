@@ -150,14 +150,14 @@ def main():
     sources['msys2_packages'] = subprocess.check_output(['pacman', '-Q'], text=True).splitlines()
     (stage / 'manifest.json').write_text(json.dumps(sources, indent=2) + '\n', encoding='utf-8')
     args.out.mkdir(parents=True, exist_ok=True)
-    binary_archive = args.out / 'sinapis-engine-ios-windows-amd64-graphics.zip'
+    binary_archive = args.out / 'reimv-engine-ios-windows-amd64-graphics.zip'
     with zipfile.ZipFile(binary_archive, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for file in sorted(stage.rglob('*')):
             if file.is_file():
                 archive.write(file, file.relative_to(stage))
     if binary_archive.stat().st_size > 500_000_000:
         raise SystemExit('Native core archive exceeds the 500 MB gate.')
-    source_archive = args.out / 'sinapis-engine-ios-native-source.tar.gz'
+    source_archive = args.out / 'reimv-engine-ios-native-source.tar.gz'
     with tarfile.open(source_archive, 'w:gz') as archive:
         for file in sorted((args.work / 'qemu').rglob('*')):
             relative = file.relative_to(args.work / 'qemu')

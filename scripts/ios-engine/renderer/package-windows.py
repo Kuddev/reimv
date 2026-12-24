@@ -53,14 +53,14 @@ manifest = {'schema': 1, 'component': 'sinapis-ios-renderer', 'platform': 'windo
             'apple_pv_symbols_verified': True, 'dll_loaded': True, 'ios_boot_verified': False,
             'library_sha256': hashlib.sha256(library.read_bytes()).hexdigest()}
 (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-runtime_archive = output / 'sinapis-ios-renderer-windows-amd64.zip'
+runtime_archive = output / 'reimv-renderer-windows-amd64.zip'
 with zipfile.ZipFile(runtime_archive, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
     for path in stage.rglob('*'):
         if path.is_file():
             archive.write(path, path.relative_to(stage))
 def include(info):
     return None if {'.git', 'target', '__pycache__'}.intersection(Path(info.name).parts) else info
-source_archive = output / 'sinapis-ios-renderer-source.tar.gz'
+source_archive = output / 'reimv-renderer-source.tar.gz'
 with tarfile.open(source_archive, 'w:gz') as archive:
     for directory in ['reims-vgpu', 'metal2vulkan']:
         archive.add(work / directory, arcname=directory, filter=include)

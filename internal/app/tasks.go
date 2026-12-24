@@ -558,7 +558,7 @@ func publicDetail(value string) string {
 	return value
 }
 func (m *Model) exportDiagnostics() {
-	path, err := native.SaveFile(native.SaveFileOptions{Title: m.tr("导出诊断包"), SuggestedName: fmt.Sprintf("sinapis-diagnostics-%s.zip", time.Now().Format("20060102-150405")), DefaultExtension: "zip", Filters: []native.FileFilter{{Name: "ZIP", Pattern: "*.zip"}}})
+	path, err := native.SaveFile(native.SaveFileOptions{Title: m.tr("导出诊断包"), SuggestedName: fmt.Sprintf("reimv-diagnostics-%s.zip", time.Now().Format("20060102-150405")), DefaultExtension: "zip", Filters: []native.FileFilter{{Name: "ZIP", Pattern: "*.zip"}}})
 	if errors.Is(err, native.ErrCanceled) {
 		return
 	}

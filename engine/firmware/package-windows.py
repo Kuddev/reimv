@@ -108,8 +108,8 @@ def main():
         'files': {p.relative_to(stage).as_posix(): sha(p) for p in sorted(stage.rglob('*')) if p.is_file()},
     }
     (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-    runtime = args.output / 'sinapis-firmware-windows-amd64.zip'
-    source = args.output / 'sinapis-firmware-windows-source.zip'
+    runtime = args.output / 'reimv-firmware-windows-amd64.zip'
+    source = args.output / 'reimv-firmware-windows-source.zip'
     with zipfile.ZipFile(runtime, 'w', zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(stage.rglob('*')):
             if path.is_file():
