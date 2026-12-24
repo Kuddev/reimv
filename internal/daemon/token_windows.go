@@ -10,6 +10,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const (
+	createRestrictedDisableMaxPrivilege = 0x1
+	createRestrictedLUAToken            = 0x4
+)
+
 var procCreateRestrictedToken = windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateRestrictedToken")
 
 func restrictEngine(cmd *exec.Cmd) (func(), error) {
@@ -24,7 +29,18 @@ func restrictEngine(cmd *exec.Cmd) (func(), error) {
 	}
 	deny := windows.SIDAndAttributes{Sid: administrators}
 	var restricted windows.Token
-	result, _, callErr := procCreateRestrictedToken.Call(uintptr(original), 1, 1, uintptr(unsafe.Pointer(&deny)), 0, 0, 0, 0, uintptr(unsafe.Pointer(&restricted)))
+	// LUA_TOKEN rewrites TokenOwner and TokenDefaultDacl from Administrators to
+	// the user SID and lowers integrity to Medium so elevated hosts do not fail
+	// child DLL initialization with STATUS_DLL_INIT_FAILED (0xc0000142) once
+	// Administrators is marked deny-only.
+	result, _, callErr := procCreateRestrictedToken.Call(
+		uintptr(original),
+		createRestrictedDisableMaxPrivilege|createRestrictedLUAToken,
+		1,
+		uintptr(unsafe.Pointer(&deny)),
+		0, 0, 0, 0,
+		uintptr(unsafe.Pointer(&restricted)),
+	)
 	if result == 0 {
 		return nil, callErr
 	}
