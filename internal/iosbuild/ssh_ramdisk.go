@@ -1024,5 +1024,5 @@ func writeAtomicFile(dst string, data []byte, mode os.FileMode) error {
 	if err := errors.Join(f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	return replaceFile(tmp, dst)
 }

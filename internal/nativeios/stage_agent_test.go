@@ -266,7 +266,7 @@ func TestStageAgentSignedDownload(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	for range 2 {
-		data, err := s.runtime(ctx)
+		data, err := s.runtime(ctx, "", "")
 		if err != nil || int64(len(data)) != s.executable.size {
 			t.Fatal(err, len(data))
 		}

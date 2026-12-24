@@ -77,13 +77,26 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 		}
 		return inputs, err
 	}
-	inputsChanged := false
-	if inputs.APFSHelper == "" {
-		inputs.APFSHelper = tools.APFSHelper
-		inputsChanged = true
+	inputsPath := filepath.Join(work, "inputs.json")
+	backupPath := filepath.Join(work, "inputs.before-guest-install.json")
+	backupOnce := func() error {
+		if _, err := os.Lstat(backupPath); err == nil {
+			return nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		original, err := readSmall(inputsPath, 1<<20)
+		if err != nil {
+			return nil
+		}
+		return backupInstallInputs(backupPath, original)
 	}
-	if inputsChanged {
-		if err := writeJSON(filepath.Join(work, "inputs.json"), inputs); err != nil {
+	if inputs.APFSHelper == "" {
+		if err := backupOnce(); err != nil {
+			return inputs, err
+		}
+		inputs.APFSHelper = tools.APFSHelper
+		if err := writeJSON(inputsPath, inputs); err != nil {
 			return inputs, err
 		}
 	}
@@ -236,6 +249,8 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 				BaseManifest: state.GraphicsManifest,
 				Output:       out,
 				APFSHelper:   tools.APFSHelper,
+				CacheDir:     d.CacheDir,
+				Proxy:        d.Proxy,
 			})
 			if err != nil {
 				return inputs, fmt.Errorf("准备客体代理失败：%w", err)
@@ -286,11 +301,8 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 	}
 	inputs.GuestInstallPin = &pin
 
-	inputsPath := filepath.Join(work, "inputs.json")
-	if original, err := readSmall(inputsPath, 1<<20); err == nil {
-		if err := backupInstallInputs(filepath.Join(work, "inputs.before-guest-install.json"), original); err != nil {
-			return inputs, err
-		}
+	if err := backupOnce(); err != nil {
+		return inputs, err
 	}
 	if err := writeJSON(inputsPath, inputs); err != nil {
 		return inputs, err
@@ -412,6 +424,13 @@ func (d Driver) ensureCryptexImages(ctx context.Context, work, autoDir, ipswPath
 	}
 
 	// 2. SystemOS raw APFS (5.25 GiB unpacked from 094-95368-092.dmg.aea).
+	defaultSystemDMG := filepath.Join(autoDir, "system-os", "094-95368-092.dmg")
+	if !verifyPinnedFile(ctx, state.SystemOSImage, 5253365760, systemOS23G90SHA256) && verifyPinnedFile(ctx, defaultSystemDMG, 5253365760, systemOS23G90SHA256) {
+		state.SystemOSImage = defaultSystemDMG
+		if err := save(); err != nil {
+			return err
+		}
+	}
 	if env := strings.TrimSpace(os.Getenv("SINAPIS_IOS_SYSTEMOS_DMG")); env != "" && !verifyPinnedFile(ctx, state.SystemOSImage, 5253365760, systemOS23G90SHA256) {
 		if verifyPinnedFile(ctx, env, 5253365760, systemOS23G90SHA256) {
 			state.SystemOSImage = env
@@ -494,6 +513,11 @@ func (d Driver) ensureCloudOSImage(ctx context.Context, work, autoDir, ipswPath 
 	want := graphics23E5207q().image
 	if verifyPinnedFile(ctx, state.CloudOSImage, want.size, want.sum) {
 		return nil
+	}
+	defaultCloudDMG := filepath.Join(autoDir, "cloudos-os", want.name)
+	if verifyPinnedFile(ctx, defaultCloudDMG, want.size, want.sum) {
+		state.CloudOSImage = defaultCloudDMG
+		return save()
 	}
 	if env := strings.TrimSpace(os.Getenv("SINAPIS_IOS_CLOUDOS_DMG")); env != "" && verifyPinnedFile(ctx, env, want.size, want.sum) {
 		state.CloudOSImage = env
@@ -631,6 +655,19 @@ func unpackAEAImage(ctx context.Context, ipswPath, aeaPath, outDir, wantName str
 	cmd := exec.CommandContext(ctx, ipswPath, args...)
 	hideProcessWindow(cmd)
 	cmd.Dir = stage
+	ipswHome := filepath.Join(stage, "home")
+	_ = os.MkdirAll(ipswHome, 0700)
+	env := append([]string{}, os.Environ()...)
+	env = append(env,
+		"HOME="+ipswHome,
+		"USERPROFILE="+ipswHome,
+		"XDG_CONFIG_HOME="+ipswHome,
+		"APPDATA="+ipswHome,
+		"TEMP="+stage,
+		"TMP="+stage,
+		"TMPDIR="+stage,
+	)
+	cmd.Env = env
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {

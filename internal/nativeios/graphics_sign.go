@@ -29,6 +29,19 @@ func signGraphics(ctx context.Context, dir, signer, bundle string) (string, erro
 	if err != nil || !info.Mode().IsRegular() {
 		return "", errors.New("graphics signing requires a local rcodesign executable")
 	}
+	emptyConfig := filepath.Join(dir, "rcodesign-empty.toml")
+	if err := os.WriteFile(emptyConfig, nil, 0600); err != nil {
+		return "", err
+	}
+	defer os.Remove(emptyConfig)
+	// Preserve minimal OS variables required by Windows DLL/crypto loading while
+	// keeping signing isolated from user-level rcodesign configuration.
+	env := []string{"RAYON_NUM_THREADS=2", "TEMP=" + dir, "TMP=" + dir, "TMPDIR=" + dir}
+	for _, key := range []string{"SYSTEMROOT", "SystemRoot", "WINDIR", "SystemDrive", "ComSpec", "PATH", "Path"} {
+		if val, ok := os.LookupEnv(key); ok && val != "" {
+			env = append(env, key+"="+val)
+		}
+	}
 	// The first pass signs the nested plugin. A second pass derives both
 	// CodeResources tables from its final bytes, not the original plugin.
 	src := bundle
@@ -41,10 +54,10 @@ func signGraphics(ctx context.Context, dir, signer, bundle string) (string, erro
 			defer os.RemoveAll(parent)
 		}
 		out := filepath.Join(parent, filepath.Base(bundle))
-		cmd := exec.CommandContext(ctx, signer, "-C", os.DevNull, "sign", src, out)
+		cmd := exec.CommandContext(ctx, signer, "-C", emptyConfig, "sign", src, out)
 		hideProcessWindow(cmd)
 		cmd.Dir = dir
-		cmd.Env = []string{"RAYON_NUM_THREADS=2", "TEMP=" + dir, "TMP=" + dir, "TMPDIR=" + dir}
+		cmd.Env = env
 		cmd.WaitDelay = 2 * time.Second
 		if err := cmd.Run(); err != nil {
 			return "", fmt.Errorf("rcodesign %s: %w", step, errors.Join(ctx.Err(), err))

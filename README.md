@@ -6,7 +6,7 @@
 
 **A lightweight, native cross-platform virtual machine launcher built with Go and Mujica UI**
 
-Windows x64 release · [Download ReimV v0.1.3](https://github.com/Kuddev/reimv/releases/tag/v0.1.3) · [FastQVM engine source](https://github.com/Kuddev/fastqvm)
+Windows x64 release · [Download ReimV v0.1.4](https://github.com/Kuddev/reimv/releases/tag/v0.1.4) · [FastQVM engine source](https://github.com/Kuddev/fastqvm)
 
 <p>
   <a href="https://reimv.ketty.ccwu.cc"><img src="https://img.shields.io/badge/Website-reimv.ketty.ccwu.cc-0023FB?style=for-the-badge" alt="Website" /></a>
@@ -39,9 +39,9 @@ Windows x64 release · [Download ReimV v0.1.3](https://github.com/Kuddev/reimv/r
 
 **Run an existing iOS device in its own window.** Start it from the library, swipe up from the bottom of the screen, and use the side toolbar for screenshots and other controls. The overview stays in sync with the device window.
 
-[**Download the Windows x64 launcher**](https://github.com/Kuddev/reimv/releases/download/v0.1.3/reimv-0.1.3-windows-amd64.zip) · [Setup guide](docs/windows-test.md) · [IPA development](docs/windows-ios-devloop.md)
+[**Download the Windows x64 launcher**](https://github.com/Kuddev/reimv/releases/download/v0.1.4/reimv-0.1.4-windows-amd64.zip) · [Setup guide](docs/windows-test.md) · [IPA development](docs/windows-ios-devloop.md)
 
-**AMD Vulkan update:** The [renderer update](https://github.com/Kuddev/reimv/releases/tag/v0.1.3) is separate from the launcher. Updating `reimv.exe` alone does not replace the renderer in an existing engine. See the [upgrade instructions](docs/windows-test.md#renderer-update).
+**AMD Vulkan update:** The [renderer update](https://github.com/Kuddev/reimv/releases/tag/v0.1.4) is separate from the launcher. Updating `reimv.exe` alone does not replace the renderer in an existing engine. See the [upgrade instructions](docs/windows-test.md#renderer-update).
 
 > **Before you download:** This unsigned release ships the Windows x64 launcher. Open-source host components (the FastQVM engine package with `fastqvm.exe` and the AMD Vulkan renderer fix, restore helpers, and firmware helper) are published under [`native-components`](https://github.com/Kuddev/reimv/releases/tag/native-components); any Apple firmware or authorized guest materials must be supplied by the user.
 >

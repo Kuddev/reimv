@@ -25,6 +25,7 @@ const (
 
 type AgentStageOptions struct {
 	Resources, Originals, BaseManifest, Output, APFSHelper string
+	CacheDir, Proxy                                        string
 }
 
 type AgentStage struct {
@@ -62,7 +63,7 @@ func StageAgent(ctx context.Context, o AgentStageOptions) (AgentStage, error) {
 
 // An explicit offline directory never falls back to the network or to the
 // unpatched binary in the upstream zip. The same digest gates both sources.
-func (s agentSource) runtime(ctx context.Context) ([]byte, error) {
+func (s agentSource) runtime(ctx context.Context, cacheDir, proxy string) ([]byte, error) {
 	f := s.executable
 	var source string
 	if dir := os.Getenv("SINAPIS_IOS_GUEST_DIR"); dir != "" {
@@ -71,7 +72,7 @@ func (s agentSource) runtime(ctx context.Context) ([]byte, error) {
 		}
 		source = filepath.Join(dir, f.name)
 	} else {
-		cache, err := store.New("", "")
+		cache, err := store.New(cacheDir, proxy)
 		if err != nil {
 			return nil, err
 		}
@@ -160,7 +161,7 @@ func (s agentSource) stage(ctx context.Context, o AgentStageOptions) (AgentStage
 	// vphoned loads @rpath/libswiftCompatibilitySpan.dylib from /usr/lib/vphone.
 	const libDir = "/mnt1/usr/lib/vphone"
 	base.Directories = append(base.Directories, GuestDirectory{Path: libDir})
-	binary, err := s.runtime(ctx)
+	binary, err := s.runtime(ctx, o.CacheDir, o.Proxy)
 	if err != nil {
 		return empty, err
 	}

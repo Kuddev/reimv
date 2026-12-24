@@ -358,7 +358,7 @@ func (m *Model) settingsAbout(c ui.C) {
 			ui.Slot(c).Size(design.Icon64, design.Icon64).Draw(drawSinapisMark)
 			ui.Column(c).Fluid().Gap(design.S4).Children(func() {
 				ui.Text(c, "ReimV").FontSize(design.DetailTitleSize).Bold()
-				ui.Text(c, "v0.1.3").FontSize(design.FontSmall).Color(m.palette.Secondary).Mono()
+				ui.Text(c, "v0.1.4").FontSize(design.FontSmall).Color(m.palette.Secondary).Mono()
 			})
 			if !compact && ui.Button(c, m.tr("检查更新")).Outline().Icon(lucide.ExternalLink).Clicked() {
 				c.After(func() { m.openURL(projectReleasesURL) })
