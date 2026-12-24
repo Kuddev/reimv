@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kuddev/reimv/internal/guest"
 	"github.com/Kuddev/reimv/internal/iosbuild"
@@ -205,7 +206,7 @@ func TestKeepScreenAwakeRequiresEffectiveSetting(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer client.Close()
-			err = keepScreenAwake(context.Background(), client)
+			err = keepScreenAwakeWith(context.Background(), client, autoLockOptions{})
 			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
 				t.Fatalf("error = %v, want %q", err, tc.wantError)
 			}
@@ -214,6 +215,113 @@ func TestKeepScreenAwakeRequiresEffectiveSetting(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestKeepScreenAwakePollsAndRetriesUnderSlowGuest(t *testing.T) {
+	t.Run("delayed readback confirms without failing", func(t *testing.T) {
+		reads, scripts := 0, 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var call struct {
+				ID     uint64 `json:"id"`
+				Method string `json:"method"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&call)
+			var result any
+			switch call.Method {
+			case "display.auto_lock":
+				reads++
+				if scripts >= 2 && reads >= 5 {
+					result = autoLockState(2147483647)
+				} else {
+					result = autoLockState(60)
+				}
+			case "script.eval":
+				scripts++
+				result = map[string]any{"ok": true}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": call.ID, "result": result})
+		}))
+		defer server.Close()
+		client, err := guest.New(server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		opts := autoLockOptions{Timeout: 500 * time.Millisecond, PollInterval: 5 * time.Millisecond, RetryInterval: 10 * time.Millisecond}
+		if err := keepScreenAwakeWith(context.Background(), client, opts); err != nil {
+			t.Fatalf("expected delayed Auto-Lock confirmation to succeed, got %v", err)
+		}
+		if reads < 4 || scripts < 2 {
+			t.Fatalf("expected polling and retry: reads=%d scripts=%d", reads, scripts)
+		}
+	})
+
+	t.Run("setup completes even if Auto-Lock stays unconfirmed", func(t *testing.T) {
+		orig := defaultAutoLockOptions
+		defaultAutoLockOptions = autoLockOptions{Timeout: 20 * time.Millisecond, PollInterval: 5 * time.Millisecond, RetryInterval: 10 * time.Millisecond}
+		defer func() { defaultAutoLockOptions = orig }()
+
+		d, _, r, inputs := fixture(t)
+		if err := writeJSON(r.Request.Path, inputs); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.RunStep(context.Background(), r, "engine", nil); err != nil {
+			t.Fatal(err)
+		}
+		work := filepath.Join(d.Root, "preparation", r.Task.ID)
+		var bundle iosbuild.Bundle
+		if err := readJSON(filepath.Join(r.Request.Directory, "sinapis-bundle.json"), &bundle); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeJSON(filepath.Join(work, "install.json"), installReceipt{TaskID: r.Task.ID, ECID: bundle.ECID, GuestFilesVerified: true, BootPrepared: true}); err != nil {
+			t.Fatal(err)
+		}
+		controller := &bootControllerFixture{ready: true}
+		d.Controller = controller
+		if err := d.RunStep(context.Background(), r, "boot", nil); err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			if request.Method == http.MethodPut && request.URL.Path == "/v1/files/content" {
+				_, _ = io.Copy(io.Discard, request.Body)
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"ok":true}`))
+				return
+			}
+			var call struct {
+				ID     uint64 `json:"id"`
+				Method string `json:"method"`
+			}
+			_ = json.NewDecoder(request.Body).Decode(&call)
+			result := map[string]any{}
+			switch call.Method {
+			case "setup.status":
+				result["data_migration_done"] = true
+			case "setup.skip":
+				result["setup_done"] = true
+			case "display.auto_lock":
+				result = autoLockState(60)
+			case "script.eval":
+				result["ok"] = true
+				result["result"] = true
+			case "screen.unlock":
+				result["locked"] = false
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": call.ID, "result": result})
+		}))
+		defer server.Close()
+		controller.record.Endpoint = server.URL
+		if err := d.RunStep(context.Background(), r, "setup", nil); err != nil {
+			t.Fatalf("unconfirmed Auto-Lock should not block setup completion: %v", err)
+		}
+		var boot bootReceipt
+		if err := readJSON(filepath.Join(work, "boot.json"), &boot); err != nil {
+			t.Fatal(err)
+		}
+		if !boot.MigrationDone || !boot.Unlocked || boot.AutoLockNever {
+			t.Fatalf("unexpected boot receipt: %+v", boot)
+		}
+	})
 }
 
 func autoLockState(seconds int) map[string]any {

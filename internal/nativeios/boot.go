@@ -155,10 +155,18 @@ func (d Driver) setup(ctx context.Context, r provision.Record, work string, inpu
 			return err
 		}
 	}
-	if err := keepScreenAwake(ctx, client); err != nil {
-		return fmt.Errorf("configure guest Auto-Lock: %w", err)
+	if !boot.AutoLockNever {
+		if err := keepScreenAwake(ctx, client); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			// Auto-Lock is a convenience setting; do not fail an otherwise completed
+			// migration and setup when profiled lags under TCG.
+			progress("客体自动锁屏未在时限内确认，已跳过并继续完成设置", 0, 0)
+		} else {
+			boot.AutoLockNever = true
+		}
 	}
-	boot.AutoLockNever = true
 	if !boot.WallpaperApplied {
 		if applied, err := ApplyDefaultWallpaper(ctx, client); err == nil && applied {
 			boot.WallpaperApplied = true
@@ -244,10 +252,27 @@ func waitMigration(ctx context.Context, client *guest.Client, trace *migrationTr
 	}
 }
 
+type autoLockOptions struct {
+	Timeout       time.Duration
+	PollInterval  time.Duration
+	RetryInterval time.Duration
+}
+
+var defaultAutoLockOptions = autoLockOptions{
+	Timeout:       120 * time.Second,
+	PollInterval:  3 * time.Second,
+	RetryInterval: 20 * time.Second,
+}
+
 // The pinned guest's display.auto_lock.set can acknowledge a requested value
 // while profiled keeps the old effective setting. Use the same managed setter
-// as Settings and vphone-linux's auto-lock-never.py, then verify the readback.
+// as Settings and vphone-linux's auto-lock-never.py, then poll and retry until
+// the readback reflects the effective value under TCG latency.
 func keepScreenAwake(ctx context.Context, client *guest.Client) error {
+	return keepScreenAwakeWith(ctx, client, defaultAutoLockOptions)
+}
+
+func keepScreenAwakeWith(ctx context.Context, client *guest.Client, opts autoLockOptions) error {
 	read := func() (bool, error) {
 		response, err := client.RPC(ctx, "display.auto_lock", map[string]any{})
 		if err != nil {
@@ -271,25 +296,80 @@ func keepScreenAwake(ctx context.Context, client *guest.Client) error {
 var c = ObjC.use("MCProfileConnection").sharedConnection();
 c.setValue_forSetting_(ObjC.use("NSNumber").numberWithInt_(2147483647), "maxInactivity");
 sleep(2);`
-	response, err := client.RPC(ctx, "script.eval", map[string]any{"source": script, "timeout_ms": 25000})
-	if err != nil {
+	apply := func() error {
+		response, err := client.RPC(ctx, "script.eval", map[string]any{"source": script, "timeout_ms": 25000})
+		if err != nil {
+			return err
+		}
+		var result struct {
+			OK bool `json:"ok"`
+		}
+		if err := json.Unmarshal(response, &result); err != nil {
+			return err
+		}
+		if !result.OK {
+			return errors.New("guest managed Auto-Lock script failed")
+		}
+		return nil
+	}
+	if err := apply(); err != nil {
 		return err
-	}
-	var result struct {
-		OK bool `json:"ok"`
-	}
-	if err := json.Unmarshal(response, &result); err != nil {
-		return err
-	}
-	if !result.OK {
-		return errors.New("guest managed Auto-Lock script failed")
 	}
 	never, err := read()
 	if err != nil {
 		return err
 	}
-	if !never {
+	if never {
+		return nil
+	}
+	if opts.Timeout <= 0 {
 		return errors.New("guest did not confirm effective Auto-Lock Never")
 	}
-	return nil
+	poll := opts.PollInterval
+	if poll <= 0 {
+		poll = time.Second
+	}
+	retry := opts.RetryInterval
+	if retry <= 0 {
+		retry = 20 * time.Second
+	}
+	deadline := time.Now().Add(opts.Timeout)
+	lastApply := time.Now()
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return errors.New("guest did not confirm effective Auto-Lock Never")
+		}
+		wait := poll
+		if wait > remaining {
+			wait = remaining
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		never, err := read()
+		if err != nil {
+			return err
+		}
+		if never {
+			return nil
+		}
+		if time.Since(lastApply) >= retry && time.Until(deadline) > 0 {
+			if err := apply(); err != nil {
+				return err
+			}
+			lastApply = time.Now()
+			never, err := read()
+			if err != nil {
+				return err
+			}
+			if never {
+				return nil
+			}
+		}
+	}
 }
