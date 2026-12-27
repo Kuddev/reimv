@@ -1,8 +1,13 @@
 # F7: shared frame and input contract
 
-The segment name is `reimv-frames-<UUIDv7>-<display>` and its version-1 ABI is
-`engine/include/sinapis_frames.h`. The header is 4096 bytes, followed by three
-BGRA8 buffers. Rows align to 64 bytes. Dimensions are immutable for a mapping;
+The segment name is `reimv-frames-<UUIDv7>-<display>`. The 4096-byte header
+and three-slot lease protocol are shared by both layouts. F7 v1 pads BGRA8
+rows to 64 bytes; F7 v2 uses exactly `width * 4` bytes, only for unscaled
+scanouts whose pitch would otherwise need padding. The client opts in with
+`sinapis-display-packed-bgra: 1` and FastQVM advertises `packed-bgra`
+through QMP. Either side missing that capability selects v1. The binder
+validates the complete file size, version, pitch and slot length before use.
+Dimensions are immutable for a mapping;
 a resolution change creates a new segment. Header integers use little endian.
 The 64-bit sequence and slot/read-state words are naturally aligned atomics.
 
@@ -19,6 +24,12 @@ using its validated pitch. The producer ignores alpha when finding the first
 and last changed rows, normalizes published pixels to opaque BGRA, and skips
 unchanged frames. Console copies finish before releasing the write lease.
 Scaled frames use a reusable full-resolution buffer and a box filter.
+
+On the direct path FastQVM accumulates damage by screen band. Each D3D11
+texture has its own history of missed updates. A bounded ordered cover merges
+bands when the bounding rectangle costs less than separate submissions. This
+still uses GPU readback: it avoids a host staging copy, not a Vulkan/D3D11
+external-memory import. A sequence gap always forces a full CPU repaint.
 
 Subscriptions declare FPS (range 1–240) and scale (1, 1/2, 1/4). The daemon
 fills omitted rates from the VM panel setting (default 60 Hz); lower-level

@@ -140,7 +140,11 @@ func (s *Server) display(stream grpc.BidiStreamingServer[pb.DisplayClientMessage
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	session, err := backend.OpenDisplay(runCtx, uiapi.DisplayRequest{ID: open.Id, Display: open.Display, FPS: open.Fps, Scale: open.Scale})
+	packed := metadata.ValueFromIncomingContext(ctx, packedDisplayHeader)
+	session, err := backend.OpenDisplay(runCtx, uiapi.DisplayRequest{
+		ID: open.Id, Display: open.Display, FPS: open.Fps, Scale: open.Scale,
+		PackedBGRA: len(packed) == 1 && packed[0] == "1",
+	})
 	if err != nil {
 		return status.Error(codes.Unavailable, err.Error())
 	}

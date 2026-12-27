@@ -30,6 +30,12 @@ func TestSharedFrameDescriptorRejectsMalformedMetadata(t *testing.T) {
 	if err := d.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	packed := d
+	packed.ABIVersion = uiapi.FramePackedABI
+	packed.Stride = packed.Width * 4
+	if err := packed.Validate(); err != nil {
+		t.Fatal(err)
+	}
 	for _, mutate := range []func(*uiapi.FrameDescriptor){func(d *uiapi.FrameDescriptor) { d.Path = "relative" }, func(d *uiapi.FrameDescriptor) { d.Generation = 0 }, func(d *uiapi.FrameDescriptor) { d.Sequence = 0 }, func(d *uiapi.FrameDescriptor) { d.Revision = 0 }, func(d *uiapi.FrameDescriptor) { d.Width = 8193 }, func(d *uiapi.FrameDescriptor) { d.Stride = 28 }, func(d *uiapi.FrameDescriptor) { d.Format = 2 }, func(d *uiapi.FrameDescriptor) { d.ABIVersion = 2 }} {
 		bad := d
 		mutate(&bad)

@@ -41,6 +41,7 @@ type NativeDisplay struct {
 	mode, generation, sequence, revision uint64
 	inputMu                              sync.Mutex
 	touch                                nativeTouch
+	packedBGRA                           bool
 	desktop                              bool
 	tablet                               tabletState
 	closing                              bool
@@ -52,6 +53,12 @@ func OpenNativeDisplay(ctx context.Context, endpoint, directory string, display,
 }
 
 func OpenGuestDisplay(ctx context.Context, profile vm.GuestProfileID, endpoint, directory string, display, fps, scale uint32) (*NativeDisplay, error) {
+	return OpenGuestDisplayWithLayout(ctx, profile, endpoint, directory, display, fps, scale, false)
+}
+
+// OpenGuestDisplayWithLayout enables packed slots only on a negotiated,
+// unscaled connection. A v1 peer must always receive 64-byte aligned rows.
+func OpenGuestDisplayWithLayout(ctx context.Context, profile vm.GuestProfileID, endpoint, directory string, display, fps, scale uint32, packedBGRA bool) (*NativeDisplay, error) {
 	if profile != vm.IOSARM64 && (profile != vm.MacOSARM64 || display != 0) {
 		return nil, errors.New("unsupported guest display")
 	}
@@ -82,7 +89,7 @@ func OpenGuestDisplay(ctx context.Context, profile vm.GuestProfileID, endpoint, 
 		return nil, err
 	}
 	sessionCtx, cancel := context.WithCancel(ctx)
-	s := &NativeDisplay{refresh: make(chan struct{}, 1), desktop: profile == vm.MacOSARM64, qmp: qmp, ctx: sessionCtx, cancel: cancel, done: make(chan struct{}), updates: make(chan NativeDisplayUpdate, 1), display: display, fps: fps, scale: scale, directory: directory, endpoint: endpoint, lock: owner}
+	s := &NativeDisplay{packedBGRA: packedBGRA && scale == 1, refresh: make(chan struct{}, 1), desktop: profile == vm.MacOSARM64, qmp: qmp, ctx: sessionCtx, cancel: cancel, done: make(chan struct{}), updates: make(chan NativeDisplayUpdate, 1), display: display, fps: fps, scale: scale, directory: directory, endpoint: endpoint, lock: owner}
 	if err = s.bind(ctx); err != nil {
 		s.retire()
 		qmp.close()
@@ -132,7 +139,10 @@ func (s *NativeDisplay) bind(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		var info struct{ Width, Height uint32 }
+		var info struct {
+			Width, Height uint32
+			PackedBGRA    bool `json:"packed-bgra"`
+		}
 		if err = json.Unmarshal(data, &info); err != nil {
 			return err
 		}
@@ -156,7 +166,11 @@ func (s *NativeDisplay) bind(ctx context.Context) error {
 			return err
 		}
 		path := filepath.Join(dir, "pixels")
-		b, err := framebus.Create(path, width, height)
+		create := framebus.Create
+		if s.packedBGRA && info.PackedBGRA {
+			create = framebus.CreatePacked
+		}
+		b, err := create(path, width, height)
 		if err != nil {
 			os.Remove(dir)
 			return err

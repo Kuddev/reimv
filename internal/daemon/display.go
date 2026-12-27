@@ -97,7 +97,7 @@ func (m *Manager) openActiveDisplay(ctx context.Context, r uiapi.DisplayRequest,
 	if r.FPS == 0 {
 		r.FPS = uint32(engine.DisplayHz(spec.DisplayHz))
 	}
-	native, err := engine.OpenGuestDisplay(sessionCtx, profile, qmp, filepath.Join(spec.Directory, ".sinapis-display"), r.Display, r.FPS, r.Scale)
+	native, err := engine.OpenGuestDisplayWithLayout(sessionCtx, profile, qmp, filepath.Join(spec.Directory, ".sinapis-display"), r.Display, r.FPS, r.Scale, r.PackedBGRA)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -563,7 +563,7 @@ func (s *displaySession) forwardUpdates(source <-chan engine.NativeDisplayUpdate
 				}{
 					pixels: uiapi.Frame{Revision: update.Revision, Width: f.Width, Height: f.Height, Stride: f.Stride, BGRA: f.Pixels},
 					descriptor: uiapi.FrameDescriptor{Path: update.Path, Generation: update.Generation, Sequence: f.Sequence, Revision: update.Revision,
-						Width: uint32(f.Width), Height: uint32(f.Height), Stride: uint32(f.Stride), TimestampNS: f.TimestampNS, ABIVersion: uiapi.FrameABIVersion, Format: uiapi.FrameBGRA8},
+						Width: uint32(f.Width), Height: uint32(f.Height), Stride: uint32(f.Stride), TimestampNS: f.TimestampNS, ABIVersion: f.ABIVersion, Format: uiapi.FrameBGRA8},
 				}
 				lease.frame = uiapi.DisplayFrame{Frame: &lease.pixels, Descriptor: &lease.descriptor, Dirty: f.Dirty, Texture: f.SharedTexture(), Release: f.Release}
 				out.Frame = &lease.frame

@@ -98,7 +98,7 @@ func (p *texturePool) attach(target d3d11Bitmap, frame *uiapi.DisplayFrame, slot
 	d, f := frame.Descriptor, frame.Frame
 	if d == nil || f == nil || d.Sequence == 0 || d.Generation == 0 || d.Path == "" ||
 		d.Revision != f.Revision || d.Width != uint32(f.Width) || d.Height != uint32(f.Height) ||
-		d.Stride != uint32(f.Stride) || d.ABIVersion != uiapi.FrameABIVersion || d.Format != uiapi.FrameBGRA8 ||
+		d.Stride != uint32(f.Stride) || !d.ValidLayout() ||
 		slot < 0 || slot >= len(p.slots) || name == "" {
 		return
 	}

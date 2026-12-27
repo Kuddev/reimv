@@ -20,6 +20,7 @@ import (
 
 // Optional optimization hint. Older daemons keep lazy admission on first input.
 const interactiveDisplayHeader = "sinapis-display-interactive"
+const packedDisplayHeader = "sinapis-display-packed-bgra"
 
 type displaySend struct {
 	ctx    context.Context
@@ -78,6 +79,9 @@ func (c *Client) OpenDisplay(ctx context.Context, request uiapi.DisplayRequest) 
 	// still owns release IDs for pixels retained by the window.
 	wireCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stopOpen := context.AfterFunc(ctx, cancel)
+	if request.PackedBGRA {
+		wireCtx = metadata.AppendToOutgoingContext(wireCtx, packedDisplayHeader, "1")
+	}
 	if request.Interactive {
 		wireCtx = metadata.AppendToOutgoingContext(wireCtx, interactiveDisplayHeader, "1")
 	}
@@ -405,7 +409,7 @@ func (s *remoteDisplay) mapFrame(id uint64, descriptor *uiapi.FrameDescriptor) (
 	if err != nil {
 		return nil, status.Error(codes.DataLoss, "leased display sequence is unavailable")
 	}
-	if uint32(frame.Width) != d.Width || uint32(frame.Height) != d.Height || uint32(frame.Stride) != d.Stride || frame.TimestampNS != d.TimestampNS {
+	if frame.ABIVersion != d.ABIVersion || uint32(frame.Width) != d.Width || uint32(frame.Height) != d.Height || uint32(frame.Stride) != d.Stride || frame.TimestampNS != d.TimestampNS {
 		frame.Release()
 		return nil, status.Error(codes.DataLoss, "shared frame header disagrees with descriptor")
 	}

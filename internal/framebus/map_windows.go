@@ -83,8 +83,12 @@ func mapFrameFile(path string, fd uintptr, size int) (*Buffer, error) {
 		// The sender hashes the exact UTF-8 path passed to display-bind.
 		// Each new binding gets a private, randomly named mapping directory.
 		digest := sha256.Sum256([]byte(path))
+		prefix := "ReimV"
+		if b.version == Version {
+			prefix = "Sinapis" // original F7 resource namespace
+		}
 		for i := range b.textures {
-			b.textures[i] = SharedTexture{Name: fmt.Sprintf(`Local\Sinapis.F7.%x.%d`, digest, i), Slot: i}
+			b.textures[i] = SharedTexture{Name: fmt.Sprintf(`Local\%s.F7.%x.%d`, prefix, digest, i), Slot: i}
 		}
 	}
 	return b, err

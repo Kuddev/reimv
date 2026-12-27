@@ -1,4 +1,4 @@
-// Package framebus reads the version-1 triple-buffer shared frame transport.
+// Package framebus reads aligned (v1) and packed (v2) triple-buffer mappings.
 package framebus
 
 import (
@@ -16,6 +16,7 @@ import (
 
 const HeaderBytes = 4096
 const Version = 1
+const PackedVersion = 2
 const BGRA8 = 1
 const magic uint64 = 0x31304d5246504e53
 const writing uint32 = 1 << 31
@@ -29,6 +30,7 @@ type Buffer struct {
 	textures              [3]SharedTexture
 	data                  []byte
 	width, height, stride int
+	version               uint32
 	slotBytes             int
 	unmap                 func() error
 	closed                atomic.Bool
@@ -40,6 +42,7 @@ type Buffer struct {
 type Frame struct {
 	Sequence, TimestampNS uint64
 	Width, Height, Stride int
+	ABIVersion            uint32
 	Dirty                 []Rect
 	firstDirty            [1]Rect
 	Pixels                []byte
@@ -66,10 +69,26 @@ func OutputSize(width, height, scale uint32) (int, int, error) {
 }
 
 func Layout(width, height int) (int, int, error) {
+	return layout(width, height, Version)
+}
+
+// v2 has the same header and lease protocol. Only the row pitch changes.
+// For an already aligned scanout use v1, avoiding two encodings of one size.
+func layout(width, height int, version uint32) (int, int, error) {
 	if width < 1 || height < 1 || width > 8192 || height > 8192 {
 		return 0, 0, errors.New("invalid frame dimensions")
 	}
-	stride := (width*4 + 63) &^ 63
+	stride := width * 4
+	switch version {
+	case Version:
+		stride = (stride + 63) &^ 63
+	case PackedVersion:
+		if stride%64 == 0 {
+			return 0, 0, errors.New("aligned frames require ABI v1")
+		}
+	default:
+		return 0, 0, errors.New("unsupported frame ABI")
+	}
 	return stride, HeaderBytes + 3*stride*height, nil
 }
 func Initialize(data []byte, width, height int) error {
@@ -80,13 +99,13 @@ func Initialize(data []byte, width, height int) error {
 	if len(data) != size {
 		return errors.New("frame mapping has wrong length")
 	}
-	initializeHeader(data, width, height, stride)
+	initializeHeader(data, width, height, stride, Version)
 	return nil
 }
-func initializeHeader(data []byte, width, height, stride int) {
+func initializeHeader(data []byte, width, height, stride int, version uint32) {
 	clear(data[:HeaderBytes])
 	binary.LittleEndian.PutUint64(data, magic)
-	binary.LittleEndian.PutUint32(data[8:], Version)
+	binary.LittleEndian.PutUint32(data[8:], version)
 	binary.LittleEndian.PutUint32(data[12:], HeaderBytes)
 	for offset, value := range map[int]uint32{32: uint32(width), 36: uint32(height), 40: uint32(stride), 44: BGRA8} {
 		binary.LittleEndian.PutUint32(data[offset:], value)
@@ -97,18 +116,19 @@ func attach(data []byte, unmap func() error) (*Buffer, error) {
 	if len(data) < HeaderBytes || uintptr(unsafe.Pointer(&data[0]))%8 != 0 {
 		return nil, errors.New("unaligned or short frame mapping")
 	}
-	if binary.LittleEndian.Uint64(data) != magic || binary.LittleEndian.Uint32(data[8:]) != Version || binary.LittleEndian.Uint32(data[12:]) != HeaderBytes || binary.LittleEndian.Uint32(data[44:]) != BGRA8 {
+	version := binary.LittleEndian.Uint32(data[8:])
+	if binary.LittleEndian.Uint64(data) != magic || binary.LittleEndian.Uint32(data[12:]) != HeaderBytes || binary.LittleEndian.Uint32(data[44:]) != BGRA8 {
 		return nil, errors.New("unsupported frame header")
 	}
 	width, height := int(binary.LittleEndian.Uint32(data[32:])), int(binary.LittleEndian.Uint32(data[36:]))
-	stride, size, err := Layout(width, height)
+	stride, size, err := layout(width, height, version)
 	if err != nil {
 		return nil, err
 	}
 	if len(data) != size || binary.LittleEndian.Uint32(data[40:]) != uint32(stride) || binary.LittleEndian.Uint64(data[48:]) != uint64(stride*height) {
 		return nil, errors.New("inconsistent frame size/stride")
 	}
-	return &Buffer{data: data, width: width, height: height, stride: stride, slotBytes: stride * height, unmap: unmap}, nil
+	return &Buffer{data: data, version: version, width: width, height: height, stride: stride, slotBytes: stride * height, unmap: unmap}, nil
 }
 func (b *Buffer) u32(offset int) *uint32 { return (*uint32)(unsafe.Pointer(&b.data[offset])) }
 func (b *Buffer) u64(offset int) *uint64 { return (*uint64)(unsafe.Pointer(&b.data[offset])) }
@@ -173,7 +193,7 @@ func (b *Buffer) leaseSlot(slot int, seq uint64, consecutive bool) (*Frame, erro
 		atomic.AddUint32(b.u32(offset), ^uint32(0))
 		return nil, errors.New("too many dirty rectangles")
 	}
-	frame := &Frame{Sequence: seq, TimestampNS: binary.LittleEndian.Uint64(b.data[offset+16:]), Width: b.width, Height: b.height, Stride: b.stride, buffer: b, slot: slot}
+	frame := &Frame{ABIVersion: b.version, Sequence: seq, TimestampNS: binary.LittleEndian.Uint64(b.data[offset+16:]), Width: b.width, Height: b.height, Stride: b.stride, buffer: b, slot: slot}
 	// F7 v1 reserved2 is tagged only after a successful GPU upload.
 	frame.hasTexture = binary.LittleEndian.Uint32(b.data[offset+28:]) == 0x31443344 // D3D1
 	// Validate even discarded rectangles without allocating a list for a gap.

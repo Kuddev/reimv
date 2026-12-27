@@ -14,12 +14,14 @@ import (
 
 	agentv1 "github.com/Kuddev/reimv/api/sinapis/agent/v1"
 	"github.com/Kuddev/reimv/internal/framebus"
+	"github.com/Kuddev/reimv/internal/vm"
 )
 
 type displayFixture struct {
 	mu             sync.Mutex
 	encoder        *json.Encoder
 	width, height  int
+	packed         bool
 	inputs         [][]qmpInput
 	binds, unbinds int
 	connected      chan struct{}
@@ -61,6 +63,9 @@ func newDisplayFixture(t *testing.T) *displayFixture {
 			switch request.Execute {
 			case "x-sinapis-display-info":
 				result = map[string]any{"width": f.width, "height": f.height}
+				if f.packed {
+					result["packed-bgra"] = true
+				}
 			case "x-sinapis-display-bind":
 				var bind struct {
 					Path  string
@@ -101,7 +106,14 @@ func publishFixtureFrame(path string, width, height int, value byte) error {
 		return err
 	}
 	defer f.Close()
-	stride, _, _ := framebus.Layout(width, height)
+	var header [48]byte
+	if _, err := f.ReadAt(header[:], 0); err != nil {
+		return err
+	}
+	stride := int(binary.LittleEndian.Uint32(header[40:]))
+	if stride < width*4 || stride > width*4+63 {
+		return fmt.Errorf("bad fixture pitch %d", stride)
+	}
 	pixels := make([]byte, stride*height)
 	for i := range pixels {
 		pixels[i] = value
@@ -133,6 +145,47 @@ func receiveNativeFrame(t *testing.T, s *NativeDisplay) NativeDisplayUpdate {
 		t.Fatal("frame missing")
 	}
 	return NativeDisplayUpdate{}
+}
+
+func TestPackedDisplayNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		engine, consumer bool
+		scale, abi       uint32
+		pitch            int
+	}{
+		{"both", true, true, 1, 2, 28},
+		{"old-engine", false, true, 1, 1, 64},
+		{"old-client", true, false, 1, 1, 64},
+		{"scaled", true, true, 2, 1, 64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDisplayFixture(t)
+			f.mu.Lock()
+			f.packed = tc.engine
+			f.mu.Unlock()
+			s, err := OpenGuestDisplayWithLayout(t.Context(), vm.IOSARM64, f.endpoint, t.TempDir(), 0, 60, tc.scale, tc.consumer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			update := receiveNativeFrame(t, s)
+			defer update.Frame.Release()
+			peer, err := framebus.Open(update.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			lease, err := peer.AcquireSequence(update.Frame.Sequence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lease.Release()
+			if lease.ABIVersion != tc.abi || lease.Stride != tc.pitch || len(lease.Pixels) != tc.pitch*lease.Height || lease.Pixels[len(lease.Pixels)-1] != 1 {
+				t.Fatalf("ABI=%d pitch=%d bytes=%d", lease.ABIVersion, lease.Stride, len(lease.Pixels))
+			}
+		})
+	}
 }
 
 func TestNativeDisplayRebindKeepsOldFrameAndReleasesTouch(t *testing.T) {

@@ -167,7 +167,7 @@ func (s *displayStream) sendInputs(ctx context.Context, session uiapi.DisplaySes
 // The window cancels the previous stream before starting another. Keep a
 // per-device token until Close acknowledges the native producer's unbind.
 func (v *deviceView) newDisplayStream(ctx context.Context, backend uiapi.DisplayBackend, id string, fps uint32, wake func()) *displayStream {
-	return v.openStream(ctx, backend, uiapi.DisplayRequest{ID: id, FPS: fps, Scale: 1, Interactive: true}, wake)
+	return v.openStream(ctx, backend, uiapi.DisplayRequest{ID: id, FPS: fps, Scale: 1, Interactive: true, PackedBGRA: true}, wake)
 }
 
 func (v *deviceView) openStream(ctx context.Context, backend uiapi.DisplayBackend, req uiapi.DisplayRequest, wake func()) *displayStream {

@@ -5,7 +5,19 @@ import "os"
 // Create initializes only the header on the Go heap. Pixel storage belongs to
 // the shared file mapping and is committed by the native producer as needed.
 func Create(path string, width, height int) (*Buffer, error) {
-	stride, size, err := Layout(width, height)
+	return create(path, width, height, Version)
+}
+
+// CreatePacked is only used after both producer and reader advertise v2.
+func CreatePacked(path string, width, height int) (*Buffer, error) {
+	if width%16 == 0 {
+		return Create(path, width, height)
+	}
+	return create(path, width, height, PackedVersion)
+}
+
+func create(path string, width, height int, version uint32) (*Buffer, error) {
+	stride, size, err := layout(width, height, version)
 	if err != nil {
 		return nil, err
 	}
@@ -16,7 +28,7 @@ func Create(path string, width, height int) (*Buffer, error) {
 	var b *Buffer
 	if err = f.Truncate(int64(size)); err == nil {
 		var header [HeaderBytes]byte
-		initializeHeader(header[:], width, height, stride)
+		initializeHeader(header[:], width, height, stride, version)
 		_, err = f.WriteAt(header[:], 0)
 	}
 	if err == nil {

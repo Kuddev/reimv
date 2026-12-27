@@ -72,6 +72,8 @@ type DisplayRequest struct {
 	Scale   uint32 // 1, 2 or 4: the full frame, half size or quarter size
 	// Interactive requests early input preparation. It never grants input rights.
 	Interactive bool
+	// PackedBGRA opts into unpadded rows when supported by the native engine.
+	PackedBGRA bool
 }
 
 // DisplayFrame retains a frame-bus lease. Frame and its pixels stay immutable
@@ -103,7 +105,8 @@ type FrameDescriptor struct {
 }
 
 const (
-	FrameABIVersion      uint32 = 1
+	FrameABIVersion      uint32 = framebus.Version
+	FramePackedABI       uint32 = framebus.PackedVersion
 	FrameBGRA8           uint32 = 1
 	DisplayMaxInFlight          = 2
 	DisplayMaxInputBatch        = 256

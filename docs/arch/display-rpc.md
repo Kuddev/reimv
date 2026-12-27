@@ -53,9 +53,9 @@ Close 和 Release 在 Send 期间仍可处理。队列溢出关闭输入会话�
 | Generation | 文件/显示模式切换时递增；同一代路径和尺寸固定 |
 | Sequence | 文件内精确槽序号；同一代递增 |
 | Revision | 会话内跨代递增，供 UI 判定画面变化 |
-| Width / Height / Stride | 1–8192 像素，BGRA8，stride 按 64 字节对齐 |
+| Width / Height / Stride | 1–8192 像素，BGRA8，v1 行跨度按 64 字节对齐；协商后的 v2 为不带填充的 width × 4 |
 | TimestampNS | 与精确槽头部一致 |
-| ABIVersion / Format | 当前固定 1 / BGRA8=1 |
+| ABIVersion / Format | 1（对齐）或 2（紧凑行），均为 BGRA8=1；未协商时固定用 1 |
 
 原生 daemon 适配器将 `NativeDisplayUpdate.Path/Generation/Revision` 和
 `framebus.Frame.Sequence/Width/Height/Stride/TimestampNS` 写入描述符，
@@ -71,7 +71,7 @@ if f := update.Frame; f != nil {
             Sequence: f.Sequence, Revision: update.Revision,
             Width: uint32(f.Width), Height: uint32(f.Height), Stride: uint32(f.Stride),
             TimestampNS: f.TimestampNS,
-            ABIVersion: uiapi.FrameABIVersion, Format: uiapi.FrameBGRA8,
+            ABIVersion: f.ABIVersion, Format: uiapi.FrameBGRA8,
         },
         Release: f.Release,
     }}
@@ -99,7 +99,7 @@ OpenDisplay 的 context 取消走同一关闭流程；客户端最多等待 5 �
 
 | 命令或事件 | 字段与行为 |
 | --- | --- |
-| x-sinapis-display-info | 请求 display；返回 width、height |
+| x-sinapis-display-info | 请求 display；返回 width、height；支持紧凑行布局时还会返回 packed-bgra |
 | x-sinapis-display-bind | 请求 display、path、fps、scale；绑定 Go 已创建并初始化的 F7 文件 |
 | x-sinapis-display-unbind | 请求 display；取消生产者订阅 |
 | SINAPIS_DISPLAY_MODE | display、width、height；创建新文件并递增 Generation，保留被租约固定的旧文件 |
