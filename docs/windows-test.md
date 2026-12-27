@@ -21,7 +21,7 @@ Windows 启动器、后台服务、FastQVM 和渲染器均运行在本机。控�
 在 PowerShell 中核对 ZIP 与随包 SHA-256 清单，再运行环境检查：
 
 ```powershell
-Get-FileHash .\reimv-0.1.5-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\reimv-0.1.6-windows-amd64.zip -Algorithm SHA256
 Set-Location D:\Apps\ReimV
 $env:SINAPIS_DATA_DIR = 'D:\ReimVData'
 .\reimvctl.exe doctor
@@ -40,6 +40,7 @@ $env:SINAPIS_DATA_DIR = 'D:\ReimVData'
 - **第 5 步，`native firmware patch: exit status 5`**：点「重试」。启动器会复核托管工具及 DLL，遇到退出码 5 或访问被拒时，会从本地原件重新合并后再试一次。退出码本身不能确定原因。若再次失败，请核对数据目录可写、固件工具及同目录 DLL 完整，并查看 Windows 安全中心的保护历史记录。反馈时请提供任务日志末尾的具体错误，不要上传凭据或固件。
 - **第 7 步，等待 SSH 恢复树、CFW 文件清单和凭据**：对内置 iPhone 16（iOS 26.6.2 / 23G90）任务点「继续」，让启动器在本机准备输入。首次准备需要联网获取缺少的开源组件。已手动绑定的输入不会被替换。
 - **第 7 步，`prepared CFW payload is missing /mnt1/sbin/launchd`**：点「重试」。新版可从旧版保存的代理清单继续，复核来源后生成完整清单。无需重新恢复已完成的系统。大文件校验和安装可能耗时数分钟。
+- **第 7 步，非 ASCII / 中文数据目录或大文件 SFTP 中断**：v0.1.6 起 Windows 引擎与伴生盘命令自动在 `cmd.Dir` 下传递纯 ASCII 相对文件名，固件收据改用路径无关摘要；对 APFS Sealed 系统卷自动跳过离线直写并走 SSH ramdisk SFTP 流水线，支持大文件 `.partial` 断点续传与同 ramdisk 会话内断连自动重连。若使用 `sinapis-restore-core.exe` 且系统非 Unicode 代码页无法映射目录字符且卷禁用了 8.3 短路径，请改用纯 ASCII 数据目录或 NTFS junction。
 
 <a id="renderer-update"></a>
 
