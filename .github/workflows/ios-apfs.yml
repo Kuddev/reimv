@@ -31,7 +31,24 @@ jobs:
         env:
           MSYS_CROSS_PREFIX: ${{ runner.temp }}/msys-cross
           BINUTILS_PREFIX: ${{ runner.temp }}/lkl-binutils
-        run: sh "$RUNNER_TEMP/apfs/lkl/tools/lkl/scripts/win64-toolchain.sh"
+        run: |
+          toolchain="$RUNNER_TEMP/apfs/lkl/tools/lkl/scripts/win64-toolchain.sh"
+          # MSYS2 split these files out of gcc-libs in GCC 16.2.0-9.
+          # The pinned cross GCC still ships them. Limit the exception to
+          # those six paths inside the job's disposable MSYS prefix.
+          python3 - "$toolchain" <<'PY'
+          from pathlib import Path
+          import sys
+          script = Path(sys.argv[1])
+          text = script.read_text()
+          install = '"$prefix/bin/msys-pacman" -Sy --noconfirm --needed'
+          if text.count(install) != 1:
+              raise SystemExit('Review the updated LKL toolchain installer')
+          shared = [f'mingw64/lib/lib{lib}.{ext}' for lib in ('atomic', 'quadmath') for ext in ('a', 'dll.a')]
+          shared += ['mingw64/lib/libatomic_asneeded.a', 'mingw64/share/info/libquadmath.info.gz']
+          script.write_text(text.replace(install, install + ' --overwrite ' + ','.join(shared)))
+          PY
+          sh "$toolchain"
       - name: Build APFS worker for Windows
         run: python3 engine/apfs/build.py --work "$RUNNER_TEMP/apfs" --target windows
       - uses: actions/upload-artifact@v4
