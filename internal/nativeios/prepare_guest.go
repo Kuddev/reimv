@@ -42,7 +42,7 @@ type guestPreparationRecord struct {
 }
 
 // PrepareGuest completes an extracted, signed CFW payload with the restored
-// device tree and three boot services. It publishes a new manifest beside the
+// device tree and boot services. It publishes a new manifest beside the
 // base manifest so large Cryptex files keep their existing relative paths.
 func PrepareGuest(ctx context.Context, o GuestPreparationOptions, emit func(iosbuild.FirmwareProgress)) (GuestPreparationResult, error) {
 	var result GuestPreparationResult
@@ -107,21 +107,33 @@ func PrepareGuest(ctx context.Context, o GuestPreparationOptions, emit func(iosb
 	if err != nil || len(preboot) != 1 {
 		return result, errors.New("guest originals must contain exactly one restored Preboot devicetree.img4")
 	}
-	patches := []struct {
+	type guestPatch struct {
 		component, original, output string
 		mode                        uint32
-	}{
+	}
+	patches := []guestPatch{
 		{"preboot", preboot[0], "devicetree.img4", 0644},
 		{"seputil", "mnt1/usr/libexec/seputil", "seputil", 0755},
 		{"launchd-cache-loader", "mnt1/usr/libexec/launchd_cache_loader", "launchd_cache_loader", 0755},
 		{"mobileactivationd", "mnt1/usr/libexec/mobileactivationd", "mobileactivationd", 0755},
 	}
+	// Legacy hand-built manifests already contain launchd. Generated ones
+	// (including v0.1.4's saved 04-agent.json) contain only launchd.plist.
+	const launchd = "mnt1/sbin/launchd"
+	hasLaunchd := false
 	for _, file := range payload.Files {
+		hasLaunchd = hasLaunchd || file.Target == "/"+launchd
 		for _, patch := range patches {
 			if file.Target == "/"+patch.original || strings.HasPrefix(file.Target, "/mnt6/") {
 				return result, fmt.Errorf("base payload already contains a guest preparation target: %s", file.Target)
 			}
 		}
+	}
+	if !hasLaunchd {
+		if _, err := originals.Lstat(filepath.FromSlash(launchd)); err != nil {
+			return result, fmt.Errorf("prepared CFW payload is missing /%s and its captured original is unavailable: %w", launchd, err)
+		}
+		patches = append(patches, guestPatch{"launchd", launchd, "launchd", 0755})
 	}
 	planned := payload
 	planned.Files = append([]iosbuild.GuestFile(nil), payload.Files...)

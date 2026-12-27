@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -300,6 +301,73 @@ func TestRestoreSpaceSplitVolumes(t *testing.T) {
 	}
 	if err := d.checkSpace(r, p); err != nil || got[d.Root] != 5 || got[r.Request.Directory] != 20 {
 		t.Fatalf("split volume requirements: %v, err=%v", got, err)
+	}
+}
+
+// Invoked via TestMain so the fixture exercises real process exit codes,
+// output pipes and the production command line, including on Windows.
+func firmwareFixtureProcess(mode string) int {
+	const name = "iPhone_Restore/Firmware/all_flash/DeviceTree.vphone600ap.guest.im4p"
+	data, err := os.ReadFile(name)
+	if err != nil || len(data) == 0 || string(data) == "partial" {
+		return 6
+	}
+	marker := filepath.Join("..", "fixture-attempts")
+	attempts, _ := os.ReadFile(marker)
+	if os.WriteFile(marker, append(attempts, 'x'), 0600) != nil {
+		return 7
+	}
+	if mode == "recover" && len(attempts) == 1 {
+		if os.WriteFile("patch-records.json", []byte("[]"), 0600) != nil {
+			return 8
+		}
+		return 0
+	}
+	if os.WriteFile(name, []byte("partial"), 0600) != nil {
+		return 9
+	}
+	fmt.Fprintln(os.Stdout, "component progress")
+	fmt.Fprint(os.Stderr, "synthetic file error")
+	return 5
+}
+
+func TestFirmwareExitFivePreservesDiagnosticsAndRemergesBeforeRetry(t *testing.T) {
+	for _, mode := range []string{"recover", "persistent"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("REIMV_TEST_FIRMWARE", mode)
+			d, tasks, r, p := fixture(t)
+			d.Patch = nil
+			self, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.FirmwareHelper = self
+			if err := writeJSON(r.Request.Path, p); err != nil {
+				t.Fatal(err)
+			}
+			result, err := tasks.Run(t.Context(), r.Task.ID, d, nil)
+			work := filepath.Join(d.Root, "preparation", r.Task.ID)
+			attempts := readBindingFile(t, filepath.Join(work, "fixture-attempts"))
+			want := 1
+			if runtime.GOOS == "windows" {
+				want = 2
+			}
+			if len(attempts) != want {
+				t.Fatalf("unexpected attempt count: %d, %v", len(attempts), err)
+			}
+			if mode == "recover" && runtime.GOOS == "windows" {
+				if !errors.Is(err, provision.ErrWaiting) || result.Task.Steps[4].State != "completed" {
+					t.Fatalf("retry failed: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "exit status 5: synthetic file error") || result.Task.Steps[4].State != "failed" {
+				t.Fatalf("lost helper error: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(work, "firmware")); !os.IsNotExist(err) {
+				t.Fatal("failed attempt published firmware")
+			}
+		})
 	}
 }
 

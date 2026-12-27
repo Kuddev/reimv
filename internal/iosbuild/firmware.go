@@ -117,6 +117,15 @@ func runFirmwareProcess(ctx context.Context, command func(context.Context) (*exe
 	stdout.flush()
 	stderr.flush()
 	if err != nil {
+		// Progress is transient. Keep the final helper diagnostic in the
+		// task error even when there is no listener or no trailing newline.
+		detail := stderr.last
+		if detail == "" {
+			detail = stdout.last
+		}
+		if detail != "" {
+			return fmt.Errorf("native firmware patch: %w: %s", err, detail)
+		}
 		return fmt.Errorf("native firmware patch: %w", err)
 	}
 	return nil
@@ -125,6 +134,7 @@ func runFirmwareProcess(ctx context.Context, command func(context.Context) (*exe
 type firmwareOutput struct {
 	mu     sync.Mutex
 	line   []byte
+	last   string
 	err    error
 	emit   func(FirmwareProgress)
 	cancel context.CancelFunc
@@ -161,8 +171,14 @@ func (w *firmwareOutput) Write(p []byte) (int, error) {
 }
 
 func (w *firmwareOutput) flush() {
-	if len(w.line) > 0 && w.emit != nil {
-		w.emit(FirmwareProgress{Log: strings.TrimSuffix(string(w.line), "\r")})
+	if len(w.line) > 0 {
+		line := strings.TrimSuffix(string(w.line), "\r")
+		if text := strings.TrimSpace(line); text != "" {
+			w.last = fmt.Sprintf("%.512s", text)
+		}
+		if w.emit != nil {
+			w.emit(FirmwareProgress{Log: line})
+		}
 	}
 	w.line = w.line[:0]
 }

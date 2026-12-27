@@ -15,6 +15,9 @@ import (
 
 func TestRestoreRunsAfterPatchAndResumesWithoutErasingSuccess(t *testing.T) {
 	d, tasks, r, inputs := fixture(t)
+	// This fixture has a synthetic restore image, not a bootable ramdisk.
+	// Stop at the manual install boundary without fetching real host tools.
+	d.DisableAutoInstall = true
 	inputs.RestoreHelper = inputs.FirmwareHelper
 	if err := writeJSON(r.Request.Path, inputs); err != nil {
 		t.Fatal(err)

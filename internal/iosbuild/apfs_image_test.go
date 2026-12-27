@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -108,6 +109,44 @@ func openAPFSTest(t *testing.T, mode string) *APFSImage {
 	}
 	t.Cleanup(s.Abort)
 	return s
+}
+
+func TestAPFSStreamDeadlineTracksProgress(t *testing.T) {
+	for _, pause := range []time.Duration{2 * time.Minute, 6 * time.Minute} {
+		t.Run(pause.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// A three-chunk response. A slow SFTP consumer can take more
+				// than five minutes without ever blocking for five minutes.
+				var reply [15]byte
+				binary.LittleEndian.PutUint64(reply[4:], 3)
+				worker, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				s := &APFSImage{
+					in: struct {
+						io.Writer
+						io.Closer
+					}{io.Discard, nil},
+					out: io.NopCloser(bytes.NewReader(reply[:])), cancel: cancel,
+				}
+				err := s.streamFile(t.Context(), "/large", 3, func(r io.Reader) error {
+					for range 3 {
+						time.Sleep(pause)
+						if _, err := io.CopyN(io.Discard, r, 1); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+				if pause < 5*time.Minute {
+					if err != nil || worker.Err() != nil {
+						t.Fatal("active stream timed out", err)
+					}
+				} else if !errors.Is(err, context.DeadlineExceeded) || worker.Err() == nil {
+					t.Fatal("idle stream was not stopped", err)
+				}
+			})
+		})
+	}
 }
 
 func TestAPFSStreamRequiresExactConsumption(t *testing.T) {

@@ -68,14 +68,26 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 	}
 	saveState := func() error { return writeJSON(statePath, state) }
 
-	// Stage 0: Ensure all open-source native host helpers (no WSL required).
+	// A completed agent manifest already includes the Cryptex and graphics
+	// entries. In particular, retries of v0.1.4 must not require the original
+	// downloads or deleted intermediate images. Final admission rechecks all
+	// referenced sources and the independent recovery tree before binding.
+	needFinal := !autoFinalReady(state.FinalManifest)
+	needAgent := needFinal && !autoFileValid(state.AgentManifest)
+	needGraphics := needAgent && !autoFileValid(state.GraphicsManifest)
+	needSystem := needGraphics && !autoFileValid(state.SystemManifest)
+	needSSH := !autoSSHReady(state)
 	progress("正在检查原生宿主准备工具（无需 WSL）", 0, 0)
-	tools, err := d.ensureGuestTools(ctx, inputs, progress)
-	if err != nil {
-		if strings.Contains(err.Error(), "当前平台尚无内置的") {
-			return inputs, waiting("%s；也可通过 task attach-install 手动绑定", err.Error())
+	tools := nativecomponents.GuestTools{APFSHelper: inputs.APFSHelper, FirmwareHelper: inputs.FirmwareHelper}
+	if needGraphics || !isRegularNonEmpty(tools.APFSHelper) || ((needFinal || needSSH) && !isRegularNonEmpty(tools.FirmwareHelper)) {
+		var err error
+		tools, err = d.ensureGuestTools(ctx, inputs, progress)
+		if err != nil {
+			if strings.Contains(err.Error(), "当前平台尚无内置的") {
+				return inputs, waiting("%s；也可通过 task attach-install 手动绑定", err.Error())
+			}
+			return inputs, err
 		}
-		return inputs, err
 	}
 	inputsPath := filepath.Join(work, "inputs.json")
 	backupPath := filepath.Join(work, "inputs.before-guest-install.json")
@@ -87,11 +99,11 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 		}
 		original, err := readSmall(inputsPath, 1<<20)
 		if err != nil {
-			return nil
+			return err
 		}
 		return backupInstallInputs(backupPath, original)
 	}
-	if inputs.APFSHelper == "" {
+	if inputs.APFSHelper != tools.APFSHelper {
 		if err := backupOnce(); err != nil {
 			return inputs, err
 		}
@@ -102,19 +114,23 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 	}
 
 	// Stage 1: Fetch verified open-source upstream archives (VPhone 2.17.1 + ssh.tar.gz).
-	progress("正在检查上游开源客体资源包（VPhone 2.17.1 与 SSH 工具）", 0, 0)
-	vphoneZip, err := d.ensureVPhoneArchive(ctx, progress)
-	if err != nil {
-		return inputs, err
-	}
-	sshTarGz, err := d.ensureSSHTarArchive(ctx, progress)
-	if err != nil {
-		return inputs, err
+	var vphoneZip string
+	if needAgent {
+		progress("正在检查上游开源客体资源包（VPhone 2.17.1）", 0, 0)
+		var err error
+		vphoneZip, err = d.ensureVPhoneArchive(ctx, progress)
+		if err != nil {
+			return inputs, err
+		}
 	}
 
 	// Stage 2: Build independent SSH recovery restore tree natively via sinapis-apfs + sinapis-firmware.
 	stockRestoreDir := filepath.Join(work, "firmware", "iPhone_Restore")
-	if !autoSSHReady(state) {
+	if needSSH {
+		sshTarGz, err := d.ensureSSHTarArchive(ctx, progress)
+		if err != nil {
+			return inputs, err
+		}
 		sshOutDir := filepath.Join(autoDir, "ssh-restore")
 		_ = os.RemoveAll(sshOutDir)
 		hostKeyOut := filepath.Join(autoDir, "ramdisk_host_key.pub")
@@ -144,7 +160,7 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 	}
 
 	// Stage 3: Capture stock System & Preboot originals from the restored Disk.img (read-only).
-	if !autoOriginalsReady(state.OriginalsDir) {
+	if needFinal && !autoOriginalsReady(state.OriginalsDir) {
 		progress("正在从已恢复磁盘只读提取系统与 Preboot 原件", 0, 0)
 		captured, err := CaptureGuestOriginals(ctx, bundle.Directory, autoDir, tools.APFSHelper)
 		if err != nil {
@@ -162,18 +178,20 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 	if err := os.MkdirAll(payloadDir, 0700); err != nil {
 		return inputs, err
 	}
-	if !autoFinalReady(state.FinalManifest) {
-		if err := d.ensureCryptexImages(ctx, work, autoDir, tools.IPSW, &state, saveState, progress); err != nil {
-			return inputs, err
+	if needFinal {
+		if needSystem {
+			if err := d.ensureCryptexImages(ctx, work, autoDir, tools.IPSW, &state, saveState, progress); err != nil {
+				return inputs, err
+			}
 		}
-		if !autoFileValid(state.GraphicsManifest) && !autoFileValid(state.AgentManifest) {
+		if needGraphics {
 			if err := d.ensureCloudOSImage(ctx, work, autoDir, tools.IPSW, &state, saveState, progress); err != nil {
 				return inputs, err
 			}
 		}
 
 		// Stage 5: Compose bulk CFW manifest (AppOS -> SystemOS -> Graphics -> Agent -> Guest patches).
-		if !autoFileValid(state.AppManifest) {
+		if needSystem && !autoFileValid(state.AppManifest) {
 			progress("正在流式索引 Cryptex AppOS", 0, 0)
 			out := filepath.Join(payloadDir, "01-app.json")
 			_ = os.Remove(out)
@@ -194,7 +212,7 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 			}
 		}
 
-		if !autoFileValid(state.SystemManifest) {
+		if needSystem {
 			progress("正在流式索引 Cryptex SystemOS", 0, 0)
 			out := filepath.Join(payloadDir, "02-system.json")
 			_ = os.Remove(out)
@@ -216,7 +234,7 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 			}
 		}
 
-		if !autoFileValid(state.GraphicsManifest) {
+		if needGraphics {
 			progress("正在提取并本地签名半虚拟化图形驱动", 0, 0)
 			res, err := StageGraphics(ctx, GraphicsOptions{
 				Image:        state.CloudOSImage,
@@ -239,7 +257,7 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 			}
 		}
 
-		if !autoFileValid(state.AgentManifest) {
+		if needAgent {
 			progress("正在组装客体代理（vphoned）与音频驱动", 0, 0)
 			out := filepath.Join(payloadDir, "04-agent.json")
 			_ = os.Remove(out)
@@ -261,7 +279,7 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 			}
 		}
 
-		progress("正在修补 Preboot DeviceTree 与客体启动服务", 0, 0)
+		progress("正在校验安装文件并准备 Preboot、launchd 与客体启动服务", 0, 0)
 		donor := filepath.Join(stockRestoreDir, "Firmware", "all_flash", "DeviceTree.d47ap.im4p")
 		finalOut := filepath.Join(payloadDir, "payload.json")
 		_ = os.Remove(finalOut)
@@ -452,7 +470,7 @@ func (d Driver) ensureCryptexImages(ctx context.Context, work, autoDir, ipswPath
 	if needSystem && verifyPinnedFile(ctx, restoreAEA, pins.SystemOS.Bytes, pins.SystemOS.SHA256) {
 		systemAEA = restoreAEA
 	}
-	if (needApp || (needSystem && systemAEA == "")) {
+	if needApp || (needSystem && systemAEA == "") {
 		ipswArchive := filepath.Join(work, "downloads", "iphone.ipsw")
 		extractDir := filepath.Join(autoDir, "cryptex-src")
 		if isRegularNonEmpty(ipswArchive) {
@@ -756,7 +774,8 @@ func autoSSHReady(s autoInstallState) bool {
 }
 
 func autoOriginalsReady(dir string) bool {
-	return dir != "" && isRegularNonEmpty(filepath.Join(dir, "capture.json"))
+	return dir != "" && isRegularNonEmpty(filepath.Join(dir, "capture.json")) &&
+		isRegularNonEmpty(filepath.Join(dir, "mnt1", "sbin", "launchd"))
 }
 
 func autoFileValid(filename string) bool {

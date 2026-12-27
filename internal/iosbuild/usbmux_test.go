@@ -517,7 +517,11 @@ func TestUSBMuxAcknowledgementsAcrossSequenceWrap(t *testing.T) {
 	end := start + 100
 	usb.input <- muxTCP(22, c.local, 1, start+40, 0x10, []byte("old"))
 	usb.input <- muxTCP(22, c.local, 4, end, 0x10, []byte("new"))
-	usb.input <- muxTCP(22, c.local, 7, start+40, 0x10, []byte("dup"))
+	stale := muxTCP(22, c.local, 7, start+40, 0x10, []byte("dup"))
+	// The older ACK was sent while the guest's receive buffer was full.
+	// Replaying its zero window after the newer ACK strands the next write.
+	binary.BigEndian.PutUint16(stale[30:], 0)
+	usb.input <- stale
 	got := make([]byte, 9)
 	if _, err := io.ReadFull(conn, got); err != nil || string(got) != "oldnewdup" {
 		t.Fatalf("valid ACK around 4 GiB interrupted the stream: %q, %v", got, err)
@@ -528,7 +532,10 @@ func TestUSBMuxAcknowledgementsAcrossSequenceWrap(t *testing.T) {
 	if acknowledged != end {
 		t.Fatalf("stale ACK rewound the send window: %d, want %d", acknowledged, end)
 	}
-	usb.input <- muxTCP(22, c.local, 10, end+1, 0x10, nil)
+	if n, err := conn.Write([]byte("next")); err != nil || n != 4 {
+		t.Fatalf("stale ACK closed the send window: n=%d err=%v", n, err)
+	}
+	usb.input <- muxTCP(22, c.local, 10, end+5, 0x10, nil)
 	if _, err := conn.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatal("accepted acknowledgement for bytes never sent", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -37,9 +38,9 @@ type Driver struct {
 	Patch                 func(context.Context, iosbuild.FirmwareOptions, func(iosbuild.FirmwareProgress)) error
 	Recovery              func(context.Context, daemon.RecoveryOptions, func(context.Context, string) error) error
 	Restore               func(context.Context, iosbuild.RestoreOptions, func(iosbuild.RestoreProgress)) error
-	OfflineAPFS        OfflineAPFSOpener
-	Controller         BootController
-	DisableAutoInstall bool
+	OfflineAPFS           OfflineAPFSOpener
+	Controller            BootController
+	DisableAutoInstall    bool
 }
 
 type imageReceipt struct {
@@ -657,24 +658,45 @@ func (d Driver) buildFirmware(ctx context.Context, r provision.Record, work stri
 	} else if ready.TaskID != r.Task.ID {
 		return errors.New("firmware staging belongs to a different task")
 	}
-	if _, err = iosbuild.MergeRestoreTree(ctx, filepath.Join(stage, "iPhone_Restore"), filepath.Join(stage, "CloudOS"), func(name string) { progress("合并 "+name, 0, 0) }); err != nil {
-		return err
-	}
-	for _, name := range []string{"config.plist", "OpenAVB.bin", "OpenSEP.bin"} {
-		if err := copyComponent(ctx, filepath.Join(r.Request.Directory, name), filepath.Join(stage, name)); err != nil {
-			return err
-		}
-	}
 	patch := d.Patch
 	if patch == nil {
 		patch = iosbuild.RunFirmware
 	}
 	records := filepath.Join(stage, "patch-records.json")
-	if err = os.Remove(records); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err = patch(ctx, iosbuild.FirmwareOptions{Helper: p.FirmwareHelper, VMDirectory: stage, RecordsPath: records, Preset: "standard"}, func(p iosbuild.FirmwareProgress) { progress(p.Log, 0, 0) }); err != nil {
-		return err
+	options := iosbuild.FirmwareOptions{Helper: p.FirmwareHelper, VMDirectory: stage, RecordsPath: records, Preset: "standard"}
+	for attempt := 0; ; attempt++ {
+		// The Windows helper replaces components in the merged tree. Refresh
+		// them from CloudOS and the original manifests before every attempt;
+		// never feed partially published files straight back to the helper.
+		if _, err = iosbuild.MergeRestoreTree(ctx, filepath.Join(stage, "iPhone_Restore"), filepath.Join(stage, "CloudOS"), func(name string) { progress("合并 "+name, 0, 0) }); err != nil {
+			return err
+		}
+		for _, name := range []string{"config.plist", "OpenAVB.bin", "OpenSEP.bin"} {
+			if err := copyComponent(ctx, filepath.Join(r.Request.Directory, name), filepath.Join(stage, name)); err != nil {
+				return err
+			}
+		}
+		if err = os.Remove(records); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		progress("正在运行原生固件工具", 0, 0)
+		err = patch(ctx, options, func(p iosbuild.FirmwareProgress) { progress(p.Log, 0, 0) })
+		if err == nil {
+			break
+		}
+		var exit *exec.ExitError
+		if runtime.GOOS != "windows" || ctx.Err() != nil || !(errors.Is(err, os.ErrPermission) || errors.As(err, &exit) && exit.ExitCode() == 5) {
+			return err
+		}
+		if attempt != 0 {
+			return fmt.Errorf("固件工具重试仍失败，请检查工具目录及任务目录的访问权限和 Windows 安全中心保护历史记录（%s）：%w", p.FirmwareHelper, err)
+		}
+		progress(fmt.Sprintf("固件工具未完成，正在从本地原件重新合并后重试一次：%v", err), 0, 0)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
 	}
 	output := filepath.Join(work, "firmware")
 	if _, err = os.Lstat(output); !errors.Is(err, os.ErrNotExist) {

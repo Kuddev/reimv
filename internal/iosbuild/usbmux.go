@@ -353,10 +353,12 @@ func (c *muxConn) receive(seq, ack uint32, flags byte, window uint32, data []byt
 		c.mu.Unlock()
 		return errors.New("USB mux TCP 序号或标志无效")
 	}
+	// The advertised window belongs to this ACK. A delayed zero-window
+	// packet must not undo a newer update (including across 4 GiB wrap).
+	// Equal ACKs are valid window-only updates.
 	if int32(ack-c.acked) >= 0 {
-		c.acked = ack
+		c.acked, c.window = ack, window
 	}
-	c.window = window
 	if len(data) > 0 {
 		if c.buffered+len(data) > muxWindow {
 			c.mu.Unlock()
@@ -462,8 +464,9 @@ func (c *muxConn) Write(p []byte) (int, error) {
 	return written, nil
 }
 func (c *muxConn) Close() error {
-	_ = c.sendTCP(4, nil)
+	// Wake blocked readers/writers before waiting for the USB reset packet.
 	c.fail(net.ErrClosed)
+	_ = c.sendTCP(4, nil)
 	c.mux.mu.Lock()
 	delete(c.mux.connections, c.local)
 	c.mux.mu.Unlock()

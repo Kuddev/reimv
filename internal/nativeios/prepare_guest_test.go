@@ -20,7 +20,10 @@ import (
 
 // The test executable also acts as a native child process on Windows and Unix.
 func TestMain(m *testing.M) {
-	if os.Getenv("SINAPIS_GUEST_PREPARATION_FIXTURE") != "" && len(os.Args) > 1 && (os.Args[1] == "patch-preboot" || os.Args[1] == "patch-guest-executable") {
+	if mode := os.Getenv("REIMV_TEST_FIRMWARE"); mode != "" && len(os.Args) > 1 && os.Args[1] == "patch-firmware" {
+		os.Exit(firmwareFixtureProcess(mode))
+	}
+	if os.Getenv("SINAPIS_GUEST_PREPARATION_FIXTURE") != "" && len(os.Args) > 1 && (os.Args[1] == "patch-preboot" || os.Args[1] == "patch-guest-executable" || os.Args[1] == "patch-launchd") {
 		os.Exit(guestPreparationHelper())
 	}
 	os.Exit(m.Run())
@@ -31,10 +34,17 @@ func guestPreparationHelper() int {
 	input, output := f.String("input", "", ""), f.String("output", "", "")
 	donor, version := f.String("donor", "", ""), f.String("target-os", "", "")
 	component := f.String("component", "", "")
-	if err := f.Parse(os.Args[2:]); err != nil || *version != "26.6.2" || f.NArg() != 0 {
+	if err := f.Parse(os.Args[2:]); err != nil || f.NArg() != 0 {
 		return 2
 	}
-	if os.Args[1] == "patch-preboot" {
+	if os.Args[1] == "patch-launchd" {
+		if f.NFlag() != 2 || *input == "" || *output == "" {
+			return 2
+		}
+		*component = "launchd"
+	} else if *version != "26.6.2" {
+		return 2
+	} else if os.Args[1] == "patch-preboot" {
 		*component = "preboot"
 		if data, err := os.ReadFile(*donor); err != nil || string(data) != "synthetic donor" {
 			return 3

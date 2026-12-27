@@ -9,6 +9,8 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,6 +100,74 @@ func ramdiskSSHFixture(t *testing.T, handlers ...func(ssh.NewChannel, ssh.Conn))
 	return RamdiskSSHOptions{ECID: 123, Password: "test-only", HostKey: signer.PublicKey(), Dial: func(ctx context.Context) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", listener.Addr().String())
 	}}
+}
+
+// Model a full guest TCP window: an SSH frame is already in the transport
+// and even SSH_MSG_CHANNEL_CLOSE cannot be sent until the link is closed.
+type stalledSSHLink struct {
+	net.Conn
+	stall           atomic.Bool
+	blocked, closed chan struct{}
+	once            sync.Once
+}
+
+func (c *stalledSSHLink) Write(p []byte) (int, error) {
+	if c.stall.Load() {
+		select {
+		case c.blocked <- struct{}{}:
+		default:
+		}
+		<-c.closed
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *stalledSSHLink) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+func TestSFTPCancelWhileSSHWriteIsBlocked(t *testing.T) {
+	o := ramdiskSSHFixture(t)
+	dial := o.Dial
+	link := &stalledSSHLink{blocked: make(chan struct{}, 1), closed: make(chan struct{})}
+	o.Dial = func(ctx context.Context) (net.Conn, error) {
+		var err error
+		link.Conn, err = dial(ctx)
+		return link, err
+	}
+	client, err := ConnectRamdiskSSH(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	fs, err := client.OpenSFTP(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link.stall.Store(true)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		content := strings.Repeat("x", 2*sftpWriteWindow*sftpWriteChunk)
+		done <- fs.writeStream(ctx, []byte("h"), strings.NewReader(content), int64(len(content)))
+	}()
+	select {
+	case <-link.blocked:
+	case <-time.After(3 * time.Second):
+		t.Fatal("SSH write did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("unacknowledged upload succeeded")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("channel close blocked behind stalled SSH write")
+	}
 }
 
 func TestRamdiskSSHCancelsUnacknowledgedSessionRequests(t *testing.T) {

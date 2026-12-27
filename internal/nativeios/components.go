@@ -98,7 +98,10 @@ func (d Driver) installForPlatform(ctx context.Context, work string, p Inputs, g
 	if paths.RestoreHelper != "" {
 		p.RestoreHelper = paths.RestoreHelper
 	}
-	if d.InstallComponents == nil && p.PreparedRestore == "" && !isRegularNonEmpty(p.FirmwareHelper) {
+	// A managed executable may still exist after a DLL was removed or
+	// damaged. Recheck the whole package on retry; leave manual tools alone.
+	managedFirmware := filepath.Join(d.Root, "engines", "components", "ios-firmware")
+	if d.InstallComponents == nil && p.PreparedRestore == "" && (!isRegularNonEmpty(p.FirmwareHelper) || containsPath(managedFirmware, p.FirmwareHelper)) {
 		if pkg, rel, ok := nativecomponents.FirmwarePackageFor(goos, arch); ok {
 			cache, cacheErr := d.downloadCache()
 			if cacheErr != nil {

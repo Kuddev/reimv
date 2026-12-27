@@ -121,6 +121,23 @@ func (s *APFSImage) streamFile(ctx context.Context, name string, size int64, con
 	return err
 }
 
+const apfsIdleTimeout = 5 * time.Minute
+
+// A large image member may be streamed directly into a much slower guest.
+// Renew the worker timeout on actual byte progress, never the task deadline.
+type apfsTransferReader struct {
+	r     io.Reader
+	timer *time.Timer
+}
+
+func (r apfsTransferReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.timer.Reset(apfsIdleTimeout)
+	}
+	return n, err
+}
+
 func (s *APFSImage) exchange(ctx context.Context, op uint32, name string, mode uint32, source io.Reader, size uint64, consume func(io.Reader) error, limit uint64, exact bool) (result uint64, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -139,13 +156,15 @@ func (s *APFSImage) exchange(ctx context.Context, op uint32, name string, mode u
 	if size > 0 && source == nil {
 		return 0, errors.New("missing APFS file content")
 	}
-	operation, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
+	operation, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(apfsIdleTimeout, func() { cancel(context.DeadlineExceeded) })
+	defer timer.Stop()
 	stop := context.AfterFunc(operation, s.cancel)
 	terminal := true
 	defer func() {
 		if !stop() {
-			err = operation.Err()
+			err = context.Cause(operation)
 			terminal = true
 		}
 		if err != nil && terminal {
@@ -162,7 +181,7 @@ func (s *APFSImage) exchange(ctx context.Context, op uint32, name string, mode u
 		return 0, err
 	}
 	if size > 0 {
-		if _, err := io.CopyN(s.in, source, int64(size)); err != nil {
+		if _, err := io.CopyN(s.in, apfsTransferReader{source, timer}, int64(size)); err != nil {
 			return 0, err
 		}
 	}
@@ -197,7 +216,7 @@ func (s *APFSImage) exchange(ctx context.Context, op uint32, name string, mode u
 		return 0, errors.New("APFS file size differs from manifest")
 	}
 	if consume != nil && (n > 0 || exact) {
-		body := &io.LimitedReader{R: s.out, N: int64(n)}
+		body := &io.LimitedReader{R: apfsTransferReader{s.out, timer}, N: int64(n)}
 		if err := consume(body); err != nil {
 			return 0, err
 		}

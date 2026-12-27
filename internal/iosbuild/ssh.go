@@ -100,12 +100,22 @@ type ramdiskPipe struct {
 	net.Conn
 	peer    net.Conn
 	session *ssh.Session
+	client  *ssh.Client
 	once    sync.Once
 }
 
 func (p *ramdiskPipe) Close() error {
 	var err error
-	p.once.Do(func() { err = p.Conn.Close(); p.peer.Close(); p.session.Close() })
+	p.once.Do(func() {
+		err = p.Conn.Close()
+		p.peer.Close()
+		// An SSH channel close is itself a write. If the guest stops
+		// accepting data, it can queue behind the very upload that timed
+		// out. Preserve healthy sessions, but bound a stuck close as in Run.
+		timer := time.AfterFunc(time.Second, func() { p.client.Close() })
+		defer timer.Stop()
+		p.session.Close()
+	})
 	return err
 }
 
@@ -136,7 +146,7 @@ func (r *RamdiskSSH) OpenSFTP(ctx context.Context) (*SFTP, error) {
 		return nil, err
 	}
 	local, peer := net.Pipe()
-	pipe := &ramdiskPipe{Conn: local, peer: peer, session: session}
+	pipe := &ramdiskPipe{Conn: local, peer: peer, session: session, client: r.client}
 	go func() { io.Copy(stdin, peer); stdin.Close(); pipe.Close() }()
 	go func() { io.Copy(peer, stdout); pipe.Close() }()
 	return NewSFTP(ctx, pipe)

@@ -27,6 +27,11 @@ func GuestPatchCommand(ctx context.Context, o GuestPatchOptions) (*exec.Cmd, err
 	switch o.Component {
 	case "preboot":
 		args = []string{"patch-preboot", "--donor", o.Donor}
+	case "launchd":
+		if o.Donor != "" {
+			return nil, errors.New("launchd preparation does not accept a donor")
+		}
+		args = []string{"patch-launchd"}
 	case "seputil", "launchd-cache-loader", "mobileactivationd":
 		if o.Donor != "" {
 			return nil, errors.New("guest executable preparation does not accept a donor")
@@ -55,7 +60,11 @@ func GuestPatchCommand(ctx context.Context, o GuestPatchOptions) (*exec.Cmd, err
 	if info, err := os.Stat(filepath.Dir(o.Output)); err != nil || !info.IsDir() {
 		return nil, errors.New("guest preparation output directory unavailable")
 	}
-	args = append(args, "--target-os", o.Version, "--input", o.Input, "--output", o.Output)
+	// The dedicated launchd subcommand only accepts the file options.
+	if o.Component != "launchd" {
+		args = append(args, "--target-os", o.Version)
+	}
+	args = append(args, "--input", o.Input, "--output", o.Output)
 	cmd := exec.CommandContext(ctx, o.Helper, args...)
 	hideProcessWindow(cmd)
 	cmd.Dir = filepath.Dir(o.Output)
