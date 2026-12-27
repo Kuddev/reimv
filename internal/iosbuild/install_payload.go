@@ -268,7 +268,12 @@ func (s *GuestSources) InstallCheckedWithProgress(ctx context.Context, files []G
 		if err := guestParents(ctx, fs, path.Dir(file.Target)); err != nil {
 			return err
 		}
-		current, exists, err := guestFileHash(ctx, fs, file.Target, progress("核对已有文件", file.Bytes))
+		// A restored file may have a different size; only its digest is known.
+		targetSize := file.Bytes
+		if file.PreviousSHA256 != "" {
+			targetSize = -1
+		}
+		current, exists, err := guestFileHash(ctx, fs, file.Target, targetSize, progress("核对已有文件", file.Bytes))
 		if err != nil {
 			return err
 		}
@@ -296,7 +301,7 @@ func (s *GuestSources) InstallCheckedWithProgress(ctx context.Context, files []G
 				return fmt.Errorf("nonregular guest staging path: %s", temp)
 			}
 			if info.Size == uint64(file.Bytes) {
-				hash, _, err := guestFileHash(ctx, fs, temp, progress("核对上次上传", file.Bytes))
+				hash, err := readGuestFileHash(ctx, fs, temp, info, file.Bytes, progress("核对上次上传", file.Bytes))
 				if err != nil {
 					return err
 				}
@@ -359,7 +364,7 @@ func (s *GuestSources) InstallCheckedWithProgress(ctx context.Context, files []G
 			if hex.EncodeToString(h.Sum(nil)) != file.SHA256 {
 				return "", fmt.Errorf("CFW source changed during upload: %s", file.Source)
 			}
-			hash, _, err := guestFileHash(ctx, fs, temp, progress("读回校验", file.Bytes))
+			hash, _, err := guestFileHash(ctx, fs, temp, file.Bytes, progress("读回校验", file.Bytes))
 			if err != nil {
 				return "", err
 			}
@@ -406,7 +411,7 @@ func missingGuest(err error) bool {
 	return errors.As(err, &status) && status.Code == 2
 }
 
-func guestFileHash(ctx context.Context, fs GuestFilesystem, name string, progress *guestTransferProgress) (string, bool, error) {
+func guestFileHash(ctx context.Context, fs GuestFilesystem, name string, requiredSize int64, progress *guestTransferProgress) (string, bool, error) {
 	info, err := fs.Stat(ctx, name)
 	if missingGuest(err) {
 		return "", false, nil
@@ -414,19 +419,29 @@ func guestFileHash(ctx context.Context, fs GuestFilesystem, name string, progres
 	if err != nil {
 		return "", false, err
 	}
+	hash, err := readGuestFileHash(ctx, fs, name, info, requiredSize, progress)
+	return hash, true, err
+}
+
+func readGuestFileHash(ctx context.Context, fs GuestFilesystem, name string, info RemoteFile, requiredSize int64, progress *guestTransferProgress) (string, error) {
 	if info.Mode&0170000 != 0100000 || info.Size > 8<<30 {
-		return "", true, fmt.Errorf("invalid guest file: %s", name)
+		return "", fmt.Errorf("invalid guest file: %s", name)
+	}
+	// An impossible length is a mismatch, never a match. Avoid downloading
+	// the entire file just to reject it or retry a failed resume from zero.
+	if requiredSize >= 0 && info.Size != uint64(requiredSize) {
+		return "", nil
 	}
 	h := sha256.New()
 	progress.total = int64(info.Size)
 	n, err := fs.ReadFile(ctx, name, io.MultiWriter(h, progress), int64(info.Size))
 	if err != nil {
-		return "", true, err
+		return "", err
 	}
 	if uint64(n) != info.Size {
-		return "", true, errors.New("guest file changed during hashing")
+		return "", errors.New("guest file changed during hashing")
 	}
-	return hex.EncodeToString(h.Sum(nil)), true, nil
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 type guestTransferProgress struct {

@@ -52,7 +52,7 @@ func (b BaseImport) WriteBase(ctx context.Context, stage string, produce func(io
 	if err = sparse.Enable(f); err != nil {
 		return err
 	}
-	disk := &sectorWriter{ctx: ctx, file: f}
+	disk := &sectorWriter{ctx: ctx, file: f, sparseEnabled: true}
 	buf := bufio.NewWriterSize(disk, 128<<10)
 	digest := sha256.New()
 	sink := &baseSink{ctx: ctx, dst: io.MultiWriter(digest, buf), remaining: b.Bytes}
@@ -125,10 +125,21 @@ func (s *baseSink) Write(p []byte) (int, error) {
 const basePageSize = 4096
 
 type sectorWriter struct {
-	ctx     context.Context
-	file    *os.File
-	offset  int64
-	lastEnd int64 // End of the last data write, even across zero-only buffers.
+	ctx                  context.Context
+	file                 *os.File
+	offset               int64
+	lastEnd              int64 // End of the last data write, even across zero-only buffers.
+	sparseEnabled, dense bool
+}
+
+// Imports require sparse support up front. Snapshot copies try it only on
+// the first gap, and can still write a dense copy on unsupported volumes.
+func (w *sectorWriter) canSkipZeros() bool {
+	if !w.sparseEnabled && !w.dense {
+		w.sparseEnabled = sparse.Enable(w.file) == nil
+		w.dense = !w.sparseEnabled
+	}
+	return w.sparseEnabled
 }
 
 // Coalesce adjacent nonzero pages into one write, leaving zero runs
@@ -141,16 +152,29 @@ func (w *sectorWriter) Write(p []byte) (int, error) {
 			return done, err
 		}
 		start := done
+		if w.dense {
+			done = len(p)
+		}
 		for done < len(p) {
 			n := min(len(zero), len(p)-done)
 			if bytes.Equal(p[done:done+n], zero[:n]) {
+				if !w.canSkipZeros() {
+					done = len(p)
+				}
 				break
 			}
 			done += n
 		}
 		if start < done {
 			off := w.offset + int64(start)
-			n, err := w.file.WriteAt(p[start:done], off)
+			// This writer owns the newly created file. Seek only across gaps:
+			// blocking Windows WriteAt saves and restores the file pointer.
+			if off > w.lastEnd {
+				if _, err := w.file.Seek(off, io.SeekStart); err != nil {
+					return start, err
+				}
+			}
+			n, err := w.file.Write(p[start:done])
 			if err != nil {
 				return start + n, err
 			}

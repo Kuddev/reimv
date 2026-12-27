@@ -40,6 +40,7 @@ type autoInstallState struct {
 	CloudOSImage     string `json:"cloud_os_image,omitempty"`
 	AppManifest      string `json:"app_manifest,omitempty"`
 	SystemManifest   string `json:"system_manifest,omitempty"`
+	SignedGraphics   string `json:"signed_graphics,omitempty"`
 	GraphicsManifest string `json:"graphics_manifest,omitempty"`
 	AgentManifest    string `json:"agent_manifest,omitempty"`
 	FinalManifest    string `json:"final_manifest,omitempty"`
@@ -173,19 +174,45 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 		progress(fmt.Sprintf("已提取客体系统原件（%d 字节）", captured.Bytes), captured.Bytes, captured.Bytes)
 	}
 
-	// Stage 4: Obtain & unpack Apple Cryptex (AppOS + SystemOS) and cloudOS graphics volume.
+	// Stage 4: Finish with the temporary cloudOS volume before unpacking the
+	// much larger SystemOS volume. Only the pinned signed bundle needs to
+	// survive until the two manifests are composed.
 	payloadDir := filepath.Join(autoDir, "payload")
 	if err := os.MkdirAll(payloadDir, 0700); err != nil {
 		return inputs, err
 	}
 	if needFinal {
-		if needSystem {
-			if err := d.ensureCryptexImages(ctx, work, autoDir, tools.IPSW, &state, saveState, progress); err != nil {
+		if needGraphics && !signedGraphicsReady(ctx, payloadDir, state.SignedGraphics) {
+			if err := ctx.Err(); err != nil {
 				return inputs, err
 			}
-		}
-		if needGraphics {
 			if err := d.ensureCloudOSImage(ctx, work, autoDir, tools.IPSW, &state, saveState, progress); err != nil {
+				return inputs, err
+			}
+			progress("正在提取并本地签名半虚拟化图形驱动", 0, 0)
+			res, err := StageGraphics(ctx, GraphicsOptions{
+				Image:     state.CloudOSImage,
+				Helper:    tools.APFSHelper,
+				Resources: vphoneZip,
+				Directory: payloadDir,
+				Signer:    tools.RCodesign,
+			})
+			if err != nil {
+				return inputs, fmt.Errorf("准备图形驱动失败：%w", err)
+			}
+			if res.SignedBundle == "" {
+				return inputs, errors.New("图形驱动未签名")
+			}
+			state.SignedGraphics = res.SignedBundle
+			if err := saveState(); err != nil {
+				return inputs, err
+			}
+			if state.CloudOSImage == filepath.Join(autoDir, "cloudos-os", graphics23E5207q().image.name) {
+				_ = os.Remove(state.CloudOSImage)
+			}
+		}
+		if needSystem {
+			if err := d.ensureCryptexImages(ctx, work, autoDir, tools.IPSW, &state, saveState, progress); err != nil {
 				return inputs, err
 			}
 		}
@@ -235,25 +262,14 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 		}
 
 		if needGraphics {
-			progress("正在提取并本地签名半虚拟化图形驱动", 0, 0)
-			res, err := StageGraphics(ctx, GraphicsOptions{
-				Image:        state.CloudOSImage,
-				Helper:       tools.APFSHelper,
-				Resources:    vphoneZip,
-				Directory:    payloadDir,
-				Signer:       tools.RCodesign,
-				BaseManifest: state.SystemManifest,
-			})
+			out, err := composeGraphics(ctx, payloadDir, state.SystemManifest, state.SignedGraphics, tools.APFSHelper, signedGraphicsFiles())
 			if err != nil {
-				return inputs, fmt.Errorf("准备图形驱动失败：%w", err)
+				return inputs, fmt.Errorf("合并图形驱动清单失败：%w", err)
 			}
-			state.GraphicsManifest = res.Manifest
+			state.GraphicsManifest = out
+			state.SignedGraphics = ""
 			if err := saveState(); err != nil {
 				return inputs, err
-			}
-			// Remove unpacked cloudOS raw APFS once graphics bundle is extracted and signed.
-			if strings.HasPrefix(state.CloudOSImage, filepath.Join(autoDir, "cloudos-os")+string(os.PathSeparator)) {
-				_ = os.Remove(state.CloudOSImage)
 			}
 		}
 
@@ -329,6 +345,37 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 	return inputs, nil
 }
 
+// Recheck the signed outputs on retry, not a potentially changed manifest.
+func signedGraphicsReady(ctx context.Context, dir, bundle string) bool {
+	if bundle == "" {
+		return false
+	}
+	var payload InstallPayload
+	return addGraphics(ctx, &payload, dir, bundle, "", signedGraphicsFiles()) == nil
+}
+
+// Rebuild the graphics entries from the pins, preserving AppOS -> SystemOS ->
+// graphics order and checking all combined sources before publication.
+func composeGraphics(ctx context.Context, dir, base, bundle, helper string, files []guestMember) (string, error) {
+	payload, err := readBulkManifest(dir, base)
+	if err != nil {
+		return "", err
+	}
+	if err := addGraphics(ctx, &payload, dir, bundle, helper, files); err != nil {
+		return "", err
+	}
+	stage, err := os.MkdirTemp(dir, ".graphics-manifest-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stage)
+	out := stage + ".json"
+	if err := publishBulkManifest(ctx, stage, out, payload); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
 func (d Driver) ensureGuestTools(ctx context.Context, inputs Inputs, progress func(string, int64, int64)) (nativecomponents.GuestTools, error) {
 	var local nativecomponents.GuestTools
 	if isRegularNonEmpty(inputs.FirmwareHelper) {
@@ -374,7 +421,7 @@ func (d Driver) ensureVPhoneArchive(ctx context.Context, progress func(string, i
 	want := vphoneArchive()
 	if env := strings.TrimSpace(os.Getenv("SINAPIS_IOS_VPHONE_ZIP")); env != "" {
 		if err := want.verify(ctx, env); err != nil {
-			return "", fmt.Errorf("SINAPIS_IOS_VPHONE_ZIP 校验失败：%w", err)
+			return "", fmt.Errorf("REIMV_IOS_VPHONE_ZIP 校验失败：%w", err)
 		}
 		return env, nil
 	}
@@ -394,7 +441,7 @@ func (d Driver) ensureVPhoneArchive(ctx context.Context, progress func(string, i
 		progress("下载客体资源包 · "+want.name, p.Bytes, p.Total)
 	})
 	if err != nil {
-		return "", fmt.Errorf("下载 %s 失败（可通过 SINAPIS_IOS_VPHONE_ZIP 指定离线文件）：%w", want.name, err)
+		return "", fmt.Errorf("下载 %s 失败（可通过 REIMV_IOS_VPHONE_ZIP 指定离线文件）：%w", want.name, err)
 	}
 	return res.Path, nil
 }
@@ -403,7 +450,7 @@ func (d Driver) ensureSSHTarArchive(ctx context.Context, progress func(string, i
 	if env := strings.TrimSpace(os.Getenv("SINAPIS_IOS_SSH_TAR")); env != "" {
 		n, sum, err := digestFile(ctx, env)
 		if err != nil || n != iosbuild.SSHRamdiskTarSize || sum != iosbuild.SSHRamdiskTarSHA256 {
-			return "", fmt.Errorf("SINAPIS_IOS_SSH_TAR 校验失败：%s", env)
+			return "", fmt.Errorf("REIMV_IOS_SSH_TAR 校验失败：%s", env)
 		}
 		return env, nil
 	}
@@ -423,56 +470,48 @@ func (d Driver) ensureSSHTarArchive(ctx context.Context, progress func(string, i
 		progress("下载 SSH 恢复工具 · ssh.tar.gz", p.Bytes, p.Total)
 	})
 	if err != nil {
-		return "", fmt.Errorf("下载 ssh.tar.gz 失败（可通过 SINAPIS_IOS_SSH_TAR 指定离线文件）：%w", err)
+		return "", fmt.Errorf("下载 ssh.tar.gz 失败（可通过 REIMV_IOS_SSH_TAR 指定离线文件）：%w", err)
 	}
 	return res.Path, nil
 }
 
 func (d Driver) ensureCryptexImages(ctx context.Context, work, autoDir, ipswPath string, state *autoInstallState, save func() error, progress func(string, int64, int64)) error {
 	pins := cryptex23G90()
-	// 1. AppOS (unencrypted APFS DMG, 14 MiB).
-	if !verifyPinnedFile(ctx, state.AppOSImage, pins.AppOS.Bytes, pins.AppOS.SHA256) {
-		restoreApp := filepath.Join(work, "firmware", "iPhone_Restore", pins.AppOS.Name)
-		if verifyPinnedFile(ctx, restoreApp, pins.AppOS.Bytes, pins.AppOS.SHA256) {
-			state.AppOSImage = restoreApp
-			if err := save(); err != nil {
-				return err
-			}
-		}
+	restore := filepath.Join(work, "firmware", "iPhone_Restore")
+	extractDir := filepath.Join(autoDir, "cryptex-src")
+	cryptexDir := filepath.Join(autoDir, "cryptex-fetch")
+	app := firstPinnedFile(ctx, pins.AppOS.Bytes, pins.AppOS.SHA256, state.AppOSImage,
+		filepath.Join(restore, pins.AppOS.Name), filepath.Join(extractDir, pins.AppOS.Name))
+	system := firstPinnedFile(ctx, 5253365760, systemOS23G90SHA256, state.SystemOSImage,
+		filepath.Join(autoDir, "system-os", "094-95368-092.dmg"), strings.TrimSpace(os.Getenv("SINAPIS_IOS_SYSTEMOS_DMG")))
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-
-	// 2. SystemOS raw APFS (5.25 GiB unpacked from 094-95368-092.dmg.aea).
-	defaultSystemDMG := filepath.Join(autoDir, "system-os", "094-95368-092.dmg")
-	if !verifyPinnedFile(ctx, state.SystemOSImage, 5253365760, systemOS23G90SHA256) && verifyPinnedFile(ctx, defaultSystemDMG, 5253365760, systemOS23G90SHA256) {
-		state.SystemOSImage = defaultSystemDMG
+	if app != "" && app != state.AppOSImage || system != "" && system != state.SystemOSImage {
+		if app != "" {
+			state.AppOSImage = app
+		}
+		if system != "" {
+			state.SystemOSImage = system
+		}
 		if err := save(); err != nil {
 			return err
 		}
 	}
-	if env := strings.TrimSpace(os.Getenv("SINAPIS_IOS_SYSTEMOS_DMG")); env != "" && !verifyPinnedFile(ctx, state.SystemOSImage, 5253365760, systemOS23G90SHA256) {
-		if verifyPinnedFile(ctx, env, 5253365760, systemOS23G90SHA256) {
-			state.SystemOSImage = env
-			if err := save(); err != nil {
-				return err
-			}
-		}
-	}
-
-	needApp := !verifyPinnedFile(ctx, state.AppOSImage, pins.AppOS.Bytes, pins.AppOS.SHA256)
-	needSystem := !verifyPinnedFile(ctx, state.SystemOSImage, 5253365760, systemOS23G90SHA256)
+	needApp, needSystem := app == "", system == ""
 	if !needApp && !needSystem {
 		return nil
 	}
 
-	// Check local restore tree or downloaded IPSW first, otherwise range-fetch from Apple.
+	// A prior unpack may have failed after extracting the pinned member.
+	// Reuse it even when the original IPSW is no longer available.
 	var systemAEA string
-	restoreAEA := filepath.Join(work, "firmware", "iPhone_Restore", pins.SystemOS.Name)
-	if needSystem && verifyPinnedFile(ctx, restoreAEA, pins.SystemOS.Bytes, pins.SystemOS.SHA256) {
-		systemAEA = restoreAEA
+	if needSystem {
+		systemAEA = firstPinnedFile(ctx, pins.SystemOS.Bytes, pins.SystemOS.SHA256,
+			filepath.Join(restore, pins.SystemOS.Name), filepath.Join(extractDir, pins.SystemOS.Name))
 	}
 	if needApp || (needSystem && systemAEA == "") {
 		ipswArchive := filepath.Join(work, "downloads", "iphone.ipsw")
-		extractDir := filepath.Join(autoDir, "cryptex-src")
 		if isRegularNonEmpty(ipswArchive) {
 			progress("正在从已下载的 iOS IPSW 提取 Cryptex 组件", 0, 0)
 			if needApp {
@@ -491,7 +530,6 @@ func (d Driver) ensureCryptexImages(ctx context.Context, work, autoDir, ipswPath
 		}
 	}
 	if needApp || (needSystem && systemAEA == "") {
-		cryptexDir := filepath.Join(autoDir, "cryptex-fetch")
 		progress("正在从 Apple 官方固件按需拉取 Cryptex 组件", 0, 0)
 		fetched, err := d.fetchCryptexWithClient(ctx, cryptexDir, progress)
 		if err != nil {
@@ -520,7 +558,7 @@ func (d Driver) ensureCryptexImages(ctx context.Context, work, autoDir, ipswPath
 			return err
 		}
 		// Reclaim 2 GiB temporary AEA if it was staged inside autoDir.
-		if strings.HasPrefix(systemAEA, autoDir+string(os.PathSeparator)) {
+		if systemAEA == filepath.Join(extractDir, pins.SystemOS.Name) || systemAEA == filepath.Join(cryptexDir, pins.SystemOS.Name) {
 			_ = os.Remove(systemAEA)
 		}
 	}
@@ -529,22 +567,24 @@ func (d Driver) ensureCryptexImages(ctx context.Context, work, autoDir, ipswPath
 
 func (d Driver) ensureCloudOSImage(ctx context.Context, work, autoDir, ipswPath string, state *autoInstallState, save func() error, progress func(string, int64, int64)) error {
 	want := graphics23E5207q().image
-	if verifyPinnedFile(ctx, state.CloudOSImage, want.size, want.sum) {
-		return nil
-	}
-	defaultCloudDMG := filepath.Join(autoDir, "cloudos-os", want.name)
-	if verifyPinnedFile(ctx, defaultCloudDMG, want.size, want.sum) {
-		state.CloudOSImage = defaultCloudDMG
-		return save()
-	}
-	if env := strings.TrimSpace(os.Getenv("SINAPIS_IOS_CLOUDOS_DMG")); env != "" && verifyPinnedFile(ctx, env, want.size, want.sum) {
-		state.CloudOSImage = env
+	raw := firstPinnedFile(ctx, want.size, want.sum, state.CloudOSImage,
+		filepath.Join(autoDir, "cloudos-os", want.name), strings.TrimSpace(os.Getenv("SINAPIS_IOS_CLOUDOS_DMG")))
+	if raw != "" {
+		if raw == state.CloudOSImage {
+			return nil
+		}
+		state.CloudOSImage = raw
 		return save()
 	}
 
 	aeaDir := filepath.Join(autoDir, "cloudos-aea")
-	aeaPath := filepath.Join(aeaDir, cloudOS23E5207qAEAName)
-	if !verifyPinnedFile(ctx, aeaPath, cloudOS23E5207qAEASize, cloudOS23E5207qAEASHA256) {
+	staged := filepath.Join(aeaDir, cloudOS23E5207qAEAName)
+	// Full or adopted CloudOS trees may already contain this volume. The
+	// normal selective extraction omits it; never retire a donor-tree file.
+	aeaPath := firstPinnedFile(ctx, cloudOS23E5207qAEASize, cloudOS23E5207qAEASHA256,
+		staged, filepath.Join(work, "firmware", "CloudOS", cloudOS23E5207qAEAName))
+	if aeaPath == "" {
+		aeaPath = staged
 		cloudArchive := filepath.Join(work, "downloads", "cloudos.ipsw")
 		extracted := false
 		if isRegularNonEmpty(cloudArchive) {
@@ -571,7 +611,9 @@ func (d Driver) ensureCloudOSImage(ctx context.Context, work, autoDir, ipswPath 
 	if err := save(); err != nil {
 		return err
 	}
-	_ = os.Remove(aeaPath)
+	if aeaPath == staged {
+		_ = os.Remove(staged)
+	}
 	return nil
 }
 
@@ -746,6 +788,22 @@ func extractZIPMemberVerified(ctx context.Context, archive, member, dst string, 
 		return replace(tmpName, dst)
 	}
 	return os.ErrNotExist
+}
+
+// A saved checkpoint often names the default output. Hash each candidate at
+// most once per lookup; consumers still verify independently at admission.
+func firstPinnedFile(ctx context.Context, size int64, sum string, paths ...string) string {
+	seen := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		if path == "" || seen[path] {
+			continue
+		}
+		seen[path] = true
+		if verifyPinnedFile(ctx, path, size, sum) {
+			return path
+		}
+	}
+	return ""
 }
 
 func verifyPinnedFile(ctx context.Context, filename string, wantSize int64, wantSHA256 string) bool {

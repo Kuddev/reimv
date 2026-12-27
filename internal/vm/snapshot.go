@@ -1,7 +1,6 @@
 package vm
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,7 +18,6 @@ import (
 	"time"
 
 	"github.com/Kuddev/reimv/internal/filelock"
-	"github.com/Kuddev/reimv/internal/sparse"
 )
 
 // SnapshotRecord describes a bundle baseline or a QEMU internal snapshot.
@@ -505,62 +503,14 @@ func (buf *snapshotBuffer) copyFileHashed(ctx context.Context, src, dst string) 
 	if err != nil {
 		return 0, "", err
 	}
-	hasher := sha256.New()
-	var total, writtenEnd int64
-	var triedSparse, canSkip bool
-	for {
-		if err := ctx.Err(); err != nil {
-			out.Close()
-			return 0, "", err
-		}
-		n, rerr := in.Read(buf[:])
-		if n > 0 {
-			zero := bytes.Equal(buf[:n], zeroChunk[:n])
-			if zero && !triedSparse {
-				triedSparse = true
-				canSkip = sparse.Enable(out) == nil
-			}
-			if !zero || !canSkip {
-				// A blocking Windows WriteAt saves and restores the file
-				// pointer. Only seek when the preceding run was sparse.
-				if writtenEnd != total {
-					if _, err := out.Seek(total, io.SeekStart); err != nil {
-						out.Close()
-						return 0, "", err
-					}
-				}
-				if _, werr := out.Write(buf[:n]); werr != nil {
-					out.Close()
-					return 0, "", werr
-				}
-				writtenEnd = total + int64(n)
-			}
-			_, _ = hasher.Write(buf[:n])
-			total += int64(n)
-		}
-		if errors.Is(rerr, io.EOF) {
-			break
-		}
-		if rerr != nil {
-			out.Close()
-			return 0, "", rerr
-		}
+	n, digest, err := buf.readSnapshot(ctx, in, &sectorWriter{ctx: ctx, file: out})
+	if err == nil {
+		err = out.Sync()
 	}
-	// A trailing hole must still contribute to the logical file length.
-	if writtenEnd < total {
-		if err := out.Truncate(total); err != nil {
-			out.Close()
-			return 0, "", err
-		}
-	}
-	if err := out.Sync(); err != nil {
-		out.Close()
+	if err := errors.Join(err, out.Close()); err != nil {
 		return 0, "", err
 	}
-	if err := out.Close(); err != nil {
-		return 0, "", err
-	}
-	return total, hex.EncodeToString(hasher.Sum(nil)), nil
+	return n, digest, nil
 }
 
 func hashFile(ctx context.Context, path string) (int64, string, error) {
@@ -573,25 +523,98 @@ func (buf *snapshotBuffer) hashFile(ctx context.Context, path string) (int64, st
 		return 0, "", err
 	}
 	defer f.Close()
+	return buf.readSnapshot(ctx, f, nil)
+}
+
+// Snapshot creation, clone and restore use the same logical byte stream,
+// whether verifying only or writing a fresh, private staging file.
+func (buf *snapshotBuffer) readSnapshot(ctx context.Context, in *os.File, dst *sectorWriter) (int64, string, error) {
+	before, err := in.Stat()
+	if err != nil {
+		return 0, "", err
+	}
+	if !before.Mode().IsRegular() {
+		return 0, "", errors.New("快照源不是普通文件")
+	}
+	size := before.Size()
+	digest, err := buf.streamSnapshot(ctx, in, size, func(off int64) (int64, int64) {
+		return nextSnapshotExtent(in, off, size)
+	}, dst)
+	if err != nil {
+		return 0, "", err
+	}
+	// In particular, don't mistake a concurrent truncation for a zero tail.
+	after, err := in.Stat()
+	if err != nil {
+		return 0, "", err
+	}
+	if after.Size() != size || !after.ModTime().Equal(before.ModTime()) {
+		return 0, "", errors.New("快照源文件在读取期间发生变化")
+	}
+	return size, digest, ctx.Err()
+}
+
+// next returns the next data interval [start, end), or [size, size) for
+// a trailing hole. A host unable to prove a hole returns the dense suffix.
+func (buf *snapshotBuffer) streamSnapshot(ctx context.Context, in io.ReadSeeker, size int64, next func(int64) (int64, int64), dst *sectorWriter) (string, error) {
 	hasher := sha256.New()
-	var total int64
-	for {
+	for off := int64(0); off < size; {
 		if err := ctx.Err(); err != nil {
-			return 0, "", err
+			return "", err
 		}
-		n, rerr := f.Read(buf[:])
-		if n > 0 {
-			_, _ = hasher.Write(buf[:n])
-			total += int64(n)
+		start, end := next(off)
+		if start < off || end > size || end < start || (start == end && start != size) {
+			return "", errors.New("快照源文件数据区间无效")
 		}
-		if errors.Is(rerr, io.EOF) {
+		// Never read or scan a known hole. It still contributes every
+		// logical zero to the existing digest, including at EOF.
+		for off < start {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			n := min(start-off, int64(len(zeroChunk)))
+			_, _ = hasher.Write(zeroChunk[:n])
+			if dst != nil {
+				if dst.canSkipZeros() {
+					dst.offset += n
+				} else if _, err := dst.Write(zeroChunk[:n]); err != nil {
+					return "", err
+				}
+			}
+			off += n
+		}
+		if off == size {
 			break
 		}
-		if rerr != nil {
-			return 0, "", rerr
+		// SEEK_HOLE changes the input cursor. Seek once per extent,
+		// then stream its allocated bytes with ordinary sequential reads.
+		if _, err := in.Seek(start, io.SeekStart); err != nil {
+			return "", err
+		}
+		for off < end {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			p := buf[:min(end-off, int64(len(buf)))]
+			if _, err := io.ReadFull(in, p); err != nil {
+				return "", err
+			}
+			_, _ = hasher.Write(p)
+			if dst != nil {
+				if _, err := dst.Write(p); err != nil {
+					return "", err
+				}
+			}
+			off += int64(len(p))
 		}
 	}
-	return total, hex.EncodeToString(hasher.Sum(nil)), nil
+	if dst != nil && dst.lastEnd < size {
+		// A trailing hole has no following write to advance EOF.
+		if err := dst.file.Truncate(size); err != nil {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), ctx.Err()
 }
 
 // ColdSnapshot runs an operation on an offline bundle. Mutations acquire disk ownership.

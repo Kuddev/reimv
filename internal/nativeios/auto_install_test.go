@@ -84,3 +84,57 @@ func TestAutoInstallResumesAgentManifestAndPinsLaunchd(t *testing.T) {
 	}
 	t.Fatal("missing launchd")
 }
+
+func TestComposeGraphicsFromSignedCheckpoint(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	bundle := filepath.Join(dir, "graphics-fixture", "signed", graphicsDriver+".bundle")
+	files := signedGraphicsFiles()
+	for i, f := range files {
+		data := []byte("signed " + f.name)
+		hash := sha256.Sum256(data)
+		files[i].size, files[i].sum = int64(len(data)), hex.EncodeToString(hash[:])
+		write(t, filepath.Join(bundle, filepath.FromSlash(f.name)), data)
+	}
+	base, err := readBulkManifest(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := []byte("existing component")
+	hash := sha256.Sum256(original)
+	write(t, filepath.Join(dir, "existing"), original)
+	base.Files = []iosbuild.GuestFile{{Source: "existing", Target: "/mnt1/usr/lib/existing", Mode: 0644, Bytes: int64(len(original)), SHA256: hex.EncodeToString(hash[:])}}
+	manifest := filepath.Join(dir, "02-system.json")
+	if err := writeJSON(manifest, base); err != nil {
+		t.Fatal(err)
+	}
+	out, err := composeGraphics(ctx, dir, manifest, bundle, "", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := readBulkManifest(dir, out)
+	if err != nil || len(got.Files) != len(files)+1 || got.Files[0] != base.Files[0] || got.Files[1].Target != "/mnt1"+graphicsRoot+files[0].name {
+		t.Fatalf("wrong combined manifest: %+v, %v", got.Files, err)
+	}
+	write(t, filepath.Join(bundle, graphicsPlugin), []byte("broken "+graphicsPlugin))
+	if out, err := composeGraphics(ctx, dir, manifest, bundle, "", files); err == nil || out != "" {
+		t.Fatal("admitted changed signed bundle", out, err)
+	}
+	if unchanged, err := readBulkManifest(dir, manifest); err != nil || len(unchanged.Files) != 1 {
+		t.Fatal("changed original recovery checkpoint", err)
+	}
+}
+
+func TestFirstPinnedFileRequiresMatchingContents(t *testing.T) {
+	dir := t.TempDir()
+	bad, good := filepath.Join(dir, "bad"), filepath.Join(dir, "good")
+	write(t, bad, []byte("bad!"))
+	write(t, good, []byte("good"))
+	hash := sha256.Sum256([]byte("good"))
+	sum := hex.EncodeToString(hash[:])
+	if got := firstPinnedFile(t.Context(), 4, sum, "", bad, bad, good); got != good {
+		t.Fatal("did not reuse the verified fallback", got)
+	}
+	if got := firstPinnedFile(t.Context(), 4, sum, bad); got != "" {
+		t.Fatal("accepted modified image", got)
+	}
+}

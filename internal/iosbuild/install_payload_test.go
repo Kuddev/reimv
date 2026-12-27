@@ -298,6 +298,65 @@ func TestGuestPayloadReadbackAndResumePreserveOriginal(t *testing.T) {
 	}
 }
 
+type countedPayloadFS struct {
+	*payloadFS
+	stagingStats, reads int
+}
+
+func (f *countedPayloadFS) Stat(ctx context.Context, name string) (RemoteFile, error) {
+	if strings.HasSuffix(name, ".partial") {
+		f.stagingStats++
+	}
+	return f.payloadFS.Stat(ctx, name)
+}
+
+func (f *countedPayloadFS) ReadFile(ctx context.Context, name string, w io.Writer, limit int64) (int64, error) {
+	f.reads++
+	return f.payloadFS.ReadFile(ctx, name, w, limit)
+}
+
+func TestGuestPayloadReadsOnlyPossibleMatches(t *testing.T) {
+	source := []byte("prepared payload")
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "file"), source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	file := GuestFile{Source: "file", Target: "/mnt1/file", SHA256: payloadHash(source), Bytes: int64(len(source)), Mode: 0644}
+	temp := file.Target + ".sinapis-" + file.SHA256[:16] + ".partial"
+	for _, tc := range []struct {
+		name                 string
+		target, staged       []byte
+		corrupt              bool
+		wantErr              string
+		reads, stats, writes int
+	}{
+		{"complete staging", nil, source, false, "", 1, 1, 0},
+		{"wrong size collision", source[:3], nil, false, "differs", 0, 0, 0},
+		{"same size collision", make([]byte, len(source)), nil, false, "differs", 1, 0, 0},
+		{"oversized readback", nil, nil, true, "readback mismatch", 0, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &countedPayloadFS{payloadFS: &payloadFS{data: map[string][]byte{}, mode: map[string]uint32{"/mnt1": 0040755}, corrupt: tc.corrupt}}
+			for name, data := range map[string][]byte{file.Target: tc.target, temp: tc.staged} {
+				if data != nil {
+					f.data[name], f.mode[name] = data, 0100644
+				}
+			}
+			err := InstallGuestFiles(t.Context(), root, []GuestFile{file}, f, f, nil)
+			if tc.wantErr == "" {
+				if err != nil || !bytes.Equal(f.data[file.Target], source) {
+					t.Fatal("staged install failed", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !bytes.Equal(f.data[file.Target], tc.target) {
+				t.Fatal("expected rejection with target unchanged", err)
+			}
+			if f.reads != tc.reads || f.stagingStats != tc.stats || f.writes != tc.writes {
+				t.Fatalf("reads=%d staging stats=%d writes=%d", f.reads, f.stagingStats, f.writes)
+			}
+		})
+	}
+}
+
 func TestGuestPayloadRetryReplacesOnlyInvalidStagingContent(t *testing.T) {
 	source := []byte("complete prepared guest payload")
 	for _, tc := range []struct {
