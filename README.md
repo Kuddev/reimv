@@ -6,7 +6,7 @@
 
 **A lightweight, native cross-platform virtual machine launcher built with Go and Mujica UI**
 
-Windows x64 release · [Download ReimV v0.1.4](https://github.com/Kuddev/reimv/releases/tag/v0.1.4) · [FastQVM engine source](https://github.com/Kuddev/fastqvm)
+Windows x64 release · [Download ReimV v0.1.5](https://github.com/Kuddev/reimv/releases/tag/v0.1.5) · [FastQVM engine source](https://github.com/Kuddev/fastqvm)
 
 <p>
   <a href="https://reimv.ketty.ccwu.cc"><img src="https://img.shields.io/badge/Website-reimv.ketty.ccwu.cc-0023FB?style=for-the-badge" alt="Website" /></a>
@@ -39,9 +39,9 @@ Windows x64 release · [Download ReimV v0.1.4](https://github.com/Kuddev/reimv/r
 
 **Run an existing iOS device in its own window.** Start it from the library, swipe up from the bottom of the screen, and use the side toolbar for screenshots and other controls. The overview stays in sync with the device window.
 
-[**Download the Windows x64 launcher**](https://github.com/Kuddev/reimv/releases/download/v0.1.4/reimv-0.1.4-windows-amd64.zip) · [Setup guide](docs/windows-test.md) · [IPA development](docs/windows-ios-devloop.md)
+[**Download the Windows x64 launcher**](https://github.com/Kuddev/reimv/releases/download/v0.1.5/reimv-0.1.5-windows-amd64.zip) · [Setup guide](docs/windows-test.md) · [IPA development](docs/windows-ios-devloop.md)
 
-**AMD Vulkan update:** The [renderer update](https://github.com/Kuddev/reimv/releases/tag/v0.1.4) is separate from the launcher. Updating `reimv.exe` alone does not replace the renderer in an existing engine. See the [upgrade instructions](docs/windows-test.md#renderer-update).
+**AMD Vulkan update:** The [renderer update](https://github.com/Kuddev/reimv/releases/tag/v0.1.5) is separate from the launcher. Updating `reimv.exe` alone does not replace the renderer in an existing engine. See the [upgrade instructions](docs/windows-test.md#renderer-update).
 
 > **Before you download:** This unsigned release ships the Windows x64 launcher. Open-source host components (the FastQVM engine package with `fastqvm.exe` and the AMD Vulkan renderer fix, restore helpers, and firmware helper) are published under [`native-components`](https://github.com/Kuddev/reimv/releases/tag/native-components); any Apple firmware or authorized guest materials must be supplied by the user.
 >
@@ -73,7 +73,7 @@ The front card shows the active step, progress and transfer speed. The remaining
 - **Baseline Snapshots & AI Automation (MCP):** External `qcow2` baseline snapshots with SHA-256 verification and a native stdio MCP JSON-RPC 2.0 server (`reimv mcp`) over `virtio-vsock` offering semantic UI tree tools (`ios_ui_snapshot`, `ios_ui_query`, `ios_ui_click`, `ios_ui_fill`, `ios_ui_wait_for`, `ios_ui_assert`, `ios_ui_diff`).
 - **Verifiable Runtime Cache:** Pinned TOML runtime recipes, SHA-256 content cache, resumable range downloads, single-file mirror overrides, HTTP(S)/SOCKS5 proxies, and cache cleanup.
 
-> **Current Preview Scope:** The creation wizard reads supported device/firmware pairings offline and accepts sparse disks from 1 to 2048 GiB. Native preparation downloads, resumes, and verifies both Apple firmware images while preserving files when complete preparation components are missing. Full Windows end-to-end recovery from raw IPSWs through first boot remains under active development.
+> **Resuming Windows setup:** If iPhone 16 preparation stopped at step 5 or 7, exit the previous launcher and background service, then open v0.1.5 with the same data directory. Choose **Resume** or **Retry** on the existing task. The built-in 23G90 recipe prepares installation files locally without WSL. Do not delete the task, download a prebuilt guest, or share recovery credentials. See the [recovery guide](docs/windows-test.md#setup-retry).
 
 ## FastQVM Engine Benchmarks (vs. QEMU / `qemu-vphone`)
 

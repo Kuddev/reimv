@@ -78,8 +78,8 @@ ZIP 输入重试时重新解包；预解包目录重试时保留补丁器的原�
 Windows 使用同一命令和输入格式，路径改为本机绝对路径，工具名带 `.exe`。
 恢复阶段使用 headless 引擎，因此不会把恢复过程标成图形桌面已就绪。
 
-固件助手必须支持 `patch-firmware` 和所选版本的完整补丁流程。Windows 的组件助手
-仅提供单个组件命令，尚不能执行这一完整步骤。真实固件处理还需要对应助手的宿主工具。
+固件助手必须支持 `patch-firmware` 和所选版本的完整补丁流程。Windows x64 内置配方使用
+`native-components` 中的完整助手。未手动指定 `guest_install` 时，第 7 步在本机自动准备并校验输入。
 
 ## 从已有设备快速置备
 
@@ -316,9 +316,10 @@ sinapisctl ios apply-delta --base /data/work/cfw/both.json \
 ### 补齐已提取的 iOS 26.6.2 文件集
 
 `ios prepare-guest` 为 iPhone17,3 / 26.6.2 / 23G90 的基础 CFW 清单补入 Preboot、
-seputil、launchd_cache_loader 和 mobileactivationd。基础清单须已包含处理和签名完成的
-launchd、vphoned、LaunchDaemon/launchd 缓存、GPU bundle，以及所需的 Cryptex 和 dylib。
-这四个待处理文件不应预先出现在基础清单中。
+seputil、launchd_cache_loader 和 mobileactivationd。这四个待处理文件不应预先出现在基础清单中。
+基础清单须包含 vphoned、LaunchDaemon/launchd 缓存、GPU bundle，以及所需的 Cryptex 和 dylib。
+如果基础清单没有 `/mnt1/sbin/launchd`，会使用同一客体采集的原件和助手的 `patch-launchd` 命令补齐；
+已经包含该文件的旧清单保留原条目，仍须通过文件校验。
 
 `--originals` 目录保存从同一已恢复客体读取的原件，保留 `mnt1/…`、`mnt6/…` 路径，
 包括 SystemVersion.plist。程序从 `mnt6/*/usr/standalone/firmware/devicetree.img4`
@@ -342,7 +343,7 @@ launchd、vphoned、LaunchDaemon/launchd 缓存、GPU bundle，以及所需的 C
 `guest-prepared-*` 目录。该目录须随最终清单保留。
 
 成功时标准输出返回清单路径、记录路径、实际 Preboot 目标、总文件数和总字节数；
-助手日志写入标准错误。四项替换的 `previous_sha256` 来自原件副本，最终清单通过安装器
+助手日志写入标准错误。各项替换的 `previous_sha256` 来自原件副本，最终清单通过安装器
 共用的完整性校验后才发布。处理失败或取消时清理本次生成目录，已有清单继续保留。
 将返回的清单路径作为下方安装输入中的 `payload_manifest`。
 

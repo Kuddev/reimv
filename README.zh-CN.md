@@ -6,7 +6,7 @@
 
 **基于 Go 与 Mujica UI 的原生虚拟机启动器**
 
-Windows x64 正式版 · [下载 ReimV v0.1.4](https://github.com/Kuddev/reimv/releases/tag/v0.1.4) · [FastQVM 引擎源码](https://github.com/Kuddev/fastqvm)
+Windows x64 正式版 · [下载 ReimV v0.1.5](https://github.com/Kuddev/reimv/releases/tag/v0.1.5) · [FastQVM 引擎源码](https://github.com/Kuddev/fastqvm)
 
 <p>
   <a href="https://reimv.ketty.ccwu.cc/?lang=zh"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-reimv.ketty.ccwu.cc-0023FB?style=for-the-badge" alt="官方网站" /></a>
@@ -39,9 +39,9 @@ Windows x64 正式版 · [下载 ReimV v0.1.4](https://github.com/Kuddev/reimv/r
 
 **在独立窗口里操作已有的 iOS 设备。** 从设备页启动手机，从屏幕底部上滑解锁，在侧边工具栏截屏或管理快照。切回主窗口，设备概览会同步显示当前画面。
 
-[**下载 Windows x64 启动器**](https://github.com/Kuddev/reimv/releases/download/v0.1.4/reimv-0.1.4-windows-amd64.zip) · [安装与验收](docs/windows-test.md) · [IPA 开发指南](docs/windows-ios-devloop.md)
+[**下载 Windows x64 启动器**](https://github.com/Kuddev/reimv/releases/download/v0.1.5/reimv-0.1.5-windows-amd64.zip) · [安装与验收](docs/windows-test.md) · [IPA 开发指南](docs/windows-ios-devloop.md)
 
-**AMD Vulkan 更新：** [渲染器更新包](https://github.com/Kuddev/reimv/releases/tag/v0.1.4)与启动器分开提供。只更新 `reimv.exe` 不会替换已有引擎中的渲染器，请参阅[更新步骤](docs/windows-test.md#renderer-update)。
+**AMD Vulkan 更新：** [渲染器更新包](https://github.com/Kuddev/reimv/releases/tag/v0.1.5)与启动器分开提供。只更新 `reimv.exe` 不会替换已有引擎中的渲染器，请参阅[更新步骤](docs/windows-test.md#renderer-update)。
 
 > **下载前请确认：** 本次发布的是未签名的 Windows x64 启动器正式版。开源宿主组件（含 `fastqvm.exe` 与 AMD Vulkan 兼容渲染器的引擎包、恢复工具与固件助手）统一发布在 [`native-components`](https://github.com/Kuddev/reimv/releases/tag/native-components)；运行或完成新机安装所需的 Apple 固件及合法授权客体材料须由用户自行准备。
 >
@@ -73,7 +73,7 @@ Windows x64 正式版 · [下载 ReimV v0.1.4](https://github.com/Kuddev/reimv/r
 - **基线快照与 AI MCP 自动化：** 基于 `qcow2` 外部写层与 SHA-256 校验管理快拆快照；内置基于 `virtio-vsock` 的 stdio MCP JSON-RPC 2.0 服务（`reimv mcp`），提供 `ios_ui_snapshot`、`ios_ui_query`、`ios_ui_click`、`ios_ui_fill`、`ios_ui_wait_for`、`ios_ui_assert`、`ios_ui_diff` 等语义元素树工具。
 - **可核验运行时缓存：** 固定 TOML 运行时配方、SHA-256 内容缓存、断点续传、单文件镜像源、HTTP(S)/SOCKS5 代理与缓存清理。
 
-> **当前预览版边界：** 新建向导离线读取受支持的机型与 iOS 配方，支持 1–2048 GiB 稀疏磁盘。原生准备已接入两份 Apple 固件的下载、续传和机型/版本校验，缺少完整准备组件时保留文件并明确暂停。Windows 从原始 IPSW 到首次启动的完整自动恢复流程仍在持续收口中。
+> **Windows 新建任务停在第 5 或第 7 步？** 正常退出旧版启动器和后台服务，用 v0.1.5 打开原数据目录，在原任务上点「继续」或「重试」。内置 iPhone 16（23G90）配方在本机准备安装文件，不需要 WSL、群内预装镜像或他人的 SSH 凭据。不要删除原任务，详见[恢复步骤](docs/windows-test.md#setup-retry)。
 
 ## FastQVM 引擎性能对照（对比 QEMU / `qemu-vphone`）
 
