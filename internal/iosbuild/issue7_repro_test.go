@@ -218,6 +218,12 @@ func TestUSBMuxZeroWindowProbeRecoversDroppedWindowUpdate(t *testing.T) {
 func TestInstallResumesPartialFileFromOffsetAndRecoversCorruptPrefix(t *testing.T) {
 	dir := t.TempDir()
 	content := bytes.Repeat([]byte("dyld-cache-segment-"), 12000) // ~228 KiB
+	prefixLen := len(content) * 92 / 100
+	if os.Getenv("REIMV_TEST_ISSUE7_LARGE") == "1" {
+		// Exact byte counts from the Windows report, using synthetic data.
+		content = bytes.Repeat([]byte("0123456789abcdef"), 113442816/16)
+		prefixLen = 105218048
+	}
 	file := GuestFile{
 		Source: "dyld.03",
 		Target: "/mnt1/System/dyld.03",
@@ -229,8 +235,6 @@ func TestInstallResumesPartialFileFromOffsetAndRecoversCorruptPrefix(t *testing.
 		t.Fatal(err)
 	}
 	temp := file.Target + ".sinapis-" + file.SHA256[:16] + ".partial"
-	prefixLen := len(content) * 92 / 100
-
 	// Use a real in-memory SFTP server over net.Pipe so WriteFileAt is exercised end-to-end.
 	var mu sync.Mutex
 	files := map[string][]byte{
@@ -302,9 +306,7 @@ func TestInstallResumesPartialFileFromOffsetAndRecoversCorruptPrefix(t *testing.
 				name := handles[hid]
 				cur := files[name]
 				if off+len(chunk) > len(cur) {
-					grown := make([]byte, off+len(chunk))
-					copy(grown, cur)
-					cur = grown
+					cur = append(cur, make([]byte, off+len(chunk)-len(cur))...)
 				}
 				copy(cur[off:], chunk)
 				files[name] = cur

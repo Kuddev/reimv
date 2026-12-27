@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/Kuddev/reimv/internal/filelock"
+	"github.com/Kuddev/reimv/internal/nativeios"
 	"github.com/Kuddev/reimv/internal/provision"
 	"github.com/Kuddev/reimv/internal/uiapi"
 )
@@ -139,7 +140,12 @@ func (b *Backend) startPreparation(store provision.Store, id string, driver prov
 	b.preparations[key] = run
 	b.mu.Unlock()
 	go func() {
-		_, _ = b.runPreparation(ctx, store, id, run, func(task uiapi.Task) {
+		defer cancel()
+		// A retry of an already completed task emits no transition. Do not
+		// treat that no-op as permission to clean up a historical install.
+		completedNow := false
+		record, err := b.runPreparation(ctx, store, id, run, func(task uiapi.Task) {
+			completedNow = task.State == "completed"
 			b.mu.Lock()
 			publish := b.OnTask
 			b.mu.Unlock()
@@ -147,7 +153,12 @@ func (b *Backend) startPreparation(store provision.Store, id string, driver prov
 				publish(task.Clone())
 			}
 		})
-		cancel()
+		// Completion is already durable and published. Reclaim only verified
+		// staging images, never make setup or a waiting CLI depend on cleanup.
+		if _, native := driver.(nativeProvisioner); native && err == nil && completedNow &&
+			record.Request.System == "ios" && record.Recipe.ID != provision.TemplateRecipe {
+			_, _ = nativeios.PrunePreparation(ctx, filepath.Dir(store.Root), id, true)
+		}
 	}()
 	record, err := store.Read(id)
 	if err != nil {

@@ -258,6 +258,32 @@ func (s Store) Read(id string) (Record, error) {
 	return record, nil
 }
 
+// WithCompleted excludes concurrent runs and task edits while a driver retires
+// private staging files. Never infer success from the last step alone: saving
+// the final checkpoint can still fail after setup returns.
+func (s Store) WithCompleted(id string, fn func(Record) error) error {
+	path, err := s.path(id)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(path); err != nil {
+		return err
+	}
+	lock, err := s.lock(id)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	r, err := s.Read(id)
+	if err != nil {
+		return err
+	}
+	if r.Task.State != "completed" || r.Task.CanResume || r.Task.CanRetry {
+		return errors.New("准备任务尚未完成，保留全部续传和恢复文件")
+	}
+	return fn(r)
+}
+
 func (s Store) List() ([]Record, error) {
 	entries, err := os.ReadDir(s.Root)
 	if errors.Is(err, os.ErrNotExist) {

@@ -42,6 +42,19 @@ $env:SINAPIS_DATA_DIR = 'D:\ReimVData'
 - **第 7 步，`prepared CFW payload is missing /mnt1/sbin/launchd`**：点「重试」。新版可从旧版保存的代理清单继续，复核来源后生成完整清单。无需重新恢复已完成的系统。大文件校验和安装可能耗时数分钟。
 - **第 7 步，非 ASCII / 中文数据目录或大文件 SFTP 中断**：v0.1.6 起 Windows 引擎与伴生盘命令自动在 `cmd.Dir` 下传递纯 ASCII 相对文件名，固件收据改用路径无关摘要；对 APFS Sealed 系统卷自动跳过离线直写并走 SSH ramdisk SFTP 流水线，支持大文件 `.partial` 断点续传与同 ramdisk 会话内断连自动重连。若使用 `sinapis-restore-core.exe` 且系统非 Unicode 代码页无法映射目录字符且卷禁用了 8.3 短路径，请改用纯 ASCII 数据目录或 NTFS junction。
 
+## 已完成安装的磁盘回收
+
+内置 iPhone 16（23G90 / 23E5207q）首次准备成功并写入最终任务后，后台会核验并移除任务内可重新下载的 IPSW、部分原版恢复镜像和自动安装的流式卷。只处理已知相对路径、字节数和 SHA-256 均相符的文件。保留虚拟磁盘、写层、快照、恢复凭据、日志与自备输入。此操作降低安装**完成后**的占用，不降低安装预检要求，也不清理失败、暂停或尚可重试的任务。
+
+旧版已完成任务可以手动回收。`TASK_ID` 是 `数据目录\tasks\` 中 JSON 的文件名（不含 `.json`），不是设备 UUID。先预览，再执行：
+
+```powershell
+.\reimvctl.exe cache prune-ios --data-dir 'D:\ReimVData' TASK_ID
+.\reimvctl.exe cache prune-ios --data-dir 'D:\ReimVData' --apply TASK_ID
+```
+
+`files` 是通过校验的相对路径，`kept` 是不匹配而保留的候选项。`unique_file_bytes` 对硬链接只计一次，不代表实际增加的可用空间。若中途退出或文件正在使用，退出占用程序后重跑即可。不影响已有设备启动，但重新制作安装包时可能需要再次下载。需要保留离线安装材料时，请将独立副本放在任务目录外。
+
 <a id="renderer-update"></a>
 
 ## 更新 AMD Vulkan 渲染器

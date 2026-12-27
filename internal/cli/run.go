@@ -44,6 +44,7 @@ const Help = `ReimV v0.1 开发预览
   reimv recipe list
   reimv runtime fetch [--cache DIR] [--proxy URL] RECIPE
   reimv cache list|remove [--cache DIR] [SHA256]
+  reimv cache prune-ios --data-dir DIR [--apply] TASK_ID
   reimv ipa inspect [--plan] [--ios-version VERSION] [--device-family 1|2] [--capability NAME=true|false] FILE.ipa
   reimv ipa prepare --output NEW.ipa [--signer RCODESIGN] [--strip-incompatible] [--strip-watch] [--require-bundle ID] [--ios-version V] [--capability NAME=true|false] FILE.ipa
   reimv ios fetch-cryptex --version 26.6.2 --directory DIR

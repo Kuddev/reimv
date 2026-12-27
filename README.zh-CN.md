@@ -137,7 +137,10 @@ reimv recipe list
 reimv runtime fetch --proxy http://127.0.0.1:7890 ios-vphone-macos
 reimv cache list
 reimv cache remove SHA256
+reimv cache prune-ios --data-dir DIR TASK_ID
 ```
+
+内置 iPhone 16（23G90）任务成功完成后，后台会核验并回收可重建的安装镜像。旧版已完成任务可用 `prune-ios` 预览，确认后在任务 ID 前加 `--apply`。不会清理未完成任务、虚拟磁盘或快照。详见[安装缓存回收](docs/windows-test.md#已完成安装的磁盘回收)。
 
 下载中断后重跑相同命令即可自动续传。`--cache DIR` 指定缓存目录；`--mirror URL` 为单文件配方添加镜像地址，同时仍严格校验原配方的 SHA-256 摘要；省略 `--proxy` 时自动读取标准代理环境变量。
 

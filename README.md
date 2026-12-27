@@ -137,7 +137,10 @@ reimv recipe list
 reimv runtime fetch --proxy http://127.0.0.1:7890 ios-vphone-macos
 reimv cache list
 reimv cache remove SHA256
+reimv cache prune-ios --data-dir DIR TASK_ID
 ```
+
+Completed built-in iPhone 16 (23G90) setups automatically retire verified, reproducible staging images. For an older completed task, `prune-ios` previews the files; add `--apply` before the task ID to remove them. Supply the absolute data directory and the ID from `tasks/<ID>.json`. This does not compact VM disks, remove snapshots, or discard resumable installations. Rebuilding installation media can require a fresh download.
 
 Rerun an interrupted download to resume automatically. Use `--cache DIR` to select a cache directory and `--mirror URL` to supply an alternate download URL for a single-file recipe while keeping its pinned SHA-256 check. Standard proxy environment variables apply when `--proxy` is omitted.
 
