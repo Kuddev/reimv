@@ -13,7 +13,7 @@ import sys
 import zipfile
 
 SOURCE = Path(__file__).resolve().parent
-DEFAULT_OUT = Path.home() / ".local/state/sinapis/ipa-sample-omni/artifacts"
+DEFAULT_OUT = Path.home() / ".local/state/reimv/ipa-sample-omni/artifacts"
 
 
 def tool(value, fallback):
@@ -41,11 +41,11 @@ def main():
     linker = tool(args.linker, Path("/usr/lib/llvm-18/bin/ld64.lld"))
     out.mkdir(parents=True, exist_ok=True)
     work = out / "build"
-    app = out / "Payload/SinapisHello.app"
+    app = out / "Payload/ReimVHello.app"
     work.mkdir(parents=True, exist_ok=True)
     app.mkdir(parents=True, exist_ok=True)
     obj = work / "Hello.o"
-    exe = app / "SinapisHello"
+    exe = app / "ReimVHello"
     # Relative inputs and fixed debug directories make paths reproducible.
     compile_cmd = [clang, "-target", "arm64-apple-ios15.0", "-fobjc-arc",
                    "-fobjc-runtime=ios-15.0", "-ffreestanding", "-fno-stack-protector",
@@ -73,11 +73,11 @@ def main():
     exe.chmod(0o755)
     metadata = {
         "CFBundleDevelopmentRegion": "en",
-        "CFBundleDisplayName": "Sinapis Hello",
-        "CFBundleExecutable": "SinapisHello",
-        "CFBundleIdentifier": "dev.sinapis.hello",
+        "CFBundleDisplayName": "ReimV Hello",
+        "CFBundleExecutable": "ReimVHello",
+        "CFBundleIdentifier": "dev.reimv.hello",
         "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleName": "SinapisHello",
+        "CFBundleName": "ReimVHello",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": "1.0",
         "CFBundleVersion": "1",
@@ -97,17 +97,17 @@ def main():
     (app / "Info.plist").write_bytes(plistlib.dumps(metadata, sort_keys=True))
     (app / "PkgInfo").write_bytes(b"APPL????")
     shutil.copyfile(SOURCE / "LICENSE", app / "LICENSE")
-    ipa = out / "SinapisHello.ipa"
+    ipa = out / "ReimVHello.ipa"
     # Explicit file list prevents stale signing files from entering a rebuild.
     with zipfile.ZipFile(ipa, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        for name in ["Info.plist", "LICENSE", "PkgInfo", "SinapisHello"]:
-            member = zipfile.ZipInfo(f"Payload/SinapisHello.app/{name}", (2026, 1, 1, 0, 0, 0))
+        for name in ["Info.plist", "LICENSE", "PkgInfo", "ReimVHello"]:
+            member = zipfile.ZipInfo(f"Payload/ReimVHello.app/{name}", (2026, 1, 1, 0, 0, 0))
             member.create_system = 3
-            member.external_attr = (0o100755 if name == "SinapisHello" else 0o100644) << 16
+            member.external_attr = (0o100755 if name == "ReimVHello" else 0o100644) << 16
             member.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(member, (app / name).read_bytes(), compresslevel=9)
     digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
-    (out / "SinapisHello.ipa.sha256").write_text(f"{digest}  SinapisHello.ipa\n", encoding="utf-8")
+    (out / "ReimVHello.ipa.sha256").write_text(f"{digest}  ReimVHello.ipa\n", encoding="utf-8")
     report = {"ipa": str(ipa), "sha256": digest, "bytes": ipa.stat().st_size,
               "bundle_id": metadata["CFBundleIdentifier"], "minimum_ios": "15.0",
               "architecture": "arm64", "signing": "LLD ad-hoc; guest vphoned must re-sign the bundle",

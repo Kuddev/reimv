@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kuddev/reimv/internal/brand"
 	"github.com/Kuddev/reimv/internal/daemon"
 	"github.com/Kuddev/reimv/internal/engine"
 	"github.com/Kuddev/reimv/internal/vm"
@@ -84,7 +85,7 @@ exit 2
 	if err != nil || strings.Count(string(log), panicLine) != 3 {
 		t.Fatal(err, string(log))
 	}
-	pipelines, err := filepath.Glob(filepath.Join(os.Getenv("XDG_CACHE_HOME"), "sinapis", "pipeline-v1", "*", "attempts"))
+	pipelines, err := filepath.Glob(filepath.Join(brand.Root(os.Getenv("XDG_CACHE_HOME")), "pipeline-v1", "*", "attempts"))
 	if err != nil || len(pipelines) != 1 {
 		t.Fatal(pipelines, err)
 	}

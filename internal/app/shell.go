@@ -121,7 +121,7 @@ func (m *Model) sidebar(c ui.C) {
 	}
 	ui.Column(c.Part("sidebar")).Width(width).FillHeight().Background(m.palette.Sidebar).Border(design.Hairline, m.palette.Hairline).Draw(m.sidebarDraw).DrawOver(m.sidebarEntrance.after).Children(func() {
 		ui.Row(c).Height(design.TitlebarHeight).FillWidth().PadX(design.S16).Gap(design.S6).Items(ui.Center).MovesWindow().Children(func() {
-			ui.Slot(c).Size(design.SpecChipHeight, design.SpecChipHeight).Draw(drawSinapisMark)
+			ui.Slot(c).Size(design.SpecChipHeight, design.SpecChipHeight).Draw(drawReimVMark)
 			if !compact {
 				ui.Text(c, "ReimV").FontSize(design.FontH3).Bold()
 				ui.Spacer(c)

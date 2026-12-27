@@ -21,7 +21,7 @@ spec = importlib.util.spec_from_file_location("ios_bench", Path(__file__).with_n
 bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)
 CONTAINER = "/var/mobile/Containers/Data/Application/FEDCBA98-7654-3210-ABCD-0123456789AB"
-REPORT = CONTAINER + "/Documents/SinapisBench.json"
+REPORT = CONTAINER + "/Documents/ReimVBench.json"
 
 
 def scene(name="scroll", **changes):
@@ -82,7 +82,7 @@ class BenchTests(unittest.TestCase):
     def ipa(self, name=bench.BUNDLE):
         path = self.folder / "bench.ipa"
         with zipfile.ZipFile(path, "w") as z:
-            z.writestr("Payload/SinapisBench.app/Info.plist", plistlib.dumps({"CFBundleIdentifier": name}))
+            z.writestr("Payload/ReimVBench.app/Info.plist", plistlib.dumps({"CFBundleIdentifier": name}))
         return path
 
     def test_install_launch_and_poll_through_tcp_bridge(self):
@@ -360,7 +360,7 @@ class BenchTests(unittest.TestCase):
     def test_display_requires_ready_marker(self):
         rc, log, calls = self.sample([report(complete=False)], self.capture)
         self.assertEqual((rc, calls), (2, 0))
-        self.assertIn("requires SinapisBench 1.2", log)
+        self.assertIn("requires ReimVBench 1.2", log)
 
     def serve_qmp(self, unix=False):
         events = []

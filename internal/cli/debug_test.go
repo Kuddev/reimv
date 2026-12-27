@@ -40,7 +40,7 @@ func TestDebugCLIRecordsGuestEvidenceAndPreservesFiles(t *testing.T) {
 			return
 		}
 		methods = append(methods, q.Method)
-		result := map[string]any{"bundle_id": "dev.sinapis.hello", "pid": 42, "verified": true, "source": "frontboard"}
+		result := map[string]any{"bundle_id": "dev.reimv.hello", "pid": 42, "verified": true, "source": "frontboard"}
 		if q.Method == "screen.screenshot" {
 			result = map[string]any{"mime_type": "image/jpeg", "width": 2, "height": 3, "bytes": picture.Len(), "data": picture.Bytes()}
 		}
@@ -48,7 +48,7 @@ func TestDebugCLIRecordsGuestEvidenceAndPreservesFiles(t *testing.T) {
 			result = map[string]any{"locked": false}
 		}
 		if q.Method == "logs.syslog" {
-			if q.Params["process"] != "SinapisHello" || q.Params["message_contains"] != "dev.sinapis.hello" {
+			if q.Params["process"] != "ReimVHello" || q.Params["message_contains"] != "dev.reimv.hello" {
 				t.Error(q.Params)
 			}
 			result = map[string]any{"entries": []any{}, "count": 0, "truncated": false}
@@ -60,7 +60,7 @@ func TestDebugCLIRecordsGuestEvidenceAndPreservesFiles(t *testing.T) {
 	for _, args := range [][]string{
 		{"ios", "foreground", "--endpoint", srv.URL},
 		{"ios", "unlock", "--endpoint", srv.URL},
-		{"ios", "logs", "--endpoint", srv.URL, "--process", "SinapisHello", "--contains", "dev.sinapis.hello", "--seconds", "0.1"},
+		{"ios", "logs", "--endpoint", srv.URL, "--process", "ReimVHello", "--contains", "dev.reimv.hello", "--seconds", "0.1"},
 	} {
 		if err := Run(context.Background(), args, &out, &stderr); err != nil {
 			t.Fatal(err)

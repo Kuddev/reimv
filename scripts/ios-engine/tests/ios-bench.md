@@ -1,4 +1,4 @@
-# SinapisBench 自动采集
+# ReimVBench 自动采集
 
 在本目录运行 `ios-bench.py`，仅依赖 Python 3.10 及以上的标准库。使用已解锁的测试 VM，保持测试应用在前台。把真实测试文件和报告保存在仓库外。
 
@@ -7,20 +7,20 @@
 Linux 直连 vphoned 的 Unix HTTP 套接字。将示例路径替换为本机的套接字、IPA 和新报告路径。
 
 ```sh
-python3 ios-bench.py --unix /tmp/lab/guest --ipa /tmp/SinapisBench.ipa --launch --out /tmp/before.json
+python3 ios-bench.py --unix /tmp/lab/guest --ipa /tmp/ReimVBench.ipa --launch --out /tmp/before.json
 python3 ios-bench.py --unix /tmp/lab/guest --restart --out /tmp/after.json --baseline /tmp/before.json
 ```
 
 Windows 可使用本机 vphoned HTTP 桥接的实际端口。下面的端口仅作示例。
 
 ```powershell
-python ios-bench.py --tcp 127.0.0.1:1339 --ipa D:\Lab\SinapisBench.ipa --launch --out D:\Lab\before.json
+python ios-bench.py --tcp 127.0.0.1:1339 --ipa D:\Lab\ReimVBench.ipa --launch --out D:\Lab\before.json
 python ios-bench.py --tcp 127.0.0.1:1339 --restart --out D:\Lab\after.json --baseline D:\Lab\before.json
 ```
 
-- `--ipa` 上传、安装并检查包名 `dev.sinapis.bench`，从安装回执取数据容器。已安装时省略，脚本改用 `apps.data_dir`，也可以用 `--data-container` 指定安装回执中的路径。
-- `--launch` 发送一次启动请求。复测用 `--restart` 先停止 SinapisBench。两者都先读取上次的 `run_id`，只采集新一轮结果。省略这两项可直接读取已有报告或继续观察当前进度。
-- 采集仅访问数据容器中的 `Documents/SinapisBench.json`。Unix 直连使用 HTTP GET，TCP 桥接使用 `files.read`。每次更新原子写入 `--out`，已有同名文件时拒绝覆盖。轮询间隔默认 5 秒，超时默认 900 秒，可用 `--interval` 和 `--timeout` 调整。中断或超时会保留已收到的报告。
+- `--ipa` 上传、安装并检查包名 `dev.reimv.bench`，从安装回执取数据容器。已安装时省略，脚本改用 `apps.data_dir`，也可以用 `--data-container` 指定安装回执中的路径。
+- `--launch` 发送一次启动请求。复测用 `--restart` 先停止 ReimVBench。两者都先读取上次的 `run_id`，只采集新一轮结果。省略这两项可直接读取已有报告或继续观察当前进度。
+- 采集仅访问数据容器中的 `Documents/ReimVBench.json`。Unix 直连使用 HTTP GET，TCP 桥接使用 `files.read`。每次更新原子写入 `--out`，已有同名文件时拒绝覆盖。轮询间隔默认 5 秒，超时默认 900 秒，可用 `--interval` 和 `--timeout` 调整。中断或超时会保留已收到的报告。
 
 ## Windows 宿主计数器
 
@@ -99,7 +99,7 @@ python3 ios-bench.py --tcp "$GUEST" --typing-qmp "$QMP" --typing-burst --restart
 
 ## 原生手势压力测试
 
-使用 SinapisBench 1.4 的 `--touch` 构建。将 `--touch-qmp` 指向同一台 VM 的控制套接字，保持设备解锁，测试期间不要手动操作。
+使用 ReimVBench 1.4 的 `--touch` 构建。将 `--touch-qmp` 指向同一台 VM 的控制套接字，保持设备解锁，测试期间不要手动操作。
 
 Windows 对照测试先连续运行两轮 Touch，第二轮只用 `--restart`，再安装 Auto。
 每轮都用不同的输出文件，在切换安装包前确认上一轮 `complete=true` 并保存报告。
@@ -110,7 +110,7 @@ Windows 对照测试先连续运行两轮 Touch，第二轮只用 `--restart`，
 ```sh
 python3 ../../../samples/bench/build.py --touch --out /tmp/bench-touch
 python3 ios-bench.py --unix /tmp/lab/guest --touch-qmp /tmp/lab/ctl \
-  --ipa /tmp/bench-touch/SinapisBench.ipa --launch --out /tmp/touch.json
+  --ipa /tmp/bench-touch/ReimVBench.ipa --launch --out /tmp/touch.json
 ```
 
 Windows 可用本机 TCP 端口。复测已安装的手势版时执行以下命令。
@@ -134,14 +134,14 @@ Windows 上可用采集日志中的 `start_ns`、`end_ns` 与引擎日志的 `to
 
 ## 同步抽样 F7 画面
 
-SinapisBench 1.2 起可以对照应用回调和宿主收到的画面。在运行引擎的主机执行，选用同一台 VM 的 vphoned、QMP 和设备目录。关闭该设备的显示窗口，保持 VM 运行。采集器遵守显示锁，窗口已占用显示时会报告采集失败。
+ReimVBench 1.2 起可以对照应用回调和宿主收到的画面。在运行引擎的主机执行，选用同一台 VM 的 vphoned、QMP 和设备目录。关闭该设备的显示窗口，保持 VM 运行。采集器遵守显示锁，窗口已占用显示时会报告采集失败。
 
 ```sh
 python3 ios-bench.py --tcp 127.0.0.1:1339 --restart --out /tmp/run.json \
-  --capture /opt/sinapis/sinapis-frame-capture --qmp tcp://127.0.0.1:4444 --bundle /tmp/lab/iPhone16
+  --capture /opt/reimv/reimv-frame-capture --qmp tcp://127.0.0.1:4444 --bundle /tmp/lab/iPhone16
 ```
 
-Windows 使用相同参数，将 `--capture` 指向 `sinapis-frame-capture.exe`。启用后默认每 0.65 秒读取一次进度。场景进入测量期时，工具按 60 Hz 上限抽样 2 秒，在采样前后核对轮次、已完成项数和测量状态。临时截图随采样结束清理。应用报告仍写入 `--out`，另存 `run.json.f7.json`。抽样会启用实际显示输出并增加宿主负载，比较两轮时应使用相同配置。
+Windows 使用相同参数，将 `--capture` 指向 `reimv-frame-capture.exe`。启用后默认每 0.65 秒读取一次进度。场景进入测量期时，工具按 60 Hz 上限抽样 2 秒，在采样前后核对轮次、已完成项数和测量状态。临时截图随采样结束清理。应用报告仍写入 `--out`，另存 `run.json.f7.json`。抽样会启用实际显示输出并增加宿主负载，比较两轮时应使用相同配置。
 
 - `rgb_changes_per_s` 统计采样期间整屏 RGB 发生变化的次数，包含计时文字和进度条。视频的新画面数不能直接从这个指标推算。
 - `p95_ms` 取自 F7 发布时钟，`callback_p95_ms` 是应用整段测量期的回调间隔。序列有缺帧时，工具跳过跨缺口的间隔，`gaps` 给出缺帧数。

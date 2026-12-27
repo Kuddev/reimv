@@ -13,9 +13,9 @@ import (
 
 // The iPhoneOS binary from build 49067877106 includes the patched icli libraries.
 const (
-	SinapisVphonedSHA256 = "552330e858414b09361ba9f5089a9c258e5182fbb767288aa1fdd591ee58514d"
-	SinapisVphonedSize   = 10848368
-	agentStagingPath     = "/var/root/Library/Caches/vphoned.next"
+	VphonedSHA256    = "552330e858414b09361ba9f5089a9c258e5182fbb767288aa1fdd591ee58514d"
+	VphonedSize      = 10848368
+	agentStagingPath = "/var/root/Library/Caches/vphoned.next"
 )
 
 type AgentRuntime struct {
@@ -50,8 +50,8 @@ func (h AgentRuntime) verify() error {
 	if knownVphoned2171(h.Hash) {
 		return errors.New("客体仍在运行原版 vphoned 2.17.1，检查是否加载了升级前的快照")
 	}
-	if h.Hash != SinapisVphonedSHA256 {
-		return fmt.Errorf("客体 vphoned 与签名包 SHA-256 不一致，预期 %s", SinapisVphonedSHA256)
+	if h.Hash != VphonedSHA256 {
+		return fmt.Errorf("客体 vphoned 与签名包 SHA-256 不一致，预期 %s", VphonedSHA256)
 	}
 	if h.Device.Version != h.IOS || h.Device.Product == "" {
 		return errors.New("新版代理未确认 iOS 版本和设备型号")
@@ -59,8 +59,8 @@ func (h AgentRuntime) verify() error {
 	return nil
 }
 
-// VerifySinapisAgent checks the resident process, including after a loadvm.
-func (c *Client) VerifySinapisAgent(ctx context.Context) (AgentRuntime, error) {
+// VerifyReimVAgent checks the resident process, including after a loadvm.
+func (c *Client) VerifyReimVAgent(ctx context.Context) (AgentRuntime, error) {
 	h, err := c.agentRuntime(ctx)
 	if err != nil {
 		return h, err
@@ -68,12 +68,12 @@ func (c *Client) VerifySinapisAgent(ctx context.Context) (AgentRuntime, error) {
 	return h, h.verify()
 }
 
-// UpdateSinapisAgent uses vphoned's own verified cache and launchd restart.
+// UpdateReimVAgent uses vphoned's own verified cache and launchd restart.
 // The installed system executable remains the boot fallback. No arbitrary
 // guest paths or executable hashes are accepted.
-func (c *Client) UpdateSinapisAgent(ctx context.Context, image []byte) (AgentRuntime, error) {
+func (c *Client) UpdateReimVAgent(ctx context.Context, image []byte) (AgentRuntime, error) {
 	sum := sha256.Sum256(image)
-	if len(image) != SinapisVphonedSize || hex.EncodeToString(sum[:]) != SinapisVphonedSHA256 {
+	if len(image) != VphonedSize || hex.EncodeToString(sum[:]) != VphonedSHA256 {
 		return AgentRuntime{}, errors.New("vphoned 文件长度或 SHA-256 与已发布的 iOS ARM64 版本不符")
 	}
 	return c.applyAgent(ctx, image)
@@ -97,7 +97,7 @@ func (c *Client) applyAgent(ctx context.Context, image []byte) (AgentRuntime, er
 	if current.Instance != old.Instance || current.Hash != old.Hash {
 		return current, errors.New("上传期间客体服务已切换，未提交更新")
 	}
-	raw, applyErr := c.RPC(ctx, "agent.apply_update", map[string]string{"sha256": SinapisVphonedSHA256})
+	raw, applyErr := c.RPC(ctx, "agent.apply_update", map[string]string{"sha256": VphonedSHA256})
 	var rejected *RPCRejection
 	if errors.As(applyErr, &rejected) {
 		return old, applyErr

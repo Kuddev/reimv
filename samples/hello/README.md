@@ -1,8 +1,8 @@
-# Sinapis Hello
+# ReimV Hello
 
 用于完整 iOS 客体安装、启动、点击、英文键盘和基础调试验收的原生 UIKit 应用。
-Bundle ID 为 `dev.sinapis.hello`，最低 iOS 15.0，仅包含设备用 arm64 架构。
-界面显示 **Sinapis Hello**、`Taps: 0`、**Tap me** 按钮和 **English text** 输入框。
+Bundle ID 为 `dev.reimv.hello`，最低 iOS 15.0，仅包含设备用 arm64 架构。
+界面显示 **ReimV Hello**、`Taps: 0`、**Tap me** 按钮和 **English text** 输入框。
 计数与文本保存在当前进程内，重新启动后重置。
 
 ## 构建
@@ -17,15 +17,15 @@ Python 仅使用标准库；构建脚本不联网、不下载 SDK。
 python3 samples/hello/build.py \
   --clang /usr/bin/clang \
   --linker /usr/lib/llvm-18/bin/ld64.lld \
-  --out /home/dev/.local/state/sinapis/ipa-sample-omni/artifacts
+  --out /home/dev/.local/state/reimv/ipa-sample-omni/artifacts
 ```
 
 `--out` 必须位于仓库外。默认值为当前用户的
-`~/.local/state/sinapis/ipa-sample-omni/artifacts`。产物包括：
+`~/.local/state/reimv/ipa-sample-omni/artifacts`。产物包括：
 
-- `SinapisHello.ipa`：可交给 vphoned 签名安装的应用归档。
-- `Payload/SinapisHello.app/SinapisHello`：Mach-O 主程序。
-- `SinapisHello.ipa.sha256`：IPA 的 SHA-256。
+- `ReimVHello.ipa`：可交给 vphoned 签名安装的应用归档。
+- `Payload/ReimVHello.app/ReimVHello`：Mach-O 主程序。
+- `ReimVHello.ipa.sha256`：IPA 的 SHA-256。
 - `build.json`、`build.log`：输入哈希、工具版本、命令和编译输出。
 - `build/Hello.o`：包含 DWARF 的对象文件；最终可执行文件保留函数符号和 UUID。
 
@@ -60,13 +60,13 @@ vphoned 对应用包重新签名；不需要 Apple 账号。其目标是支持�
 
 ## 主机检查
 
-本项目的检查命令是 `sinapis ipa inspect`。检查与安装都支持相对路径，按调用命令时的
+本项目的检查命令是 `reimv ipa inspect`。检查与安装都支持相对路径，按调用命令时的
 工作目录解析；以下示例使用完整产物路径：
 
 ```sh
-sinapis --json ipa inspect /home/dev/.local/state/sinapis/ipa-sample-omni/artifacts/SinapisHello.ipa
-file /home/dev/.local/state/sinapis/ipa-sample-omni/artifacts/Payload/SinapisHello.app/SinapisHello
-llvm-objdump --macho --private-headers /home/dev/.local/state/sinapis/ipa-sample-omni/artifacts/Payload/SinapisHello.app/SinapisHello
+reimv --json ipa inspect /home/dev/.local/state/reimv/ipa-sample-omni/artifacts/ReimVHello.ipa
+file /home/dev/.local/state/reimv/ipa-sample-omni/artifacts/Payload/ReimVHello.app/ReimVHello
+llvm-objdump --macho --private-headers /home/dev/.local/state/reimv/ipa-sample-omni/artifacts/Payload/ReimVHello.app/ReimVHello
 ```
 
 检查应显示 Mach-O 64-bit arm64 executable、`LC_BUILD_VERSION` 的 `platform ios` /
@@ -76,22 +76,22 @@ llvm-objdump --macho --private-headers /home/dev/.local/state/sinapis/ipa-sample
 
 ## 客体验收
 
-由管理目标客体的会话执行以下命令；`SINAPIS_HELLO_ENDPOINT` 设置为该客体的实际端点。
-先用 `sinapis help` 核对已部署 CLI 的命令版本。
+由管理目标客体的会话执行以下命令；`REIMV_HELLO_ENDPOINT` 设置为该客体的实际端点。
+先用 `reimv help` 核对已部署 CLI 的命令版本。
 
 ```sh
-export SINAPIS_HELLO_ENDPOINT=vsock://3:1339
-sinapis ios install --endpoint "$SINAPIS_HELLO_ENDPOINT" --launch \
-  /home/dev/.local/state/sinapis/ipa-sample-omni/artifacts/SinapisHello.ipa
-sinapis ios launch --endpoint "$SINAPIS_HELLO_ENDPOINT" dev.sinapis.hello
+export REIMV_HELLO_ENDPOINT=vsock://3:1339
+reimv ios install --endpoint "$REIMV_HELLO_ENDPOINT" --launch \
+  /home/dev/.local/state/reimv/ipa-sample-omni/artifacts/ReimVHello.ipa
+reimv ios launch --endpoint "$REIMV_HELLO_ENDPOINT" dev.reimv.hello
 ```
 
-1. 分别记录安装响应、启动响应和前台 bundle ID；前台应为 `dev.sinapis.hello`。
+1. 分别记录安装响应、启动响应和前台 bundle ID；前台应为 `dev.reimv.hello`。
 2. 画面应出现标题、`Taps: 0`、按钮与输入框。连续点击三次，计数应变成 `Taps: 3`。
-3. 输入 `hello sinapis 123`，验证字母、空格、数字、退格和 Return；Return 应收起键盘。
+3. 输入 `hello reimv 123`，验证字母、空格、数字、退格和 Return；Return 应收起键盘。
 4. 切回主屏再打开，确认当前进程计数和文本保留；终止后重启，计数重置。
 5. 在真实画面里保存静止、点击和键盘输入截图。帧率由宿主采集工具测量，应用没有固定刷新循环。
-6. 采集进程 `SinapisHello` 的日志，筛选 `[SinapisHello]`：`entry`、`launch`、
+6. 采集进程 `ReimVHello` 的日志，筛选 `[ReimVHello]`：`entry`、`launch`、
    `visible`、`active`、`tap count=3`、`input length=…`、`input done length=…`。
    输入日志仅记录长度。前后台切换还会产生 `inactive` / `background`。
 
@@ -99,10 +99,10 @@ sinapis ios launch --endpoint "$SINAPIS_HELLO_ENDPOINT" dev.sinapis.hello
 `ios screenshot`、`ios crashes` 和 `ios terminate`。例如支持这些命令的版本可执行：
 
 ```sh
-sinapis ios foreground --endpoint "$SINAPIS_HELLO_ENDPOINT"
-sinapis ios logs --endpoint "$SINAPIS_HELLO_ENDPOINT" --seconds 10 \
-  --process SinapisHello --contains '[SinapisHello]'
-sinapis ios crashes --endpoint "$SINAPIS_HELLO_ENDPOINT" --bundle-id dev.sinapis.hello
+reimv ios foreground --endpoint "$REIMV_HELLO_ENDPOINT"
+reimv ios logs --endpoint "$REIMV_HELLO_ENDPOINT" --seconds 10 \
+  --process ReimVHello --contains '[ReimVHello]'
+reimv ios crashes --endpoint "$REIMV_HELLO_ENDPOINT" --bundle-id dev.reimv.hello
 ```
 
 日志采集期间执行点击/输入动作。若使用 LLDB，可按 `main`、

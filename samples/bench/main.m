@@ -155,7 +155,7 @@ static UIButton *button(UIView *parent, CGRect frame, NSString *name, id target,
     _cameraQueue = [[NSOperationQueue alloc] init];
     _cameraQueue.maxConcurrentOperationCount = 1;
     self.view.backgroundColor = color(0x0a151e);
-    _path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/SinapisBench.json"];
+    _path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/ReimVBench.json"];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -169,7 +169,7 @@ static UIButton *button(UIView *parent, CGRect frame, NSString *name, id target,
     double bottom = bounds.size.height - insets.bottom - 64;
     _width = w;
     _height = bottom - y - 154;
-    label(self.view, rect(x,y,w,19), 12, 0x85f5cd, @"SINAPIS    /    设备性能");
+    label(self.view, rect(x,y,w,19), 12, 0x85f5cd, @"REIMV    /    设备性能");
     _title = label(self.view, rect(x,y+23,w,38), 27, 0xf3f7fc, @"正在准备测试");
     _caption = label(self.view, rect(x,y+63,w,23), 14, 0xa1b6c4, @"画面、计算与存储");
     panel(self.view, rect(x,y+95,w,4), 0x263c47, 2);
@@ -194,7 +194,7 @@ static UIButton *button(UIView *parent, CGRect frame, NSString *name, id target,
     _json = [NSJSONSerialization dataWithJSONObject:report options:0 error:0];
     if (![_json writeToFile:_path atomically:YES]) {
         _live.text = @"报告写入失败，可复制当前结果";
-        NSLog(@"[SinapisBench] write failed");
+        NSLog(@"[ReimVBench] write failed");
     }
 }
 - (void)export {
@@ -588,7 +588,7 @@ static UIButton *button(UIView *parent, CGRect frame, NSString *name, id target,
         label(_marker,rect(22,36,_width-44,92),64,0xe0eafa,@"08:30");
         for (int i=0; i<3; i++) {
             UIView *notice = panel(_marker,rect(12,_height*.37+i*56,_width-24,50),0x306074,14);
-            label(notice,rect(12,4,_width-48,42),15,0xe0eafa,@"芥子    ·    设备性能测试");
+            label(notice,rect(12,4,_width-48,42),15,0xe0eafa,@"ReimV    ·    设备性能测试");
         }
         panel(_marker,rect(_width/2-60,_height-18,120,6),0xffffff,3);
         break;
@@ -691,7 +691,7 @@ static UIButton *button(UIView *parent, CGRect frame, NSString *name, id target,
                 _dst = malloc(CopyBytes);
                 if (!_dst) _error = @"无法申请目标内存";
             } else if (_scene == Disk) {
-                _tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"sinapis-bench.bin"];
+                _tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"reimv-bench.bin"];
                 _block = [NSData dataWithBytes:_nodes length:FileBytes];
             }
         }
@@ -1035,7 +1035,7 @@ static UIButton *button(UIView *parent, CGRect frame, NSString *name, id target,
                        @"wait_reason":_player.reasonForWaitingToPlay ?: @""
                    } : [[NSDictionary alloc] init]}
     }];
-    NSLog(@"[SinapisBench] %@ %@ p95=%.2f count=%u",tests[_scene].key,status,p95,_deltas.count);
+    NSLog(@"[ReimVBench] %@ %@ p95=%.2f count=%u",tests[_scene].key,status,p95,_deltas.count);
     BOOL interrupted = [status isEqualToString:@"interrupted"];
     if (!interrupted && ++_scene < _limit) {
         [self prepare];

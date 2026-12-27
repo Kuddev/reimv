@@ -29,7 +29,7 @@ static int compare(const void *a, const void *b) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.title = @"Sinapis Acceptance";
+    self.title = @"ReimV Acceptance";
     self.metrics = [UILabel new];
     self.metrics.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
     self.metrics.numberOfLines = 0;
@@ -76,13 +76,13 @@ static int compare(const void *a, const void *b) {
     self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     [self changeRate];
     [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    NSLog(@"SINAPIS_ACCEPTANCE ready bundle=%@", NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"REIMV_ACCEPTANCE ready bundle=%@", NSBundle.mainBundle.bundleIdentifier);
 }
 
 - (void)increment {
     self.clicks++;
     self.counter.text = [NSString stringWithFormat:@"Taps: %ld",(long)self.clicks];
-    NSLog(@"SINAPIS_ACCEPTANCE taps=%ld",(long)self.clicks);
+    NSLog(@"REIMV_ACCEPTANCE taps=%ld",(long)self.clicks);
 }
 
 - (void)changeRate {
@@ -139,7 +139,7 @@ static int compare(const void *a, const void *b) {
     double p95=sorted[(intervalCount-1)*95/100],p99=sorted[(intervalCount-1)*99/100];
     double fps=1000.0*intervalCount/sum;
     self.metrics.text = [NSString stringWithFormat:@"Target %.0f Hz · app callbacks %.1f fps\nP95 %.2f ms · P99 %.2f ms",link.preferredFrameRateRange.preferred,fps,p95,p99];
-    NSLog(@"SINAPIS_ACCEPTANCE fps=%.2f p95_ms=%.3f p99_ms=%.3f samples=%zu",fps,p95,p99,intervalCount);
+    NSLog(@"REIMV_ACCEPTANCE fps=%.2f p95_ms=%.3f p99_ms=%.3f samples=%zu",fps,p95,p99,intervalCount);
 }
 
 - (void)viewDidDisappear:(BOOL)animated { [super viewDidDisappear:animated];self.displayLink.paused=YES; }

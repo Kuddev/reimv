@@ -13,7 +13,7 @@ import (
 	"github.com/Kuddev/reimv/internal/workflow"
 )
 
-// LocalBackend connects MCP tool calls directly to the local Sinapis daemon
+// LocalBackend connects MCP tool calls directly to the local ReimV daemon
 // and guest vphoned endpoints on Windows and Linux.
 type LocalBackend struct {
 	DataDir string

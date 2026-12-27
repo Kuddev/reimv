@@ -89,7 +89,7 @@ Measured on the same Windows 11 x64 host (AMD Ryzen 9 8940HX, 16 cores / 32 thre
 | 2-CPU return remap (`return-remap`) | 175.966 | 133.407 | **132.642** | **-24.62%** | 8/8 |
 
 - **iOS 26.6.2 Cold Boot & Memory Decommit:** On the same host (3 GiB RAM, 4 vCPUs), cold boot to `health_ok` measured `151.62 s`, `144.20 s`, and `134.98 s` across three runs (down from `185.10 s` previously). With the separated `tb_arena` (192 B compact TB, 40% smaller than upstream's 320 B 5-exit layout), a `1536 MiB` pure code buffer holds ~3.01–3.04M translated blocks with zero full flushes prior to readiness and decommits ~551–584 MiB back to Windows on flush (111–120 ms).
-- **Default Launcher Policy:** ReimV enables `SINAPIS_TCG_LONG_TB=3` and `SINAPIS_TCG_TB_ARENA=1` by default (both overridable with `=0`), clamps default vCPUs to physical / P-core counts, and uses `tiered` P-core thread pinning on hybrid CPUs with limited P-cores.
+- **Default Launcher Policy:** ReimV enables `REIMV_TCG_LONG_TB=3` and `REIMV_TCG_TB_ARENA=1` by default (both overridable with `=0`), clamps default vCPUs to physical / P-core counts, and uses `tiered` P-core thread pinning on hybrid CPUs with limited P-cores.
 - **Measurement Boundary:** Bare-metal microbenchmarks measure CPU translation and branch execution only; end-to-end frame rate remains subject to host GPU drivers, memory headroom, and guest background activity.
 
 ## Quickstart
@@ -100,7 +100,7 @@ Extract the ReimV launcher to a writable directory and place the native FastQVM 
 
 ```powershell
 .\reimvctl.exe doctor
-.\reimvctl.exe vm create --engine sinapis-ios --name iPhone16 --directory 'D:\ReimVVMs\iPhone16' --runtime "$PWD\engine" --cpus 4 --memory-gib 4 --disk-gib 32 --cid 3
+.\reimvctl.exe vm create --engine reimv-ios --name iPhone16 --directory 'D:\ReimVVMs\iPhone16' --runtime "$PWD\engine" --cpus 4 --memory-gib 4 --disk-gib 32 --cid 3
 .\reimvctl.exe vm list
 .\reimvctl.exe vm start VM_ID
 .\reimvctl.exe vm status VM_ID

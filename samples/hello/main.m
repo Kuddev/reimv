@@ -14,7 +14,7 @@
     self.view.backgroundColor = [UIColor systemBackgroundColor];
 
     UILabel *title = [[UILabel alloc] init];
-    title.text = @"Sinapis Hello";
+    title.text = @"ReimV Hello";
     title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleLargeTitle];
     title.textColor = [UIColor labelColor];
     title.numberOfLines = 0;
@@ -87,23 +87,23 @@
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    NSLog(@"[SinapisHello] visible bundle=dev.sinapis.hello");
+    NSLog(@"[ReimVHello] visible bundle=dev.reimv.hello");
 }
 
 - (void)tap:(id)sender {
     (void)sender;
     ++_tapCount;
     _countLabel.text = [NSString stringWithFormat:@"Taps: %lu", _tapCount];
-    NSLog(@"[SinapisHello] tap count=%lu", _tapCount);
+    NSLog(@"[ReimVHello] tap count=%lu", _tapCount);
 }
 
 - (void)textChanged:(UITextField *)field {
-    NSLog(@"[SinapisHello] input length=%lu", field.text.length);
+    NSLog(@"[ReimVHello] input length=%lu", field.text.length);
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     [field resignFirstResponder];
-    NSLog(@"[SinapisHello] input done length=%lu", field.text.length);
+    NSLog(@"[ReimVHello] input done length=%lu", field.text.length);
     return YES;
 }
 @end
@@ -119,26 +119,26 @@
     self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     self.window.rootViewController = [[HelloViewController alloc] init];
     [self.window makeKeyAndVisible];
-    NSLog(@"[SinapisHello] launch bundle=dev.sinapis.hello version=1.0");
+    NSLog(@"[ReimVHello] launch bundle=dev.reimv.hello version=1.0");
     return YES;
 }
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     (void)application;
-    NSLog(@"[SinapisHello] active");
+    NSLog(@"[ReimVHello] active");
 }
 - (void)applicationWillResignActive:(UIApplication *)application {
     (void)application;
-    NSLog(@"[SinapisHello] inactive");
+    NSLog(@"[ReimVHello] inactive");
 }
 - (void)applicationDidEnterBackground:(UIApplication *)application {
     (void)application;
-    NSLog(@"[SinapisHello] background");
+    NSLog(@"[ReimVHello] background");
 }
 @end
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        NSLog(@"[SinapisHello] entry");
+        NSLog(@"[ReimVHello] entry");
         return UIApplicationMain(argc, argv, nil, NSStringFromClass([HelloAppDelegate class]));
     }
 }

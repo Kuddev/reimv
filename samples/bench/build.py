@@ -16,8 +16,8 @@ import zipfile
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
-APP = "SinapisBench"
-ID = "dev.sinapis.bench"
+APP = "ReimVBench"
+ID = "dev.reimv.bench"
 # Public arm64 imports. The actual implementations are supplied by iOS.
 IMPORTS = {
     "UIKit": ("_UIApplicationMain", "UIApplication UIButton UIColor UIFont UIImage UIImageView "
@@ -117,7 +117,7 @@ def build(args):
                         "-e", "_main", "-adhoc_codesign", "-S", "-o", app / APP, obj, *stubs(folder)],
                        check=True)
         info = {
-            "CFBundleDevelopmentRegion": "zh_CN", "CFBundleDisplayName": "芥子性能测试",
+            "CFBundleDevelopmentRegion": "zh_CN", "CFBundleDisplayName": "ReimV性能测试",
             "CFBundleExecutable": APP, "CFBundleIdentifier": ID, "CFBundleName": APP,
             "CFBundleInfoDictionaryVersion": "6.0", "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": "1.6", "CFBundleVersion": "8",
@@ -165,12 +165,12 @@ def build(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=Path.home() / ".local/state/sinapis/bench")
+    parser.add_argument("--out", type=Path, default=Path.home() / ".local/state/reimv/bench")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--touch", action="store_true", help="only run the three interactive touch scenes")
     mode.add_argument("--typing", action="store_true", help="native text entry, backspace and submit")
     mode.add_argument("--daily", action="store_true", help="audio playback alone and with photo and web scrolling")
-    parser.add_argument("--assets-ipa", type=Path, help="reuse fixtures from a trusted local SinapisBench IPA")
+    parser.add_argument("--assets-ipa", type=Path, help="reuse fixtures from a trusted local ReimVBench IPA")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--clang", default=os.getenv("CLANG", "clang"))
     parser.add_argument("--linker", default=os.getenv("LD64_LLD", shutil.which("ld64.lld")

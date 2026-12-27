@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kuddev/reimv/internal/brand"
 	"github.com/Kuddev/reimv/internal/filelock"
 )
 
@@ -113,7 +114,7 @@ func NewWithOptions(root string, options Options) (*Cache, error) {
 		if err != nil {
 			return nil, err
 		}
-		root = filepath.Join(base, "sinapis", "downloads")
+		root = filepath.Join(brand.Root(base), "downloads")
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {

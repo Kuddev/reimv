@@ -25,7 +25,7 @@ def smoke(executable):
     if not cli.is_file():
         raise RuntimeError(f"Packaged CLI is missing: {cli}")
     with tempfile.TemporaryDirectory(prefix="reimv-") as data, tempfile.TemporaryFile() as log:
-        env = dict(os.environ, SINAPIS_DATA_DIR=data)
+        env = dict(os.environ, REIMV_DATA_DIR=data, SINAPIS_DATA_DIR=data)
         # Every command uses the owned daemon; the test never starts a process
         # or reads a library in the developer's default control directory.
         daemon = subprocess.Popen([str(cli), "daemon", "--data-dir", data],

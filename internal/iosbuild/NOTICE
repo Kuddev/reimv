@@ -24,7 +24,7 @@ This license covers the files of this repository (the launcher, tools and
 documentation). The submodules (qemu, reims-vgpu, metal2vulkan) keep their own
 licenses; see docs/LICENSING.md.
 
-Sinapis adaptation notes
+ReimV adaptation notes
 
 Native VM bundle configuration and VUSB framing follow these MIT-licensed
 vphone-linux files, pinned at 5c4e0ec33c0189ee10d484d965848b3b9d37e39f:
@@ -36,7 +36,7 @@ vphone-linux files, pinned at 5c4e0ec33c0189ee10d484d965848b3b9d37e39f:
 
 https://github.com/YahiaAngelo/vphone-linux
 
-The Go implementations are maintained by Sinapis. Upstream authorship and
+The Go implementations are maintained by ReimV. Upstream authorship and
 licenses remain attributed here. No upstream binary, firmware, private key,
 Apple asset or third-party runtime is included in this package.
 

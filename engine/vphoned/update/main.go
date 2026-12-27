@@ -53,21 +53,21 @@ func run(ctx context.Context, endpoint, update, app string, out io.Writer) error
 		HostForegroundMS *int64              `json:"host_foreground_ms,omitempty"`
 	}
 	if update == "" {
-		report.Runtime, err = c.VerifySinapisAgent(ctx)
+		report.Runtime, err = c.VerifyReimVAgent(ctx)
 	} else {
 		info, statErr := os.Lstat(update)
-		if statErr != nil || !info.Mode().IsRegular() || info.Size() != guest.SinapisVphonedSize {
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() != guest.VphonedSize {
 			return errors.New("请传入原始签名 vphoned 可执行文件")
 		}
 		file, openErr := os.Open(update)
 		if openErr != nil {
 			return openErr
 		}
-		image, readErr := io.ReadAll(io.LimitReader(file, guest.SinapisVphonedSize+1))
+		image, readErr := io.ReadAll(io.LimitReader(file, guest.VphonedSize+1))
 		if err := errors.Join(readErr, file.Close()); err != nil {
 			return err
 		}
-		report.Runtime, err = c.UpdateSinapisAgent(ctx, image)
+		report.Runtime, err = c.UpdateReimVAgent(ctx, image)
 	}
 	if err == nil && app != "" {
 		observed := guest.WithLaunchTiming(ctx, func(t guest.LaunchTiming) { report.Timing = &t })
@@ -82,7 +82,7 @@ func run(ctx context.Context, endpoint, update, app string, out io.Writer) error
 		}
 		if err == nil {
 			elapsed := time.Since(start).Milliseconds()
-			current, checkErr := c.VerifySinapisAgent(ctx)
+			current, checkErr := c.VerifyReimVAgent(ctx)
 			switch {
 			case checkErr != nil:
 				err = checkErr

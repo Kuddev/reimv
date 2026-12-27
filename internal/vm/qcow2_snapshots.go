@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -164,10 +163,8 @@ func listQCOW2SnapshotEntries(path string) ([]parsedQCOW2Snapshot, error) {
 		if !invalid {
 			rec.CreatedAt = time.Unix(dateSec, dateNsec).UTC()
 		}
-		if slot, ok := strings.CutPrefix(name, "sinapis-warm-"); ok {
-			if _, err := WarmTag(slot); err == nil {
-				rec.WarmSlot = int(slot[0] - '0')
-			}
+		if slot, ok := WarmSlotFromTag(name); ok {
+			rec.WarmSlot = int(slot[0] - '0')
 		}
 		entries = append(entries, parsedQCOW2Snapshot{rec: rec, invalid: invalid})
 	}

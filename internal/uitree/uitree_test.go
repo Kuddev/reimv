@@ -202,7 +202,7 @@ func TestSessionStableRefsAndIncrementalDiff(t *testing.T) {
 
 func TestParseFlatNodesAIAPICompat(t *testing.T) {
 	flat := `{
-      "foreground_app": "dev.sinapis.hello",
+      "foreground_app": "dev.reimv.hello",
       "nodes": [
         {"ref": "n1", "role": "window", "bounds": {"x": 0, "y": 0, "width": 390, "height": 844}, "states": ["enabled", "visible"]},
         {"ref": "n2", "parent": "n1", "role": "button", "label": "继续", "bounds": {"x": 20, "y": 420, "width": 200, "height": 44}, "states": ["enabled", "visible"], "actions": ["tap"]}

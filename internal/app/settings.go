@@ -355,7 +355,7 @@ func (m *Model) settingsAbout(c ui.C) {
 	ui.Text(c, m.tr("关于")).FontSize(design.FontH2).Bold()
 	ui.Column(c).FillWidth().PadY(design.S12).Gap(design.S12).Children(func() {
 		ui.Row(c).FillWidth().Items(ui.Center).Gap(design.S16).Children(func() {
-			ui.Slot(c).Size(design.Icon64, design.Icon64).Draw(drawSinapisMark)
+			ui.Slot(c).Size(design.Icon64, design.Icon64).Draw(drawReimVMark)
 			ui.Column(c).Fluid().Gap(design.S4).Children(func() {
 				ui.Text(c, "ReimV").FontSize(design.DetailTitleSize).Bold()
 				ui.Text(c, "v0.1.7").FontSize(design.FontSmall).Color(m.palette.Secondary).Mono()

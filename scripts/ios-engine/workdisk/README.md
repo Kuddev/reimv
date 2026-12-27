@@ -1,6 +1,6 @@
 # Linux 开发工作盘
 
-对已停机的 Sinapis 原始盘做隔离读写测试。QEMU 只读打开源 `Disk.img`，
+对已停机的 ReimV 原始盘做隔离读写测试。QEMU 只读打开源 `Disk.img`，
 把写入保存在工作目录的 `changes.qcow2`。工作目录拥有独立的 NVRAM、SEP
 和启动文件，不复制安装任务或恢复回执。挂载成功仅表示原始盘视图可用。
 

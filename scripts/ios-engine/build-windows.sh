@@ -6,7 +6,7 @@ if [[ ${MSYSTEM:-} != CLANG64 ]]; then
     exit 1
 fi
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-work=${SINAPIS_ENGINE_BUILD:-${RUNNER_TEMP:?Set RUNNER_TEMP or SINAPIS_ENGINE_BUILD}/sinapis-ios-native}
+work=${REIMV_ENGINE_BUILD:-${SINAPIS_ENGINE_BUILD:-${RUNNER_TEMP:?Set RUNNER_TEMP or REIMV_ENGINE_BUILD}/reimv-ios-native}}
 work=$(cygpath -u "$work")
 [[ "$work" != *' '* ]] || { printf '%s\n' 'QEMU build path must not contain spaces.' >&2; exit 1; }
 mkdir -p "$work"

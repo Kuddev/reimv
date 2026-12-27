@@ -201,7 +201,7 @@ func (s *stagePaint) screen(c *gfx.Canvas, r gfx.Rect, radius float32) {
 			c.LabelCenter(s.model.tr("正在启动"), caption, gfx.TextStyle{Size: design.FontMicro, Color: design.White.WithAlpha(design.BootVeilSubAlpha)})
 			return
 		}
-		c.DrawBitmap(sinapisBrandBitmap(), logo)
+		c.DrawBitmap(reimvBrandBitmap(), logo)
 		c.Rounded(logo, design.RNav, design.Black.WithAlpha(design.DeviceStoppedDim))
 		caption := gfx.Rect{X: r.X, Y: logo.Y + mark + design.S12, Width: r.Width, Height: design.LineMicro}
 		c.LabelCenter(shortOS(s.version, s.system), caption, gfx.TextStyle{Size: design.FontMicro, Color: design.White.WithAlpha(design.WallpaperLabelAlpha)})
@@ -342,7 +342,7 @@ func ring(c *gfx.Canvas, r gfx.Rect, value, width float32, track, fill gfx.Color
 // alpha mask. This is an activity cue, not a measured percentage. Reserve
 // the last sliver until the first actual guest frame replaces the mark.
 func bootWaterBitmap(elapsed time.Duration) gfx.Bitmap {
-	base := sinapisBrandBitmap()
+	base := reimvBrandBitmap()
 	pixels := make([]byte, len(base.Pix))
 	elapsed = max(0, elapsed)
 	level := .10 + .84*(1-math.Exp(-float64(elapsed)/float64(design.BootWaterRise)))

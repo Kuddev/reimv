@@ -14,14 +14,14 @@ import (
 )
 
 var (
-	kernel32DLL                    = windows.NewLazySystemDLL("kernel32.dll")
-	procGlobalFree                 = kernel32DLL.NewProc("GlobalFree")
-	winhttpDLL                     = windows.NewLazySystemDLL("winhttp.dll")
-	procWinHttpGetIEProxyConfig    = winhttpDLL.NewProc("WinHttpGetIEProxyConfigForCurrentUser")
-	procWinHttpOpen                = winhttpDLL.NewProc("WinHttpOpen")
-	procWinHttpCloseHandle         = winhttpDLL.NewProc("WinHttpCloseHandle")
-	procWinHttpSetTimeouts         = winhttpDLL.NewProc("WinHttpSetTimeouts")
-	procWinHttpGetProxyForUrl      = winhttpDLL.NewProc("WinHttpGetProxyForUrl")
+	kernel32DLL                 = windows.NewLazySystemDLL("kernel32.dll")
+	procGlobalFree              = kernel32DLL.NewProc("GlobalFree")
+	winhttpDLL                  = windows.NewLazySystemDLL("winhttp.dll")
+	procWinHttpGetIEProxyConfig = winhttpDLL.NewProc("WinHttpGetIEProxyConfigForCurrentUser")
+	procWinHttpOpen             = winhttpDLL.NewProc("WinHttpOpen")
+	procWinHttpCloseHandle      = winhttpDLL.NewProc("WinHttpCloseHandle")
+	procWinHttpSetTimeouts      = winhttpDLL.NewProc("WinHttpSetTimeouts")
+	procWinHttpGetProxyForUrl   = winhttpDLL.NewProc("WinHttpGetProxyForUrl")
 )
 
 type ieProxy struct {
@@ -64,7 +64,7 @@ func systemProxy() (func(*http.Request) (*url.URL, error), error) {
 }
 
 func resolveAutoProxy(ctx context.Context, target *url.URL, pac string, detect bool) (autoProxyResult, error) {
-	agent, _ := windows.UTF16PtrFromString("Sinapis")
+	agent, _ := windows.UTF16PtrFromString("ReimV")
 	handle, _, err := procWinHttpOpen.Call(uintptr(unsafe.Pointer(agent)), 1, 0, 0, 0)
 	if handle == 0 {
 		return autoProxyResult{}, errors.New("无法初始化 Windows 自动代理：" + err.Error())

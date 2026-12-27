@@ -10,12 +10,12 @@
 `SINAPIS_BUILD_FASTMEM=1`，用独立构建目录运行对应的 `build-windows.sh`
 或 `build-linux.sh`。同一可执行文件可比较以下运行模式：
 
-- `SINAPIS_TCG_SHADOW=off`：不生成影子快路径。
+- `REIMV_TCG_SHADOW=off`：不生成影子快路径。
 - `observe` 统计候选；`read` 在助手函数内读别名；`verify` 另测撤销后的精确故障回退。
 - `fastread` 在 x64 JIT 生成窗口检查；`fastverify` 额外统计检查与命中次数。
 - `fastrw` 允许通过读写标签检查的页复用写权限，`fastrwverify` 分别统计读写检查与命中。
 
-实验要求 vresearch101、16 KiB 客体页。将 `SINAPIS_TCG_SHADOW_BASE` 设为
+实验要求 vresearch101、16 KiB 客体页。将 `REIMV_TCG_SHADOW_BASE` 设为
 16 KiB 对齐的地址可固定 8 MiB 窗口；设为 `auto` 则由每个 AP 独立选择窗口。
 单核故障注入模式 `verify` 仅接受固定地址。Windows 使用普通
 ReimV 共享 section，Linux 对照使用禁止缩小的共享 memfd。每个 MMU 模式的
@@ -84,7 +84,7 @@ JIT 命中率。固定窗口始终使用带检查的版本。
 `TLB_NOTDIRTY`。64 KiB 视图整组撤销。其他页的写标签和原有读授权仍可复用。
 全局失效仍撤销全部授权。用 `fastrwverify` 的 `st_hits/st_checks` 查看写命中率。
 
-在 fast 系列模式下可另设 `SINAPIS_TCG_SHADOW_LAYOUT=adaptive`。若各页经 SoftMMU
+在 fast 系列模式下可另设 `REIMV_TCG_SHADOW_LAYOUT=adaptive`。若各页经 SoftMMU
 核准的地址差值相同，JIT 复用 RAM 原有映射。每页独立检查权限，变更差值前撤销本核
 当前窗口的授权。较短的异址尾段继续走 SoftMMU。遇到持续分散的物理页后，该核改用
 独立视图，直至下一次选区。启动和恢复时探测独立视图粒度。即使主机只支持 64 KiB
@@ -92,7 +92,7 @@ JIT 命中率。固定窗口始终使用带检查的版本。
 再按探测结果逐页或分组建立视图。暂停时 `direct` 统计复用原映射的填充数，
 `bypass` 统计留给 SoftMMU 的候选数，`sparse` 统计转入独立视图的次数。
 
-补丁 0045 提供 `SINAPIS_TCG_SHADOW_LAYOUT=indexed`。在 fast 系列模式下，
+补丁 0045 提供 `REIMV_TCG_SHADOW_LAYOUT=indexed`。在 fast 系列模式下，
 每个 16 KiB 页单独复用 SoftMMU 核准的 RAM 地址差值。Windows 上即使 section 仅支持
 64 KiB 视图，分散的物理页也可独立授权。该布局使用既有 RAM 映射，无需复制句柄或拆分
 占位区。实验构建每个 MMU 模式增加 4 KiB 差值表，32 种模式合计增加 128 KiB/AP。
@@ -118,7 +118,7 @@ JIT 命中率。固定窗口始终使用带检查的版本。
 128 KiB/AP。x64 写入用一次比较核对虚拟页、对齐和授权，随后加载地址差值。
 位图只用于追踪须撤销的标签。失效时先清标签再清对应位，避免并发撤销漏掉有效项。
 
-补丁 0036 提供 `SINAPIS_TCG_SHADOW_LAYOUT=group64`。该布局面向要求 64 KiB
+补丁 0036 提供 `REIMV_TCG_SHADOW_LAYOUT=group64`。该布局面向要求 64 KiB
 对齐的 Windows section，须使用 fast 系列模式和 64 KiB 对齐的窗口基址或 `auto`。
 每核最多建立 128 个视图。每次只检查同一 MMU 模式中已有的四个 16 KiB 直接表项，
 要求 RAM 连续、文件偏移对齐、内存属性和权限一致。缺少任一表项时沿用 SoftMMU，
@@ -195,7 +195,7 @@ python3 scripts/ios-engine/tests/tcg-compare.py pages "$FAST" "$FAST" --apple --
 
 ### 自动探测视图粒度
 
-Windows 的 fast 系列在未指定布局时使用 `SINAPIS_TCG_SHADOW_LAYOUT=auto`。
+Windows 的 fast 系列在未指定布局时使用 `REIMV_TCG_SHADOW_LAYOUT=auto`。
 Linux 可显式选择同一模式。使用普通页时，每次启动或恢复都在分配 AP 窗口前用当前 RAM
 共享句柄和独立临时窗口探测 16 KiB 视图。探测覆盖 64 KiB 内四种槽地址与四种文件偏移
 的全部组合，执行只读映射、按运行模式替换和撤销，全程不读写客体数据。
@@ -209,7 +209,7 @@ Linux 可显式选择同一模式。使用普通页时，每次启动或恢复�
 `indexed`，跳过视图探测。
 
 `adaptive` 按探测结果使用 16 或 64 KiB 视图，两种均不可用时沿用 SoftMMU。
-`SINAPIS_TCG_SHADOW_BASE=auto` 单独控制每核窗口选址。
+`REIMV_TCG_SHADOW_BASE=auto` 单独控制每核窗口选址。
 
 独立探针 `tcg-shadow.exe --auto` 分别报告只读和读写模式的粒度。用
 `tcg-shadow.py DEFAULT_QEMU EXPERIMENTAL_QEMU --rw --probe-layout --pairs 1`
@@ -220,8 +220,8 @@ Linux 可显式选择同一模式。使用普通页时，每次启动或恢复�
 ### 以宿主缺页回退的标量读
 
 补丁 0082 为 Windows x64 的 VEH 和 Linux x64 的 SIGSEGV 提供同一套标量读回退。
-使用带 Fastmem 的引擎，设置 `SINAPIS_TCG_SHADOW=fastread`、
-`SINAPIS_TCG_SHADOW_LAYOUT=fault` 和 `SINAPIS_TCG_SHADOW_BASE=auto`。
+使用带 Fastmem 的引擎，设置 `REIMV_TCG_SHADOW=fastread`、
+`REIMV_TCG_SHADOW_LAYOUT=fault` 和 `REIMV_TCG_SHADOW_BASE=auto`。
 固定基址须按 8 MiB 对齐。每核独占一个窗口，每个窗口同时只授权一个 MMU 模式。
 自动模式在区域选定后要求局部性评分达到 128，减少短暂访问导致的 TB 版本切换。
 `fault` 优先探测 16 KiB 视图，`fault64` 强制探测 64 KiB 分组。
@@ -237,7 +237,7 @@ SoftMMU 授权后才可读。TLB 失效先关闭对应 MMU 的窗口，在锁外
 64 KiB 视图缺页后先关闭窗口，凑齐一组再开放。
 连续八次故障没有获得授权时，该核停用直读，暂停恢复后重新探测。
 
-设置 `SINAPIS_TCG_SHADOW=fastrw` 可在同一窗口内复用写授权。
+设置 `REIMV_TCG_SHADOW=fastrw` 可在同一窗口内复用写授权。
 写入始终核对独立的完整写标签，标签失效、写保护、脏页处理和跨页写入走原路径。
 写故障不会被读取处理器接管。使用 `fastrwverify` 分开统计读写命中。
 

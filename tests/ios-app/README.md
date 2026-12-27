@@ -5,7 +5,7 @@ an ad-hoc signed ARM64 IPA. The application uses UIKit and has no package manage
 or third-party dependencies. This signature targets the research guest's install
 workflow; it is not an App Store distribution signature.
 
-Install and launch `dev.sinapis.acceptance`. Verify the tap counter, the list of
+Install and launch `dev.reimv.acceptance`. Verify the tap counter, the list of
 1,000 rows and the animation tab. The label and device log report observed
 CADisplayLink callback FPS and interval P95/P99. The app defaults to 60 Hz.
 Select 120 Hz explicitly to request higher rates for the callbacks and animation.
@@ -20,7 +20,7 @@ Additional release IPAs are downloaded outside the checkout:
 | [UTM Remote 5.0.9](https://github.com/utmapp/UTM/releases/tag/v5.0.9-2) | com.utmapp.UTM-Remote | 1b0911ebb7675312518c6e592a9d8d478688f893b5d500125ed2d5d434f69c0b |
 
 The iSH hash records the downloaded release bytes. UTM Remote's hash also matches
-GitHub's release digest. Both archives passed Sinapis IPA metadata inspection on
+GitHub's release digest. Both archives passed ReimV IPA metadata inspection on
 2026-12-04; their guest execution is pending the native iOS boot path.
 
 [LINUX DO Community](https://apps.apple.com/us/app/linux-do-community/id6758321192)

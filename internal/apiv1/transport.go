@@ -19,7 +19,7 @@ func localHandshake(c net.Conn) (net.Conn, credentials.AuthInfo, error) {
 	case "unix", "pipe":
 		return c, localIdentity{credentials.CommonAuthInfo{SecurityLevel: credentials.PrivacyAndIntegrity}}, nil
 	}
-	return nil, nil, errors.New("sinapis local credentials require a Unix socket or named pipe")
+	return nil, nil, errors.New("ReimV local credentials require a Unix socket or named pipe")
 }
 func (localCredentials) ServerHandshake(c net.Conn) (net.Conn, credentials.AuthInfo, error) {
 	return localHandshake(c)

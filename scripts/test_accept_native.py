@@ -134,13 +134,13 @@ class AcceptanceTests(unittest.TestCase):
 
     def verify_args(self):
         return argparse.Namespace(control_dir=self.root / "control", vm_directory=self.root / "VM",
-                                  ipa=self.root / "Hello.ipa", bundle_id="dev.sinapis.hello", timeout=10, sample_seconds=0)
+                                  ipa=self.root / "Hello.ipa", bundle_id="dev.reimv.hello", timeout=10, sample_seconds=0)
 
     def verify_replies(self):
         return {"vm-list": [{"id": "vm-id", "directory": str(self.root / "VM"), "state": "running", "engine": "sinapis-ios", "endpoint": "http://127.0.0.1:31339"}],
-                "health": {"status": "ok"}, "unlock": {"locked": False}, "ipa-inspect": {"bundle_id": "dev.sinapis.hello"},
-                "ipa-install": {"bundle_id": "dev.sinapis.hello", "installed": True, "launched": True, "frontmost": True},
-                "foreground": {"bundle_id": "dev.sinapis.hello", "verified": True, "pid": 21},
+                "health": {"status": "ok"}, "unlock": {"locked": False}, "ipa-inspect": {"bundle_id": "dev.reimv.hello"},
+                "ipa-install": {"bundle_id": "dev.reimv.hello", "installed": True, "launched": True, "frontmost": True},
+                "foreground": {"bundle_id": "dev.reimv.hello", "verified": True, "pid": 21},
                 "screenshot": {}, "logs": {"entries": []}}
 
     def test_verify_collects_separate_install_launch_foreground_and_screenshot(self):

@@ -12,6 +12,7 @@ import (
 	"github.com/Kuddev/mujica-ui/ui"
 	"github.com/Kuddev/reimv/internal/design"
 	"github.com/Kuddev/reimv/internal/uiapi"
+	"github.com/Kuddev/reimv/internal/vm"
 )
 
 type displayPreset struct {
@@ -282,7 +283,7 @@ func (m *Model) snapProgress(c ui.C, startedAt, duration time.Duration) float32 
 	return design.One - inv*inv*inv
 }
 
-// snapshotsPanel renders the Sinapis Quick-Release Baseline Cartridge Rail
+// snapshotsPanel renders the ReimV Quick-Release Baseline Cartridge Rail
 // (磁吸快拆基线槽): each snapshot seats into a precision titanium rail with a
 // magnetic latch detent, optical shutter snap-in pulse on create, magnetic
 // forward lock-in on restore, and horizontal slide-out ejection on delete.
@@ -321,19 +322,20 @@ func (m *Model) snapshotsPanel(c ui.C, device *uiapi.Device) {
 					})
 				}
 				if live && capability.Available && device.Engine == uiapi.NativeIOSEngine {
+					warm1, _ := vm.WarmTag("1")
 					hasWarm1 := false
 					for _, snap := range device.Snapshots {
-						if snap.Live && snap.Name == "sinapis-warm-1" {
+						if snap.Live && snap.Name == warm1 {
 							hasWarm1 = true
 							break
 						}
 					}
 					if !hasWarm1 {
 						if ui.Button(c, m.tr("保存秒启快照")).Outline().Small().Disabled(disabled).Clicked() {
-							req := uiapi.Request{Action: "snapshot.create", ID: device.ID, Name: "sinapis-warm-1", SnapshotLive: true}
+							req := uiapi.Request{Action: "snapshot.create", ID: device.ID, Name: warm1, SnapshotLive: true}
 							c.After(func() {
 								m.snapPrevActive = m.snapActive
-								m.snapActive = "sinapis-warm-1"
+								m.snapActive = warm1
 								m.snapFlashAt = m.now
 								m.run(req)
 							})
@@ -393,10 +395,15 @@ func (m *Model) snapshotsPanel(c ui.C, device *uiapi.Device) {
 						} else {
 							card.Background(m.palette.Surface2).Border(design.Hairline, m.palette.Hairline)
 						}
+						title := snap.Name
+						warmSlot, isWarm := vm.WarmSlotFromTag(snap.Name)
+						if snap.Live && isWarm {
+							title = "ReimV · " + m.tr("预热快照") + " " + warmSlot
+						}
 						card.Children(func() {
 							ui.Column(c).Grow(1).Gap(design.S4).Children(func() {
 								ui.Row(c).Gap(design.S8).Items(ui.Center).Children(func() {
-									ui.Text(c, snap.Name).FontSize(design.FontSmall).Bold()
+									ui.Text(c, title).FontSize(design.FontSmall).Bold()
 									if active && !ejecting {
 										ui.Row(c).PadX(design.S8).Radius(design.RFull).Background(m.palette.Tonal).Children(func() {
 											ui.Text(c, m.tr("已选择")).FontSize(design.FontMicro).Color(m.palette.TonalText)
@@ -410,9 +417,9 @@ func (m *Model) snapshotsPanel(c ui.C, device *uiapi.Device) {
 								ui.Text(c, meta).FontSize(design.FontCaption).Color(m.palette.Tertiary).Mono()
 							})
 							if !live && snap.Live {
-								if slot, ok := strings.CutPrefix(snap.Name, "sinapis-warm-"); ok && len(slot) == 1 && slot[0] >= '1' && slot[0] <= '8' {
+								if isWarm {
 									if ui.Button(c, m.tr("秒级启动")).Solid().Small().Disabled(m.busy || !device.Capabilities["start"].Available).Clicked() {
-										req := uiapi.Request{Action: "start.warm", ID: device.ID, Name: slot}
+										req := uiapi.Request{Action: "start.warm", ID: device.ID, Name: warmSlot}
 										c.After(func() { m.run(req) })
 									}
 								}

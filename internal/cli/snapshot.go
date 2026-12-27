@@ -101,7 +101,7 @@ func runVMCompact(ctx context.Context, args []string, out, errOut io.Writer) err
 
 func runVMSnapshot(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("用法：sinapis vm snapshot create|list|restore|delete|clone|pack [--directory BUNDLE | VM_ID] [--name NAME | --warm-slot N]")
+		return errors.New("用法：reimv vm snapshot create|list|restore|delete|clone|pack [--directory BUNDLE | VM_ID] [--name NAME | --warm-slot N]")
 	}
 	sub := args[0]
 	flags := flag.NewFlagSet("vm snapshot "+sub, flag.ContinueOnError)

@@ -68,7 +68,7 @@ func (c *Client) Health(ctx context.Context) error {
 		return err
 	}
 	if reply.Status != "ok" || reply.Service != "sinapis" {
-		return errors.New("IPC 端点不是 Sinapis daemon")
+		return errors.New("IPC 端点不是 ReimV daemon")
 	}
 	return nil
 }

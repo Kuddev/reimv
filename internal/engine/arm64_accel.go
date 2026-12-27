@@ -67,7 +67,7 @@ func windowsShadowDefaults(goos, arch string, getenv func(string) string) []stri
 
 // appleTCGFeatureDefaults enables long translation blocks and the compact
 // external TB arena by default for Apple GXF guests unless the caller already
-// configured either the Sinapis or legacy vphone environment variable.
+// configured either the ReimV or legacy vphone environment variable.
 func appleTCGFeatureDefaults(getenv func(string) string) []string {
 	if getenv == nil {
 		getenv = os.Getenv

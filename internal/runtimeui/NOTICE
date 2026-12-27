@@ -1,9 +1,9 @@
-Sinapis / 芥子
+ReimV
 Copyright 2026 Kuddev and contributors
 
-Sinapis is licensed under Apache-2.0. It launches and manages external
+ReimV is licensed under Apache-2.0. It launches and manages external
 virtualization engines through their command-line tools and local IPC; those
-engines are not included in the Sinapis launcher source or portable packages.
+engines are not included in the ReimV launcher source or portable packages.
 
 Upstream projects integrated through external runtime adapters and recipes:
 
@@ -20,6 +20,6 @@ Upstream projects integrated through external runtime adapters and recipes:
   https://github.com/steelbrain/reims-vgpu
   https://github.com/YahiaAngelo/reims-vgpu
 
-Sinapis does not redistribute Apple operating systems, firmware or ROMs.
+ReimV does not redistribute Apple operating systems, firmware or ROMs.
 Third-party source dependencies and icon licenses are listed in
 THIRD_PARTY_NOTICES.md and retained in vendor/ and assets/icons/.

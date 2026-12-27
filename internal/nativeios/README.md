@@ -11,15 +11,15 @@ daemon 将 `provision` 请求交给本驱动，顺序建立 VM bundle、取得�
 使用内置版本创建时，Linux amd64 优先复用现有引擎。默认引擎缺失时，
 驱动把固定版本的引擎和引导 ROM 清单写入任务的 `host-components.json`，
 从已校验缓存或组件源安装，重试沿用该清单。启动 daemon 前可设置
-`SINAPIS_RELEASE_BASE_URL` 指向托管相同引擎归档的 HTTPS 镜像；
+`REIMV_RELEASE_BASE_URL` 指向托管相同引擎归档的 HTTPS 镜像；
 文件大小与 SHA-256 仍须符合内置清单。Linux 固件助手和恢复工具需独立提供。
 
 在已安装原生引擎和 Linux 固件助手的宿主上运行：
 
 ```sh
-sinapis vm provision --data-dir /data/sinapis \
-  --inputs /data/sinapis/inputs.json \
-  --directory /data/sinapis/iphone16 --version 26.6.2 --scale 2
+reimv vm provision --data-dir /data/reimv \
+  --inputs /data/reimv/inputs.json \
+  --directory /data/reimv/iphone16 --version 26.6.2 --scale 2
 ```
 
 `--scale` 可选 1、2 或 3；省略或设为 0 时保留输入清单中的 `scale`。
@@ -60,7 +60,7 @@ cloudOS 组件，不展开无关的 cloudOS 根盘。iPhone 恢复树完整保�
 VM 的 `sinapis-bundle.json` 记录所属任务，其他任务不能接管已有 VM。
 固件步骤在 `firmware.partial` 中执行，成功后原子发布为 `firmware`。
 ZIP 输入重试时重新解包；预解包目录重试时保留补丁器的原始组件和工作文件。
-`sinapis task resume|retry|cancel --data-dir /data/sinapis TASK_ID` 通过 daemon API
+`reimv task resume|retry|cancel --data-dir /data/reimv TASK_ID` 通过 daemon API
 操作持久化任务，`TASK_ID` 来自准备命令返回的任务结果。
 
 恢复会持有 `.sinapis-owner.lock`，拒绝同时启动另一台使用此 bundle 的引擎。
@@ -89,16 +89,16 @@ Windows 使用同一命令和输入格式，路径改为本机绝对路径，工
 iOS 26.6.2；按源设备填写实际版本，选择未占用的 CID。
 
 ```sh
-sinapis vm snapshot create --directory SOURCE --runtime ENGINE --name ready
-sinapis vm snapshot pack --directory SOURCE --runtime ENGINE --name ready --target TEMPLATE
-sinapis vm provision --template TEMPLATE --runtime ENGINE --directory NEW_BUNDLE \
+reimv vm snapshot create --directory SOURCE --runtime ENGINE --name ready
+reimv vm snapshot pack --directory SOURCE --runtime ENGINE --name ready --target TEMPLATE
+reimv vm provision --template TEMPLATE --runtime ENGINE --directory NEW_BUNDLE \
   --version 26.6.2 --cid 42 --memory-gib 3 --wait 1h
 ```
 
 前两步只需执行一次，默认使用 zstd，详见[模板格式](../../docs/arch/F9-snapshot-restore.md)。
 按模板原容量创建独立写层，不能用 `--disk-gib` 调整容量。任务依次执行
 克隆、启动和设置，等待真实代理、数据迁移及解锁响应。启动失败可使用
-`sinapis task retry --wait 1h TASK_ID`；中断后使用 `task resume`。保留新设备的
+`reimv task retry --wait 1h TASK_ID`；中断后使用 `task resume`。保留新设备的
 `clean` 快照直至任务完成，重试不需要重新下载固件或重做恢复。
 
 完整恢复的预检按来源和实际分区计算。iPhone17,3 的 26.6.2 (23G90) 与
@@ -139,10 +139,10 @@ restore kernel 和 TXM 补丁，且与完整恢复目录分开保存。SSH 公�
 
 ```json
 "guest_install": {
-  "restore_directory": "E:\\Sinapis\\staging\\SSH_Restore",
-  "host_key_file": "E:\\SinapisSecrets\\ramdisk-host.pub",
-  "password_file": "E:\\SinapisSecrets\\ramdisk-password",
-  "payload_manifest": "E:\\Sinapis\\staging\\cfw\\payload.json"
+  "restore_directory": "E:\\ReimV\\staging\\SSH_Restore",
+  "host_key_file": "E:\\ReimVSecrets\\ramdisk-host.pub",
+  "password_file": "E:\\ReimVSecrets\\ramdisk-password",
+  "payload_manifest": "E:\\ReimV\\staging\\cfw\\payload.json"
 }
 ```
 
@@ -188,7 +188,7 @@ Cryptex、共享缓存和 guest dylibs。上传器不生成这些内容。下面
 一个不存在的目录，只从 Apple 取回两份原始镜像及原始清单：
 
 ```sh
-sinapis ios fetch-cryptex --version 26.6.2 --directory /data/work/23G90-cryptex
+reimv ios fetch-cryptex --version 26.6.2 --directory /data/work/23G90-cryptex
 ```
 
 输出 JSON 包含 `system_os`、`app_os`、`manifest` 的路径、字节数和 SHA-256。
@@ -205,8 +205,8 @@ sinapis ios fetch-cryptex --version 26.6.2 --directory /data/work/23G90-cryptex
 停止已完成恢复的设备，指定含原始 `Disk.img` 的设备目录和设备外的已有输出父目录：
 
 ```sh
-sinapis ios capture-originals --vm /data/vms/iphone16 --directory /data/work \
-  --apfs-helper /opt/sinapis/sinapis-apfs
+reimv ios capture-originals --vm /data/vms/iphone16 --directory /data/work \
+  --apfs-helper /opt/reimv/sinapis-apfs
 ```
 
 命令取得设备锁，只读查找 26.6.2 / 23G90 的 System 和 Preboot 卷，按 Preboot
@@ -223,10 +223,10 @@ AppOS 可直接使用上一步取得的文件。SystemOS 需要先取得已解�
 两种镜像均核对内置 SHA-256，不能用 AEA 容器代替原始 APFS。
 
 ```sh
-sinapis ios extract-cryptex --kind app --image /data/work/23G90-cryptex/094-96441-094.dmg \
-  --apfs-helper /opt/sinapis/sinapis-apfs --output /data/work/cfw/app.json
-sinapis ios extract-cryptex --kind system --stream --image /data/work/system.apfs \
-  --apfs-helper /opt/sinapis/sinapis-apfs --payload /data/work/cfw/app.json --output /data/work/cfw/both.json
+reimv ios extract-cryptex --kind app --image /data/work/23G90-cryptex/094-96441-094.dmg \
+  --apfs-helper /opt/reimv/sinapis-apfs --output /data/work/cfw/app.json
+reimv ios extract-cryptex --kind system --stream --image /data/work/system.apfs \
+  --apfs-helper /opt/reimv/sinapis-apfs --payload /data/work/cfw/app.json --output /data/work/cfw/both.json
 ```
 
 `--payload` 可指定同目录已有的基础清单，合并时复用已有文件。若恢复盘上
@@ -258,8 +258,8 @@ SystemOS 文件。请勿原地改写镜像或硬链接。跨分区时可省略�
 APFS 卷。指定本地 VPhone 2.17.1 发布归档和已有工作目录，无需另行恢复 cloudOS：
 
 ```sh
-sinapis ios stage-graphics --image /data/work/094-39278-029.dmg \
-  --resources /data/work/VPhone-2.17.1.zip --apfs-helper /opt/sinapis/sinapis-apfs \
+reimv ios stage-graphics --image /data/work/094-39278-029.dmg \
+  --resources /data/work/VPhone-2.17.1.zip --apfs-helper /opt/reimv/sinapis-apfs \
   --directory /data/work
 ```
 
@@ -267,7 +267,7 @@ sinapis ios stage-graphics --image /data/work/094-39278-029.dmg \
 目录中输出驱动包和 `graphics.json`。插件已放入包根目录，加入插件后仍需本地签名。
 来源摘要见[图形驱动](../../docs/arch/native-guest-preparation.md#staging-the-graphics-driver)。
 
-加上 `--signer /opt/sinapis/rcodesign` 使用 rcodesign 0.29.0 生成独立的 ad-hoc
+加上 `--signer /opt/reimv/rcodesign` 使用 rcodesign 0.29.0 生成独立的 ad-hoc
 开发签名副本及基础清单。可同时加 `--payload /data/work/cfw/both.json` 合并已有
 Cryptex；此时 `--directory` 须为该清单的父目录。返回的 `manifest` 保留原文件
 引用，新增四份签名包文件。后续仍需加入其它已准备的启动组件。
@@ -277,13 +277,13 @@ Cryptex；此时 `--directory` 须为该清单的父目录。返回的 `manifest
 将下例中的原件目录和基础清单替换为 `capture-originals` 与 `stage-graphics` 返回的路径：
 
 ```sh
-sinapis ios stage-agent --resources /data/work/VPhone-2.17.1.zip \
+reimv ios stage-agent --resources /data/work/VPhone-2.17.1.zip \
   --originals /data/work/guest-originals-123 --payload /data/work/cfw/graphics-456.json \
-  --apfs-helper /opt/sinapis/sinapis-apfs --output /data/work/cfw/agent.json
+  --apfs-helper /opt/reimv/sinapis-apfs --output /data/work/cfw/agent.json
 ```
 
 命令只读校验发布归档和 23G90 原始服务缓存，在缓存副本中追加服务。省略 `--payload`
-时生成七项文件清单，包含固定版本的签名 Sinapis `vphoned`、服务配置、服务缓存、
+时生成七项文件清单，包含固定版本的签名 ReimV `vphoned`、服务配置、服务缓存、
 Swift 兼容库和 `VPhoneVirtIOSound.driver` 的三个原始成员。新清单与 `guest-agent-*`
 目录须一起保留。只有流式镜像来源需要 `--apfs-helper`。准备安装清单不会更改在用设备，
 服务启动和声音输出都需在安装后分别验证。
@@ -296,15 +296,15 @@ SHA-256 和替换前摘要必须相同。两边的宿主路径和压缩方式可
 发送端只需要新增文件的实际内容，合计上限 256 MiB。
 
 ```powershell
-.\sinapisctl.exe ios export-delta --base .\both.json `
-  --payload 'E:\Sinapis\guest-preparation\cfw\bulk-payload.json' --directory .
+.\reimvctl.exe ios export-delta --base .\both.json `
+  --payload 'E:\ReimV\guest-preparation\cfw\bulk-payload.json' --directory .
 ```
 
 将结果中 `directory` 对应的整个目录放到接收端的 `both.json` 旁边。
 通过可信渠道取得导出结果中的 `delta_sha256`，用它校验增量清单：
 
 ```sh
-sinapisctl ios apply-delta --base /data/work/cfw/both.json \
+reimvctl ios apply-delta --base /data/work/cfw/both.json \
   --directory /data/work/cfw/payload-delta-123 --sha256 "$DELTA_SHA256" \
   --output /data/work/cfw/combined.json
 ```
@@ -329,12 +329,12 @@ seputil、launchd_cache_loader 和 mobileactivationd。这四个待处理文件�
 `sinapis-firmware-components`，恢复阶段仍使用 `sinapis-firmware`。
 
 ```powershell
-.\sinapisctl.exe ios prepare-guest `
-  --payload 'E:\Sinapis\guest-preparation\cfw\bulk-payload.json' `
-  --originals 'E:\Sinapis\guest-preparation\guest-original' `
-  --firmware-helper 'E:\Sinapis\firmware\sinapis-firmware.exe' `
-  --donor 'E:\Sinapis\firmware-stage\DeviceTree.d47ap.im4p' `
-  --output 'E:\Sinapis\guest-preparation\cfw\payload.json'
+.\reimvctl.exe ios prepare-guest `
+  --payload 'E:\ReimV\guest-preparation\cfw\bulk-payload.json' `
+  --originals 'E:\ReimV\guest-preparation\guest-original' `
+  --firmware-helper 'E:\ReimV\firmware\sinapis-firmware.exe' `
+  --donor 'E:\ReimV\firmware-stage\DeviceTree.d47ap.im4p' `
+  --output 'E:\ReimV\guest-preparation\cfw\payload.json'
 ```
 
 路径按实际组件位置替换。输出必须是与基础清单同目录的新文件；目录所在文件系统须支持
@@ -349,7 +349,7 @@ seputil、launchd_cache_loader 和 mobileactivationd。这四个待处理文件�
 
 ### 只读核对安装材料
 
-`sinapisctl ios verify-artifacts --task-dir DIR --payload FILE --restore-directory DIR`
+`reimvctl ios verify-artifacts --task-dir DIR --payload FILE --restore-directory DIR`
 从任务目录的 `firmware` 子目录读取版本信息，校验清单、来源文件和独立恢复目录，
 返回文件数、未压缩字节数与两份 SHA-256。流式镜像另需显式提供 `--apfs-helper`。
 此命令不读取连接配置、不绑定任务、不启动 VM。正式安装仍会重新校验。
@@ -360,9 +360,9 @@ seputil、launchd_cache_loader 和 mobileactivationd。这四个待处理文件�
 单独的 UTF-8 JSON 文件（对象本身，不带外层 `guest_install`）。通过 daemon 绑定：
 
 ```powershell
-.\sinapisctl.exe task attach-install --data-dir "$env:APPDATA\sinapis" `
-  --inputs 'E:\Sinapis\guest-preparation\install.json' TASK_ID
-.\sinapisctl.exe task resume --data-dir "$env:APPDATA\sinapis" TASK_ID
+.\reimvctl.exe task attach-install --data-dir "$env:APPDATA\reimv" `
+  --inputs 'E:\ReimV\guest-preparation\install.json' TASK_ID
+.\reimvctl.exe task resume --data-dir "$env:APPDATA\reimv" TASK_ID
 ```
 
 `--data-dir` 指向该桌面实例的 daemon 控制目录；准备数据目录由其设置读取。GUI、CLI 和
@@ -379,15 +379,15 @@ daemon 应使用包含 `attach-install` 的同一版程序。绑定本身保存�
 已完成 CFW 的原生 VM 可直接走已有登记/启动入口：
 
 ```sh
-sinapis vm create --data-dir DATA --engine sinapis-ios --directory BUNDLE --runtime ENGINE --memory-gib 4 --cpus 4 --cid 3
-sinapis vm start --data-dir DATA VM_ID
-sinapis vm list --data-dir DATA
+reimv vm create --data-dir DATA --engine reimv-ios --directory BUNDLE --runtime ENGINE --memory-gib 4 --cpus 4 --cid 3
+reimv vm start --data-dir DATA VM_ID
+reimv vm list --data-dir DATA
 ```
 
 登记不会重做恢复或清空磁盘。daemon 将进程创建显示为 starting，客体健康检查成功后转为
 running 并开放 IPA 安装能力，首次健康等待最多四十五分钟；运行中设备的 Endpoint 可用于
-`sinapis ios install --endpoint ENDPOINT --launch APP.ipa`。Windows/Linux 的默认引擎为
-`sinapis-ios`，登记参数会保留指定的 CID、CPU 和内存。
+`reimv ios install --endpoint ENDPOINT --launch APP.ipa`。Windows/Linux 的默认引擎为
+`reimv-ios`，登记参数会保留指定的 CID、CPU 和内存。
 
 安装总时限两小时，SSH 就绪最多等待三十分钟；正常首启和数据迁移各最多四十五分钟。
 `install.json` 分别记录文件校验与磁盘启动准备，`boot.json` 分别记录 guest-ready、迁移和
@@ -413,11 +413,11 @@ running 并开放 IPA 安装能力，首次健康等待最多四十五分钟；�
   "schema": 1,
   "version": "26.6.2",
   "model": "iPhone17,3",
-  "runtime": "E:\\Sinapis\\engine",
-  "restore_helper": "E:\\Sinapis\\restore\\sinapis-restore-core.exe",
-  "open_avb": "E:\\Sinapis\\roms\\OpenAVB.bin",
-  "open_sep": "E:\\Sinapis\\roms\\OpenSEP.bin",
-  "prepared_restore": "E:\\Sinapis\\staging\\iPhone_Restore"
+  "runtime": "E:\\ReimV\\engine",
+  "restore_helper": "E:\\ReimV\\restore\\sinapis-restore-core.exe",
+  "open_avb": "E:\\ReimV\\roms\\OpenAVB.bin",
+  "open_sep": "E:\\ReimV\\roms\\OpenSEP.bin",
+  "prepared_restore": "E:\\ReimV\\staging\\iPhone_Restore"
 }
 ```
 

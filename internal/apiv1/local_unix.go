@@ -16,7 +16,7 @@ func address(root string) (string, error) { return filepath.Join(root, "run", "s
 func Listen(root string) (net.Listener, error) {
 	path, _ := address(root)
 	if len(path) > 100 {
-		return nil, errors.New("Sinapis socket path exceeds 100 bytes")
+		return nil, errors.New("ReimV socket path exceeds 100 bytes")
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -27,11 +27,11 @@ func Listen(root string) (net.Listener, error) {
 		return nil, err
 	}
 	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("Sinapis run directory must be private to its owner")
+		return nil, errors.New("ReimV run directory must be private to its owner")
 	}
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
-			return nil, errors.New("Sinapis socket path occupied by a non-socket")
+			return nil, errors.New("ReimV socket path occupied by a non-socket")
 		}
 		if err = os.Remove(path); err != nil {
 			return nil, err

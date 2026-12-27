@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Independently written declarations for the public APIs used by this sample.
 // This is an arm64 ABI subset, not an Apple SDK or a general UIKit header.
-#ifndef SINAPIS_HELLO_PUBLIC_ABI_H
-#define SINAPIS_HELLO_PUBLIC_ABI_H
+#ifndef REIMV_HELLO_PUBLIC_ABI_H
+#define REIMV_HELLO_PUBLIC_ABI_H
 
 typedef __typeof__(__objc_yes) BOOL;
 typedef unsigned long NSUInteger;

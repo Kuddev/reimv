@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Kuddev/reimv/internal/brand"
 	"github.com/Kuddev/reimv/internal/framebus"
 	"github.com/Kuddev/reimv/internal/scheduler"
 	"github.com/Kuddev/reimv/internal/vm"
@@ -111,7 +112,7 @@ func pipelineCacheEnv(spec vm.Spec) string {
 		return key + "off"
 	}
 	id := sha256.Sum256([]byte(spec.ID + "\x00" + filepath.Clean(spec.Directory)))
-	for _, part := range []string{"sinapis", "pipeline-v1", fmt.Sprintf("%x", id[:16])} {
+	for _, part := range []string{filepath.Base(brand.Root(root)), "pipeline-v1", fmt.Sprintf("%x", id[:16])} {
 		root = filepath.Join(root, part)
 		if err := os.MkdirAll(root, 0700); err != nil {
 			return key + "off"

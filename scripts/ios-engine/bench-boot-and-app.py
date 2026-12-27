@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seconds-level end-to-end profiler for Sinapis iOS boot, Quick Boot, and App launch.
+"""Seconds-level end-to-end profiler for ReimV iOS boot, Quick Boot, and App launch.
 
 Collects hard wall-clock milestones, QMP x-query-jit TB stats (count, generated
 code bytes, flush count), engine.log GPU reset counts, host CPU steal %, and
@@ -172,7 +172,7 @@ def measure_app_launch(
     bundle_id: str,
     qmp_addr: str | None,
     engine_log: Path | None,
-    sinapisctl: str | None,
+    reimvctl: str | None,
     timeout: float,
 ) -> dict[str, Any]:
     jit_before = query_jit(qmp_addr)
@@ -181,9 +181,9 @@ def measure_app_launch(
     t0 = time.monotonic()
 
     result: dict[str, Any] = {"bundle_id": bundle_id}
-    if sinapisctl:
+    if reimvctl:
         proc = subprocess.run(
-            [sinapisctl, "ios", "launch", "--endpoint", endpoint, "--timings", bundle_id],
+            [reimvctl, "ios", "launch", "--endpoint", endpoint, "--timings", bundle_id],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -241,12 +241,12 @@ def wait_health(endpoint: str, timeout: float) -> float:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Profile Sinapis iOS boot/warm-boot/app-launch in seconds")
+    ap = argparse.ArgumentParser(description="Profile ReimV iOS boot/warm-boot/app-launch in seconds")
     ap.add_argument("--endpoint", required=True, help="Guest vphoned HTTP bridge endpoint, e.g. http://127.0.0.1:33301")
     ap.add_argument("--qmp", default="", help="Optional QMP tcp://host:port for x-query-jit")
     ap.add_argument("--engine-log", default="", help="Optional path to engine.log for GPU reset counting")
     ap.add_argument("--bundle-id", default="dev.reimv.sample.ios", help="Bundle ID to benchmark")
-    ap.add_argument("--sinapisctl", default="", help="Optional sinapisctl binary for --timings launch breakdown")
+    ap.add_argument("--reimvctl", "--sinapisctl", dest="reimvctl", default="", help="Optional reimvctl binary for --timings launch breakdown")
     ap.add_argument("--timeout", type=float, default=120.0, help="Per-phase timeout in seconds")
     ap.add_argument("--wait-ready", action="store_true", help="Wait for /v1/health before launching app")
     ap.add_argument("--repeat", type=int, default=1, help="Number of launch iterations")
@@ -270,7 +270,7 @@ def main() -> int:
             args.bundle_id,
             args.qmp or None,
             engine_log,
-            args.sinapisctl or None,
+            args.reimvctl or None,
             args.timeout,
         )
         run["iteration"] = idx + 1

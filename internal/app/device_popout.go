@@ -537,7 +537,7 @@ func (pw *popoutDeviceWindow) render(c ui.C) {
 	ui.Column(c.Part("popout-root")).Fill().Background(design.DeviceCanvas).Children(func() {
 		// Minimal 34px draggable top chrome with clean single bottom hairline
 		ui.Row(c.Part("popout-bar")).FillWidth().Height(design.PopoutTitlebarHeight).PadSides(design.Zero, design.S6, design.Zero, design.S12).Gap(design.S8).Items(ui.Center).Background(pal.Surface).MovesWindow().Children(func() {
-			ui.Slot(c).Size(design.Icon18, design.Icon18).Draw(drawSinapisMark)
+			ui.Slot(c).Size(design.Icon18, design.Icon18).Draw(drawReimVMark)
 			title := pw.deviceID
 			if d != nil {
 				title = d.Name

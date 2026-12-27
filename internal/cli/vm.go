@@ -22,7 +22,7 @@ import (
 
 func runVM(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("用法：sinapis vm create|provision|start|stop|pause|resume|list|status|log|display-scale|display-stats|snapshot|compact|guest")
+		return errors.New("用法：reimv vm create|provision|start|stop|pause|resume|list|status|log|display-scale|display-stats|snapshot|compact|guest")
 	}
 	command := args[0]
 	if command == "guest" {
@@ -57,11 +57,11 @@ func runVM(ctx context.Context, args []string, out, errOut io.Writer) error {
 	name := flags.String("name", "iOS", "设备名称")
 	directory := flags.String("directory", "", "已有完整 iOS VM bundle 的目录")
 	runtimePath := flags.String("runtime", "", "原生引擎或 vphone-linux 目录，或 vphone-cli 可执行文件")
-	defaultEngine := "sinapis-ios"
+	defaultEngine := "reimv-ios"
 	if runtime.GOOS == "darwin" {
 		defaultEngine = "vphone-cli"
 	}
-	engine := flags.String("engine", defaultEngine, "sinapis-ios / vphone-linux / vphone-cli")
+	engine := flags.String("engine", defaultEngine, "reimv-ios / vphone-linux / vphone-cli")
 	cpus := flags.Int("cpus", 4, "登记 VM 的客体 CPU 数")
 	memory := flags.Int("memory-gib", 4, "登记 VM 的客体内存 GiB")
 	disk := flags.Int("disk-gib", 64, "登记 VM 的客体磁盘 GiB")
@@ -86,6 +86,10 @@ func runVM(ctx context.Context, args []string, out, errOut io.Writer) error {
 	}
 	if command == "create" && (*directory == "" || *runtimePath == "" || uint64(*cid) >= 1<<32) {
 		return errors.New("vm create 需要 --directory、--runtime 和有效 CID；只登记已有 VM，不创建固件")
+	}
+	// Retain the engine ID used by existing bundles and daemon versions.
+	if *engine == "reimv-ios" {
+		*engine = uiapi.NativeIOSEngine
 	}
 	request := uiapi.Request{Force: *force, Action: command, ID: flags.Arg(0), Engine: *engine, Name: *name, GuestCID: uint32(*cid), Endpoint: *endpoint}
 	if *warm != "" && *cold {

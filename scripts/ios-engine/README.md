@@ -1,4 +1,4 @@
-# Sinapis native iOS engine
+# ReimV native iOS engine
 
 This package builds `qemu-system-aarch64.exe` directly for Windows x86-64 with
 MSYS2 CLANG64 and packages the executable as `fastqvm.exe` to match the launcher.
@@ -53,7 +53,7 @@ build inputs. CI compiles Fastmem support. Its runtime setting remains off
 unless explicitly enabled as described in [Windows Fastmem](../../docs/architecture/windows-fastmem.md).
 
 For a local build, install the workflow's MSYS2 CLANG64 packages and execute
-`scripts/ios-engine/build-windows.sh` with `SINAPIS_ENGINE_BUILD` pointing
+`scripts/ios-engine/build-windows.sh` with `REIMV_ENGINE_BUILD` pointing
 to a new directory without spaces. Set `SINAPIS_RENDERER_ARTIFACT` to the verified
 download from the pinned run and `SINAPIS_RENDERER_PREFIX` to its extracted runtime.
 The engine links its MinGW import library and reuses the separately built DLL.
@@ -91,25 +91,25 @@ remain charged. Missing statistics give zero credit.
 
 TCG uses packed integer sums for byte ADDV, UADDLV and SADDLV. With AVX2
 it also accelerates TBL, TBX, EXT.16B, ZIP, UZP and TRN by default.
-Set `SINAPIS_TCG_NEON=table` to keep sums and table lookups including EXT
+Set `REIMV_TCG_NEON=table` to keep sums and table lookups including EXT
 while using the original ZIP, UZP and TRN translations. Set it to `0` to
 disable all these optimizations. The value `permute` selects the default.
 
-Set `SINAPIS_TCG_NEON=1` to also vectorize widening multiply, multiply-add,
+Set `REIMV_TCG_NEON=1` to also vectorize widening multiply, multiply-add,
 multiply-subtract, addition, subtraction and absolute differences with
 8- or 16-bit inputs on AVX2. Both vector halves and 16-bit indexed
 multipliers are supported. Saturating and 32-bit operations keep their
 original translations.
 
-Set `SINAPIS_TCG_NEON=pixels` to also accelerate LD4/ST4 byte interleaving
+Set `REIMV_TCG_NEON=pixels` to also accelerate LD4/ST4 byte interleaving
 in system builds without plugins. The packed path requires a single-page
 RAM hit with all TLB flags clear. Cross-page transfers and special mappings
 retain the original byte access order through SoftMMU.
-Sinapis selects `pixels` for the Apple GXF profile on Windows x64. Set
-`SINAPIS_TCG_NEON=1` before starting the daemon to compare with the previous
+ReimV selects `pixels` for the Apple GXF profile on Windows x64. Set
+`REIMV_TCG_NEON=1` before starting the daemon to compare with the previous
 translation path. The engine checks AVX2 support before selecting this path.
 
-FastQVM builds with `SINAPIS_NEON_NARROW` also accept `SINAPIS_TCG_NEON=narrow`.
+FastQVM builds with `SINAPIS_NEON_NARROW` also accept `REIMV_TCG_NEON=narrow`.
 The new mode includes `pixels` and packs integer narrowing operations with
 8- and 16-bit results. The test checks both destination halves, overlapping
 registers, rounding at the limits, and sticky saturation in FPSR.QC.

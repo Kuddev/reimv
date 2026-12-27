@@ -16,7 +16,7 @@ import (
 
 func runIOSUI(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("用法: sinapis ios ui snapshot|query|click|fill|wait|assert [选项]")
+		return errors.New("用法: reimv ios ui snapshot|query|click|fill|wait|assert [选项]")
 	}
 	sub := args[0]
 	switch sub {

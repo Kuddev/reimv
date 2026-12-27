@@ -4,7 +4,7 @@
 查看进程与前台状态，采集日志、读取崩溃报告并保存客体截图。
 原生 Windows/Linux VM 使用 daemon 分配的回环 HTTP 端点。运行 `reimv vm list`，
 从目标设备的 `endpoint` 字段取得地址，并为调试命令指定 `--endpoint`。
-使用自定义资料库时，设置与桌面相同的 `SINAPIS_DATA_DIR`。
+使用自定义资料库时，设置与桌面相同的 `REIMV_DATA_DIR`。
 以下 shell 示例中的 `GUEST_ENDPOINT` 填写该设备的实际地址；标志写在位置参数之前。
 安装前按 IPA 的 `MinimumOSVersion` 核对运行中客体的实际版本；版本过低或无法确认时，
 在上传前返回原因。桌面拖入安装与 CLI 共用这项检查。
@@ -85,7 +85,7 @@ python3 scripts/accept_native.py cold --cli /path/to/reimvctl \
 ## 无头采样与 IPA 验收
 
 VM 运行期间先关闭桌面设备画面，保持 daemon 和 VM 运行。显示通道为独占订阅。
-仅测帧流可执行 `reimvctl vm display-stats --data-dir "$SINAPIS_DATA_DIR" --seconds 30 VM_ID`。
+仅测帧流可执行 `reimvctl vm display-stats --data-dir "$REIMV_DATA_DIR" --seconds 30 VM_ID`。
 该命令使用设备当前刷新率和原始分辨率，从连接开始计首帧延迟，首帧后采样 1–300 秒。
 `delivered_fps` 为后续到达帧数除以采样秒数；只有初始静态帧时为 0。
 间隔分位数按客户端收到帧的时间计算，最长静默包含末帧至采样结束的空窗。
@@ -99,7 +99,7 @@ VM 运行期间先关闭桌面设备画面，保持 daemon 和 VM 运行。显�
 
 ```sh
 python3 scripts/accept_native.py verify --cli /path/to/reimvctl \
-  --control-dir "$SINAPIS_DATA_DIR" --vm-directory /path/to/VM \
+  --control-dir "$REIMV_DATA_DIR" --vm-directory /path/to/VM \
   --ipa /path/to/App.ipa --bundle-id com.example.app \
   --sample-seconds 60 --evidence /path/to/new-evidence
 ```

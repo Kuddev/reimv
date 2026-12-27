@@ -1,4 +1,4 @@
-﻿# Windows host counters for a single FastQVM process and live SinapisBench reports.
+﻿# Windows host counters for a single FastQVM process and live ReimVBench reports.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][int]$EnginePid,

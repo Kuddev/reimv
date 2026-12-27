@@ -173,7 +173,7 @@ func (m *Model) emptyLibrary(c ui.C) {
 	ui.Column(c).Fill().Center().Gap(design.S12).Children(func() {
 		ui.Column(c).Size(design.EmptyArtworkWidth, design.EmptyArtworkHeight).Radius(design.EmptyArtworkRadius).
 			Border(design.Hairline, m.palette.Strong).Dashed().Center().MarginBottom(design.S6).Children(func() {
-			ui.Slot(c).Size(design.Icon40, design.Icon40).Draw(drawSinapisMark)
+			ui.Slot(c).Size(design.Icon40, design.Icon40).Draw(drawReimVMark)
 		})
 		ui.Text(c, m.tr("尚未创建 iOS 设备")).FontSize(design.FontH2).LineHeight(design.LineH2).Bold()
 		ui.Wrap(c, m.tr("创建第一台虚拟机，在独立竖屏窗口中运行 iOS。")).FillWidth().MaxWidth(design.EmptyWidth).FontSize(design.FontBody).LineHeight(design.LineBody).Color(m.palette.Secondary).TextCenter()

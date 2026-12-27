@@ -1,16 +1,16 @@
-# 芥子性能测试
+# ReimV性能测试
 
-SinapisBench 在前台自动轮测 22 个场景，另有 3 项原生触控专项测试。使用 iOS 15 及以上的 arm64 iPhone 测试虚拟机。应用使用公开系统接口，离线资源随包生成，联网场景需要可达的测试端点。构建使用 Linux、Python 3.10+、Clang、LLD 的 ld64.lld 和带 libx264 的 FFmpeg。检查脚本还需要 cc 和 ffprobe。
+ReimVBench 在前台自动轮测 22 个场景，另有 3 项原生触控专项测试。使用 iOS 15 及以上的 arm64 iPhone 测试虚拟机。应用使用公开系统接口，离线资源随包生成，联网场景需要可达的测试端点。构建使用 Linux、Python 3.10+、Clang、LLD 的 ld64.lld 和带 libx264 的 FFmpeg。检查脚本还需要 cc 和 ffprobe。
 
 在仓库根目录运行以下命令，构建产物保存在仓库之外。
 
 ```sh
-out="$HOME/.local/state/sinapis/bench"
+out="$HOME/.local/state/reimv/bench"
 python3 samples/bench/build.py --out "$out"
-python3 -B samples/bench/check.py "$out/SinapisBench.ipa"
+python3 -B samples/bench/check.py "$out/ReimVBench.ipa"
 ```
 
-可以直接用 Sinapis 安装并打开 IPA，也可以用[自动采集脚本](../../scripts/ios-engine/tests/ios-bench.md)在 Linux 或 Windows 启动、取回 JSON、复测并比较。完成后应用按回调间隔 p95 排序，支持复制 JSON 和重新测试。停止或退到后台会保存中断状态。
+可以直接用 ReimV 安装并打开 IPA，也可以用[自动采集脚本](../../scripts/ios-engine/tests/ios-bench.md)在 Linux 或 Windows 启动、取回 JSON、复测并比较。完成后应用按回调间隔 p95 排序，支持复制 JSON 和重新测试。停止或退到后台会保存中断状态。
 
 | 场景 | 负载 |
 | --- | --- |
@@ -36,7 +36,7 @@ python3 -B samples/bench/check.py "$out/SinapisBench.ipa"
 
 ```sh
 python3 samples/bench/build.py --typing --out "$out/typing"
-python3 scripts/ios-engine/tests/ios-bench.py --tcp "$GUEST" --typing-qmp "$QMP" --ipa "$out/typing/SinapisBench.ipa" --launch --out "$out/typing-result.json"
+python3 scripts/ios-engine/tests/ios-bench.py --tcp "$GUEST" --typing-qmp "$QMP" --ipa "$out/typing/ReimVBench.ipa" --launch --out "$out/typing-result.json"
 ```
 
 `GUEST` 与 `QMP` 均使用当前隔离机的 `127.0.0.1:端口`，分别对应客体 HTTP 桥接端口和生命周期控制端口。
@@ -47,7 +47,7 @@ python3 scripts/ios-engine/tests/ios-bench.py --tcp "$GUEST" --typing-qmp "$QMP"
 
 ```sh
 python3 samples/bench/build.py --touch --out "$out/touch"
-python3 -B samples/bench/check.py "$out/touch/SinapisBench.ipa"
+python3 -B samples/bench/check.py "$out/touch/ReimVBench.ipa"
 ```
 
 触控包依次运行以下三项，每项就绪后采集 12 秒。看到「采集中」后在画布内操作，也可以由宿主根据 `active` 和 `measuring` 注入手势。以屏幕左上角为原点，在 393 × 852 点屏幕上可用 x 为 0.18–0.82、y 为 0.31–0.72 的归一化范围。
@@ -68,7 +68,7 @@ python3 -B samples/bench/check.py "$out/touch/SinapisBench.ipa"
 
 相机场景使用系统授权流程，只统计样本到达时间。应用不保存或上传摄像头图像。设备缺失、授权失败、启动失败、30 秒内没有首帧或采集停滞都会单独记录。`extra.camera` 给出授权状态、首帧耗时、回调间隔 p95 和丢帧计数。相机样本数取自 `units`。
 
-场景就绪后通常采集 6 秒，少于 32 个间隔时延长至最多 18 秒。载入超时为 90 秒。每个场景结束后原子更新应用容器内的 `Documents/SinapisBench.json`。用 `run_id` 区分轮次。判断结果要同时检查整轮的 `complete` 和每项的 `status`。不足 20 个间隔、视频时钟停滞、资源加载失败或中断会单列。
+场景就绪后通常采集 6 秒，少于 32 个间隔时延长至最多 18 秒。载入超时为 90 秒。每个场景结束后原子更新应用容器内的 `Documents/ReimVBench.json`。用 `run_id` 区分轮次。判断结果要同时检查整轮的 `complete` 和每项的 `status`。不足 20 个间隔、视频时钟停滞、资源加载失败或中断会单列。
 
 `p50_ms`、`p95_ms`、`max_ms` 统计 CADisplayLink 回调之间的单调时间。结合 F7 变化帧与真实应用操作核对最终画面。先看基础动画是否也有长停顿，再检查各项的 `work_p95_ms` 与 16.67 ms 帧预算。它只统计回调内的同步工作，异步合成、解码和 WebKit 子进程要结合宿主数据定位。`setup_ms` 含至少 400 ms 预热，`media_ms` 记录播放时钟推进，`rss_peak_mib` 是本应用进程的采样峰值。临时文件读写包含系统缓存。
 

@@ -633,6 +633,7 @@ var english = map[string]string{
 	"当前显示描述：": "Current display: ",
 	"保存硬件配置":  "Save hardware config",
 	"保存秒启快照":  "Save quick-boot snapshot",
+	"预热快照":    "Warm snapshot",
 	"秒启就绪":    "Quick boot ready",
 	"秒级启动":    "Quick boot",
 	"冷启动":     "Cold boot",

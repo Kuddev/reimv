@@ -9,7 +9,7 @@ import (
 )
 
 // A linked clone and its source both need their own writable layer, even
-// when somebody removed the source overlay outside Sinapis.
+// when somebody removed the source overlay outside ReimV.
 func CheckPrivateDisk(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {

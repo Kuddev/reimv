@@ -4,7 +4,7 @@ The package owns host-side primitives that run on Windows, Linux and macOS.
 It does not invoke WSL, a shell or a host APFS mount.
 
 - `CreateBundle` creates schema-2 configuration and sparse disk/NVRAM/SEP storage,
-  with selected CPU/RAM/disk resources, D47AP screen geometry and a fresh ECID. The Sinapis receipt
+  with selected CPU/RAM/disk resources, D47AP screen geometry and a fresh ECID. The ReimV receipt
   records 120 Hz by default; `gfx-res` remains `WxH`, and QEMU receives the
   refresh rate through its separate display-mode argument. It copies ROMs from an
   explicitly supplied runtime and refuses an existing VM directory. It does not
@@ -73,7 +73,7 @@ This avoids a second VM restore and does not depend on an SSH service on cloudOS
 
 | Component | Pinned source | Terms and role |
 | --- | --- | --- |
-| Sinapis native helpers | This package | Go code maintained by Sinapis; MIT-derived bundle/protocol adaptation retains `NOTICE` |
+| ReimV native helpers | This package | Go code maintained by ReimV; MIT-derived bundle/protocol adaptation retains `NOTICE` |
 | vphone-linux scripts and Linux shims | `YahiaAngelo/vphone-linux@5c4e0ec33c0189ee10d484d965848b3b9d37e39f` | MIT; source of bundle format, virtual USB framing and ramdisk file-access behavior; can be replaced behind these native interfaces |
 | vphone-cli firmware/restore | `Lakr233/vphone-cli@36bb0e562c0468aca98451c118eef86b2b7084ea` | MIT top-level; embedded restore and recovery C components retain their own licenses; portable patch and restore logic needs native platform adapters |
 | qemu-vphone | `YahiaAngelo/qemu-vphone@be35519d2e04bef43d378d251748f8ae108775f5` | Upstream licensing summary identifies GPL-3.0 overall and AGPL-3.0 Apple-platform components, with inherited QEMU per-file terms; external engine remains a separate replaceable process |

@@ -138,7 +138,7 @@ python3 scripts/ios-engine/tests/tcg-compare.py contention "$BEFORE" "$AFTER" --
 
 补丁 `0043` 在 x86-64 TCG 后端合并 ADDS、SUBS 和比较指令的结果、进位和溢出计算。
 减法取无借位条件，32 位运算清零目标寄存器的高 32 位。后续指令覆盖标志且中途无需保存时，
-省略相应的 SETcc。设置 `SINAPIS_TCG_ADDSUB_CV=0` 可切回原有标志计算路径。
+省略相应的 SETcc。设置 `REIMV_TCG_ADDSUB_CV=0` 可切回原有标志计算路径。
 
 `nzcv` 在同一引擎上交替关闭和开启这条路径。先用 144 组边界输入和 4096 组伪随机输入
 检查寄存器、立即数、移位、扩展及条件比较，再计时 2,097,152 次加减及其标志消费者。
@@ -147,7 +147,7 @@ python3 scripts/ios-engine/tests/tcg-compare.py contention "$BEFORE" "$AFTER" --
 补丁 `0053` 将 ADCS、SBCS 降为 x64 ADC、SBB。相邻指令中，若只有下一条
 指令消费进位且无须保存溢出位，直接复用宿主进位。加减方向改变时反转进位。
 遇到访存、分支、助手调用或需要保存标志时，先将标志写回。设置
-`SINAPIS_TCG_ADCS_CV=0` 单独关闭带进位的路径。
+`REIMV_TCG_ADCS_CV=0` 单独关闭带进位的路径。
 
 `carry` 交替关闭与开启该路径，用两段半宽加法核对结果和 NZCV，覆盖两种初始
 进位、32 位清高位、零寄存器和访存隔开的运算。计时循环混合执行 3,670,016 次

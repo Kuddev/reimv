@@ -1,4 +1,4 @@
-// Package nativevsock connects guest streams over Sinapis' userspace virtio-vsock
+// Package nativevsock connects guest streams over ReimV' userspace virtio-vsock
 // device. It needs only a local socket, with no kernel vhost or AF_VSOCK driver.
 package nativevsock
 

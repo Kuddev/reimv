@@ -89,7 +89,7 @@ Windows x64 正式版 · [下载 ReimV v0.1.7](https://github.com/Kuddev/reimv/r
 | 2 核返回重映射 (`return-remap`) | 175.966 | 133.407 | **132.642** | **-24.62%** | 8/8 |
 
 - **iOS 26.6.2 冷启与退页实测：** 同机 iOS 26.6.2（3 GiB / 4 vCPU）冷启至 `health_ok` 三轮实测为 `151.62 s`、`144.20 s`、`134.98 s`（此前同规格记录 `185.10 s`）；启用独立 `tb_arena`（192 B 紧凑 TB，较上游 320 B 5 出口布局缩减 40%）后，`1536 MiB` 纯代码区可装入约 301–304 万个翻译块，就绪前 0 次缓存全清，flush 时自动退页归还约 551–584 MiB 宿主机内存（耗时 111–120 ms）。
-- **启动器默认策略：** 启动器已默认启用 `SINAPIS_TCG_LONG_TB=3`、`SINAPIS_TCG_TB_ARENA=1`（均支持 `=0` 回退），并补齐物理核 / P-core vCPU 上限钳位与混合核少 P 核 `tiered` 线程级分层绑核。
+- **启动器默认策略：** 启动器已默认启用 `REIMV_TCG_LONG_TB=3`、`REIMV_TCG_TB_ARENA=1`（均支持 `=0` 回退），并补齐物理核 / P-core vCPU 上限钳位与混合核少 P 核 `tiered` 线程级分层绑核。
 - **实测边界：** 以上裸机微基准仅度量 CPU 翻译与分支执行，不包含 GPU 渲染、磁盘 I/O 与客体后台服务负载。
 
 ## 快速开始
@@ -100,7 +100,7 @@ Windows x64 正式版 · [下载 ReimV v0.1.7](https://github.com/Kuddev/reimv/r
 
 ```powershell
 .\reimvctl.exe doctor
-.\reimvctl.exe vm create --engine sinapis-ios --name iPhone16 --directory 'D:\ReimVVMs\iPhone16' --runtime "$PWD\engine" --cpus 4 --memory-gib 4 --disk-gib 32 --cid 3
+.\reimvctl.exe vm create --engine reimv-ios --name iPhone16 --directory 'D:\ReimVVMs\iPhone16' --runtime "$PWD\engine" --cpus 4 --memory-gib 4 --disk-gib 32 --cid 3
 .\reimvctl.exe vm list
 .\reimvctl.exe vm start VM_ID
 .\reimvctl.exe vm status VM_ID

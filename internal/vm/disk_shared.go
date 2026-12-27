@@ -93,7 +93,7 @@ func CheckDiskOverlay(dir string, base DiskBase) error {
 }
 
 // Resolve the backing name and format before letting QEMU follow either.
-// Sinapis writes v3 images with an explicit backing format extension.
+// ReimV writes v3 images with an explicit backing format extension.
 func checkBackingHeader(path string, parent DiskBase) error {
 	f, err := os.Open(path)
 	if err != nil {

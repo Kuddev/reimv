@@ -166,7 +166,7 @@ func TestBridgeAllowsControlDuringLogCapture(t *testing.T) {
 	}
 	controlCtx, controlCancel := context.WithTimeout(context.Background(), time.Second)
 	defer controlCancel()
-	_, controlErr := client.RPC(controlCtx, "apps.launch", map[string]string{"bundle_id": "dev.sinapis.hello"})
+	_, controlErr := client.RPC(controlCtx, "apps.launch", map[string]string{"bundle_id": "dev.reimv.hello"})
 	cancel()
 	select {
 	case err := <-done:

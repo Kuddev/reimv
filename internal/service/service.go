@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -17,6 +16,7 @@ import (
 	"github.com/Kuddev/reimv/internal/host"
 	"github.com/Kuddev/reimv/internal/secrets"
 	"github.com/Kuddev/reimv/internal/uiapi"
+	"github.com/Kuddev/reimv/internal/vm"
 )
 
 var ErrUnsupported = errors.New("当前运行时尚未实现此操作")
@@ -44,11 +44,7 @@ func (s *Service) root() (string, error) {
 	if s.Root != "" {
 		return filepath.Abs(s.Root)
 	}
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("读取用户配置目录：%w", err)
-	}
-	return filepath.Join(base, "sinapis"), nil
+	return vm.DefaultRoot()
 }
 
 func (s *Service) Load(ctx context.Context) (uiapi.Snapshot, error) {

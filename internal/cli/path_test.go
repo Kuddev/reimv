@@ -91,7 +91,7 @@ func TestIPAPathsResolveInCallerDirectory(t *testing.T) {
 		{"inspect absolute", []string{"ipa", "inspect", path}, "ipa.inspect"},
 		{"install absolute", []string{"ios", "install", path}, "ipa.install"},
 		{"inspect JSON relative", []string{"--json", "ipa", "inspect", "Hello app.ipa"}, "ipa.inspect"},
-		{"launch bundle ID", []string{"ios", "launch", "dev.sinapis.hello"}, "app.launch"},
+		{"launch bundle ID", []string{"ios", "launch", "dev.reimv.hello"}, "app.launch"},
 		{"bind install relative", []string{"task", "attach-install", "--no-start", "--inputs", "install inputs.json", "0123456789abcdef0123456789abcdef"}, "task.attach-install"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,7 +102,7 @@ func TestIPAPathsResolveInCallerDirectory(t *testing.T) {
 					t.Errorf("action = %q, want %q", request.Action, tc.action)
 				}
 				if tc.action == "app.launch" {
-					if request.ID != "dev.sinapis.hello" {
+					if request.ID != "dev.reimv.hello" {
 						t.Errorf("bundle ID changed: %q", request.ID)
 					}
 				} else if tc.action == "task.attach-install" {

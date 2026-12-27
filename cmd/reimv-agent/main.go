@@ -26,7 +26,7 @@ func main() {
 func run() error {
 	cid := flag.Uint64("vsock-cid", 0, "guest CID from launchd firmware binding")
 	port := flag.Uint64("vsock-port", 0, "agent v1 port from launchd firmware binding")
-	httpAddr := flag.String("http", "", "loopback IP:port instead of vsock 6201 (requires SINAPIS_AGENT_TOKEN)")
+	httpAddr := flag.String("http", "", "loopback IP:port instead of vsock 6201 (requires REIMV_AGENT_TOKEN)")
 	exchange := flag.String("exchange", "", "private exchange directory (default ~/ReimVExchange)")
 	shutdown := flag.Bool("allow-shutdown", false, "allow an authenticated host to request a normal guest shutdown")
 	flag.Parse()
@@ -47,7 +47,11 @@ func run() error {
 			return err
 		}
 	}
-	token := os.Getenv("SINAPIS_AGENT_TOKEN")
+	token, configured := os.LookupEnv("REIMV_AGENT_TOKEN")
+	if !configured {
+		token = os.Getenv("SINAPIS_AGENT_TOKEN")
+	}
+	os.Unsetenv("REIMV_AGENT_TOKEN")
 	os.Unsetenv("SINAPIS_AGENT_TOKEN")
 	s, err := platform(*shutdown)
 	if err != nil {
@@ -76,7 +80,7 @@ func run() error {
 	} else {
 		host, _, e := net.SplitHostPort(*httpAddr)
 		if e != nil || !net.ParseIP(host).IsLoopback() || token == "" {
-			return errors.New("HTTP requires a loopback IP and SINAPIS_AGENT_TOKEN")
+			return errors.New("HTTP requires a loopback IP and REIMV_AGENT_TOKEN")
 		}
 		s.Token = token
 		l, err = net.Listen("tcp", *httpAddr)

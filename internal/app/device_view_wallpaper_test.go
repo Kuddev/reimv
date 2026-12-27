@@ -143,7 +143,7 @@ func TestFormatStandbyDateLocales(t *testing.T) {
 	}
 }
 
-func TestRenderSinapisPreviews(t *testing.T) {
+func TestRenderReimVPreviews(t *testing.T) {
 	outDir := os.Getenv("SINAPIS_RENDER_PREVIEWS")
 	if outDir == "" {
 		t.Skip("set SINAPIS_RENDER_PREVIEWS=<dir> to export preview PNGs")

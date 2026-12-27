@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Kuddev/reimv/internal/brand"
 	"github.com/Kuddev/reimv/internal/filelock"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -16,11 +17,14 @@ import (
 type Library struct{ Root string }
 
 func DefaultRoot() (string, error) {
+	if root := brand.DataDir(); root != "" {
+		return filepath.Abs(root)
+	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "sinapis"), nil
+	return brand.Root(base), nil
 }
 func (l Library) Directory(id string) (string, error) {
 	if ValidID(id) {

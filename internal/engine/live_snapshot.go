@@ -15,8 +15,8 @@ import (
 
 // ErrLiveSnapshotUnsupported is returned when the running QEMU engine reports
 // an unmigratable device or lacks live VM state snapshot support; callers can
-// fall back to cold qcow2 baseline snapshots (`sinapis vm snapshot`).
-var ErrLiveSnapshotUnsupported = errors.New("当前 QEMU 引擎不支持运行中热快照，请停机后使用冷基线快照（sinapis vm snapshot）")
+// fall back to cold qcow2 baseline snapshots (`reimv vm snapshot`).
+var ErrLiveSnapshotUnsupported = errors.New("当前 QEMU 引擎不支持运行中热快照，请停机后使用冷基线快照（reimv vm snapshot）")
 
 // ErrSnapshotBusy indicates transient contention, not a failed capability probe.
 var ErrSnapshotBusy = errors.New("设备正在处理另一项控制操作")
@@ -186,10 +186,8 @@ func matchingSnapshots(data []byte, profile vm.GuestProfileID, name string) ([]v
 			if g == nil {
 				g = &group{record: vm.SnapshotRecord{Profile: profile, Name: s.Name, Live: true, CreatedAt: time.Unix(s.Seconds, s.Nanos).UTC()}}
 				groups[s.Name] = g
-				if slot, ok := strings.CutPrefix(s.Name, "sinapis-warm-"); ok {
-					if _, err := vm.WarmTag(slot); err == nil {
-						g.record.WarmSlot = int(slot[0] - '0')
-					}
+				if slot, ok := vm.WarmSlotFromTag(s.Name); ok {
+					g.record.WarmSlot = int(slot[0] - '0')
 				}
 			}
 			if g.lastDrive == writable || s.StateBytes < 0 || s.Nanos < 0 || s.Nanos >= 1e9 || !g.record.CreatedAt.Equal(time.Unix(s.Seconds, s.Nanos)) {

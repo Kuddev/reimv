@@ -1,7 +1,7 @@
 # TCG 16 KiB 别名实验
 
 影子映射补丁和 `engine/qemu` 覆盖层只为 x86-64 Linux、Windows 的系统模拟器提供实验开关。
-常规构建不定义 `SINAPIS_TCG_SHADOW`，没有附加的访存分支、信号处理器或地址空间预留。
+常规构建不定义 `REIMV_TCG_SHADOW`，没有附加的访存分支、信号处理器或地址空间预留。
 
 ## 复现
 
@@ -21,8 +21,8 @@ python3 scripts/ios-engine/tests/tcg-shadow.py /path/to/control /path/to/probe -
 ```
 
 也可用 `--elf` 指定由脚本中的链接脚本和 `tcg-shadow-guest.c` 构建的 A64 测试客体。
-脚本将页大小固定为 16 KiB，设置虚拟基址 `SINAPIS_TCG_SHADOW_BASE=0x60000000`，
-交替测试 `SINAPIS_TCG_SHADOW` 的 off、observe、read、verify、fastread、fastverify 和基线。
+脚本将页大小固定为 16 KiB，设置虚拟基址 `REIMV_TCG_SHADOW_BASE=0x60000000`，
+交替测试 `REIMV_TCG_SHADOW` 的 off、observe、read、verify、fastread、fastverify 和基线。
 用 `--auto` 启用逐核自动选区，`--smp` 指定 1 至 8 核；自动选区或多核跳过 verify。
 用 `--rw` 对比 fastrw、fastrwverify 与只读和关闭模式。使用预编译负载时需传入
 带 `-DTEST_RW` 的 ELF。

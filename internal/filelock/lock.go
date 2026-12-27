@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-var ErrBusy = errors.New("资源正在被另一个 Sinapis 进程使用")
+var ErrBusy = errors.New("资源正在被另一个 ReimV 进程使用")
 
 type Lock struct{ file *os.File }
 

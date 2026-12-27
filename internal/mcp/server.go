@@ -1,5 +1,5 @@
 // Package mcp implements a zero-dependency pure-Go Model Context Protocol
-// (MCP) JSON-RPC 2.0 stdio server for Sinapis VMs and iOS guests on both
+// (MCP) JSON-RPC 2.0 stdio server for ReimV VMs and iOS guests on both
 // Windows and Linux.
 package mcp
 

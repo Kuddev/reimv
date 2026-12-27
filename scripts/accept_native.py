@@ -28,7 +28,7 @@ class Recorder:
     def __init__(self, cli, control, evidence, mode):
         self.cli = str(cli)
         self.evidence = evidence
-        self.env = dict(os.environ, SINAPIS_DATA_DIR=str(control))
+        self.env = dict(os.environ, REIMV_DATA_DIR=str(control), SINAPIS_DATA_DIR=str(control))
         self.report = {"schema": 1, "mode": mode, "started": datetime.now(timezone.utc).isoformat(),
                        "host": sys.platform, "cli_sha256": digest(cli),
                        "passed": False, "steps": []}
@@ -200,8 +200,9 @@ def verify_guest(args, recorder):
     inspected = recorder.run("ipa-inspect", ["ipa", "inspect", str(args.ipa)], 30)
     if not isinstance(inspected, dict) or inspected.get("bundle_id") != args.bundle_id:
         raise AcceptanceError("IPA bundle ID differs from the selected acceptance application")
-    hello = args.bundle_id == "dev.sinapis.hello"
-    executable = inspected.get("executable", "SinapisHello" if hello else None)
+    hello = args.bundle_id in {"dev.reimv.hello", "dev.sinapis.hello"}
+    fallback = "SinapisHello" if args.bundle_id == "dev.sinapis.hello" else "ReimVHello"
+    executable = inspected.get("executable", fallback if hello else None)
     if not isinstance(executable, str) or not executable.strip() or any(c in executable for c in "/\\\x00\r\n"):
         raise AcceptanceError("IPA inspection did not return a valid executable name")
     if args.sample_seconds:
@@ -248,7 +249,7 @@ def parser():
         else:
             command.add_argument("--vm-directory", type=Path, required=True)
             command.add_argument("--ipa", type=Path, required=True)
-            command.add_argument("--bundle-id", default="dev.sinapis.hello")
+            command.add_argument("--bundle-id", default="dev.reimv.hello")
             command.add_argument("--sample-seconds", type=int, default=0,
                                  help="Sample headless frame delivery, PID and crash reports for 1-300 seconds")
     return result

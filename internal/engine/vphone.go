@@ -68,7 +68,7 @@ func CommandWithOptions(spec vm.Spec, qmp string, translationThreads int) (*exec
 	}
 	cmd := exec.Command("bash", filepath.Join(spec.Runtime, "run-vphone.sh"), spec.Directory, "-qmp", "unix:"+qmp+",server=on,wait=off")
 	cmd.Dir = spec.Runtime
-	cmd.Env = append(os.Environ(), "CID="+strconv.FormatUint(uint64(spec.CID), 10), "GFX=1", "WINDOW=1", "TOOLBAR=0", "VSOCK=vhost", "REIMS_VGPU_WINDOW_TITLE=Sinapis · "+spec.Name)
+	cmd.Env = append(os.Environ(), "CID="+strconv.FormatUint(uint64(spec.CID), 10), "GFX=1", "WINDOW=1", "TOOLBAR=0", "VSOCK=vhost", "REIMS_VGPU_WINDOW_TITLE=ReimV · "+spec.Name)
 	if translationThreads > 0 {
 		threads := strconv.Itoa(translationThreads)
 		cmd.Env = append(cmd.Env, "SMP="+threads, "LP_NUM_THREADS="+threads)

@@ -40,7 +40,7 @@ func TestAgentUpdateViaBridge(t *testing.T) {
 					case "unknown":
 						hash = "unknown"
 					case "already", "missing-device":
-						hash = SinapisVphonedSHA256
+						hash = VphonedSHA256
 					case "changed":
 						if puts.Load() != 0 {
 							instance = "other"
@@ -51,11 +51,11 @@ func TestAgentUpdateViaBridge(t *testing.T) {
 							instance = "two"
 						}
 						if tc.name != "rollback" {
-							hash = SinapisVphonedSHA256
+							hash = VphonedSHA256
 						}
 					}
 					h := map[string]any{"name": "vphoned", "status": "ok", "api_version": 1, "binary_hash": hash, "instance": instance, "ios": version}
-					if hash == SinapisVphonedSHA256 && tc.name != "missing-device" {
+					if hash == VphonedSHA256 && tc.name != "missing-device" {
 						h["sinapis_device"] = map[string]string{"ios_version": version, "product_type": "iPhone17,3"}
 					}
 					json.NewEncoder(w).Encode(h)
@@ -73,7 +73,7 @@ func TestAgentUpdateViaBridge(t *testing.T) {
 						Params map[string]string
 						ID     uint64
 					}
-					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Method != "agent.apply_update" || req.Params["sha256"] != SinapisVphonedSHA256 || len(req.Params) != 1 {
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Method != "agent.apply_update" || req.Params["sha256"] != VphonedSHA256 || len(req.Params) != 1 {
 						t.Error(req, err)
 					}
 					switch tc.name {
@@ -118,7 +118,7 @@ func TestAgentUpdateViaBridge(t *testing.T) {
 				t.Fatal("expected the guest's explicit rejection", err)
 			}
 			if (err == nil) != tc.success || puts.Load() != tc.puts || applies.Load() != tc.applies ||
-				tc.success && h.Hash != SinapisVphonedSHA256 || tc.name == "rollback" && !strings.Contains(err.Error(), "2.17.1") {
+				tc.success && h.Hash != VphonedSHA256 || tc.name == "rollback" && !strings.Contains(err.Error(), "2.17.1") {
 				t.Fatal(h, err, puts.Load(), applies.Load())
 			}
 		})
@@ -127,8 +127,8 @@ func TestAgentUpdateViaBridge(t *testing.T) {
 
 func TestAgentUpdateRejectsUnpinnedBytesBeforeDial(t *testing.T) {
 	c := &Client{}
-	for _, image := range [][]byte{nil, make([]byte, SinapisVphonedSize)} {
-		if _, err := c.UpdateSinapisAgent(t.Context(), image); err == nil {
+	for _, image := range [][]byte{nil, make([]byte, VphonedSize)} {
+		if _, err := c.UpdateReimVAgent(t.Context(), image); err == nil {
 			t.Fatal("accepted unpinned binary")
 		}
 	}

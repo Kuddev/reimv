@@ -14,7 +14,7 @@ func runRuntime(ctx context.Context, args []string, out, errOut io.Writer) error
 		return apiRun(ctx, "", uiapi.Request{Action: "recipe.list"}, out, errOut)
 	}
 	if len(args) < 2 || args[0] != "runtime" || args[1] != "fetch" {
-		return errors.New("用法：sinapis runtime fetch [--recipe FILE | 内置配方名] [--cache DIR] [--proxy URL] [--mirror URL]")
+		return errors.New("用法：reimv runtime fetch [--recipe FILE | 内置配方名] [--cache DIR] [--proxy URL] [--mirror URL]")
 	}
 	flags := flag.NewFlagSet("runtime fetch", flag.ContinueOnError)
 	flags.SetOutput(errOut)

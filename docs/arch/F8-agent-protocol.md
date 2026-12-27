@@ -58,7 +58,7 @@ this block before publishing the destination.
 
 Run `reimv-agent` inside the guest. The default listener accepts only
 host CID 2 on vsock port 6201. For local development use
-`reimv-agent --http 127.0.0.1:6201` with `SINAPIS_AGENT_TOKEN` set by the
+`reimv-agent --http 127.0.0.1:6201` with `REIMV_AGENT_TOKEN` set by the
 service manager. The private exchange directory defaults to
 `~/ReimVExchange`. Uploads create new files only. Large screen captures
 are read once from the requesting session.

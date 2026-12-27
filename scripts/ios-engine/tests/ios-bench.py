@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect and compare SinapisBench CADisplayLink reports from vphoned."""
+"""Collect and compare ReimVBench CADisplayLink reports from vphoned."""
 import argparse
 from bisect import bisect_left
 from collections import Counter
@@ -23,7 +23,7 @@ from xml.parsers.expat import ExpatError
 import zipfile
 
 
-BUNDLE = "dev.sinapis.bench"
+BUNDLE = "dev.reimv.bench"
 LIMIT = 4 << 20
 NETWORK = (OSError, http.client.HTTPException)
 
@@ -38,7 +38,7 @@ def report_path(container):
             r"(?:/private)?/var/mobile/Containers/Data/Application/"
             r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/?", container):
         raise ValueError("invalid iOS application data container")
-    return container.rstrip("/") + "/Documents/SinapisBench.json"
+    return container.rstrip("/") + "/Documents/ReimVBench.json"
 
 
 def endpoint(path):
@@ -140,7 +140,7 @@ class Guest:
         return app.get("data_container" if ipa else "data_path")
 
     def read(self, path):
-        # The Sinapis TCP bridge permits RPC and uploads only.
+        # The ReimV TCP bridge permits RPC and uploads only.
         if self.unix:
             return self.request("GET", endpoint(path), timeout=45)
         result = self.rpc("files.read", timeout=45, path=path, limit=1 << 20)
@@ -160,7 +160,7 @@ def validate(report):
     if (not isinstance(report, dict) or type(report.get("schema")) is not int or report["schema"] != 1 or
             not isinstance(report.get("run_id"), str) or not report["run_id"].strip() or
             type(report.get("complete")) is not bool or not isinstance(report.get("scenes"), list)):
-        raise ValueError("invalid SinapisBench report")
+        raise ValueError("invalid ReimVBench report")
     seen = set()
     for scene in report["scenes"]:
         if not isinstance(scene, dict) or not isinstance(scene.get("id"), str) or not scene["id"].strip():
@@ -385,7 +385,7 @@ class TouchDriver:
             front = guest.rpc("apps.foreground", timeout=10)
             probe_ms = (time.monotonic() - probe_start) * 1000
             if front.get("bundle_id") != BUNDLE or front.get("verified") is not True:
-                raise ValueError("SinapisBench foreground not verified, touch cancelled")
+                raise ValueError("ReimVBench foreground not verified, touch cancelled")
             if time.monotonic() - sampled > 2:
                 # 慢响应后必须重新确认轮次和场景，不能把本次手势发到下一场。
                 sampled = time.monotonic()
@@ -463,7 +463,7 @@ def collect(args, display=None, touch=None):
         stopped = guest.rpc("apps.terminate", bundle_id=BUNDLE)
         if (stopped.get("killed") != BUNDLE or type(stopped.get("already_stopped")) is not bool or
                 not isinstance(stopped.get("pids"), list)):
-            raise ValueError("guest did not confirm SinapisBench termination")
+            raise ValueError("guest did not confirm ReimVBench termination")
     if args.launch or args.restart:
         previous = guest.read(path)
         if previous is not None:
@@ -504,7 +504,7 @@ def poll_reports(args, guest, path, previous, display, touch, pending=None):
                   "updated_unix_ms", doc.get("updated_unix_ms"), flush=True)
         if fresh:
             if display and "measuring" not in doc:
-                raise ValueError("--capture requires SinapisBench 1.2 or later")
+                raise ValueError("--capture requires ReimVBench 1.2 or later")
             active = doc.get("active")
             if (display and touch and active in TOUCH_SCENES and doc.get("measuring") is True
                     and active not in display.rows):
@@ -740,7 +740,7 @@ def export_metrics(report):
     rows = [scene_metrics(scene) for scene in report["scenes"]]
     valid = [row for row in rows if row["status"] == "ok"]
     ranked = sorted(valid, key=lambda row: (row["over_100ms_pct"], row["over_33ms_pct"], row["p95_ms"]), reverse=True)
-    return dict(schema=1, source="SinapisBench", run_id=report["run_id"], bench_version=report.get("bench_version"),
+    return dict(schema=1, source="ReimVBench", run_id=report["run_id"], bench_version=report.get("bench_version"),
                 target_hz=report.get("target_hz"), complete=report["complete"] and not report.get("active"),
                 active=report.get("active"), measured=len(valid), scenes=rows,
                 by_stall_rate=[row["id"] for row in ranked],
@@ -842,11 +842,11 @@ def main(argv=None):
     source.add_argument("--tcp", help="local vphoned HTTP bridge, 127.0.0.1:PORT")
     source.add_argument("--report", type=Path, help="read a local JSON report offline")
     app = parser.add_mutually_exclusive_group()
-    app.add_argument("--ipa", type=Path, help="install the local SinapisBench IPA")
+    app.add_argument("--ipa", type=Path, help="install the local ReimVBench IPA")
     app.add_argument("--data-container", help="known guest container directory, otherwise use apps.data_dir")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--launch", action="store_true", help="launch once and wait for a fresh run_id")
-    action.add_argument("--restart", action="store_true", help="stop SinapisBench first, then launch a fresh run")
+    action.add_argument("--restart", action="store_true", help="stop ReimVBench first, then launch a fresh run")
     parser.add_argument("--out", type=Path, help="new local report path for live collection")
     parser.add_argument("--metrics-out", type=Path, help="write per-scene callback, work, touch and stall metrics to a new JSON file")
     parser.add_argument("--timeout", default=900, type=float, help="overall seconds")
@@ -859,7 +859,7 @@ def main(argv=None):
     parser.add_argument("--baseline", type=Path, help="prior local JSON report for A/B comparison")
     parser.add_argument("--host-samples", type=Path, help="join Windows host JSONL by IPA run and scene")
     parser.add_argument("--cpu-log", type=Path, help="FastQVM engine.log with FASTQVM_CPU_PROFILE=1")
-    parser.add_argument("--capture", type=Path, help="sinapis-frame-capture for an F7 sample per scene")
+    parser.add_argument("--capture", type=Path, help="reimv-frame-capture for an F7 sample per scene")
     parser.add_argument("--qmp", help="local engine QMP endpoint for --capture")
     parser.add_argument("--bundle", type=Path, help="VM bundle directory for --capture")
     args = parser.parse_args(argv)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	pb "github.com/Kuddev/reimv/api/sinapis/v1"
+	"github.com/Kuddev/reimv/internal/brand"
 	"github.com/Kuddev/reimv/internal/filelock"
 	"github.com/Kuddev/reimv/internal/uiapi"
 	"github.com/Kuddev/reimv/internal/vm"
@@ -38,7 +39,7 @@ type Client struct {
 
 func NewClient(root string) *Client {
 	if root == "" {
-		root = os.Getenv("SINAPIS_DATA_DIR")
+		root = brand.DataDir()
 	}
 	return &Client{Root: root}
 }

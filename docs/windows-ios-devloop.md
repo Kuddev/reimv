@@ -4,10 +4,10 @@
 
 ## 构建和检查
 
-按 [ReimV Hello 构建说明](../samples/hello/README.md) 准备 Clang 和 Mach-O 链接器。示例使用最小公开 ABI 声明，完整应用还需要与项目匹配的 SDK 和构建工具。以下 PowerShell 命令在仓库根目录运行。`$env:SINAPIS_BIN` 指向解压后的程序目录。
+按 [ReimV Hello 构建说明](../samples/hello/README.md) 准备 Clang 和 Mach-O 链接器。示例使用最小公开 ABI 声明，完整应用还需要与项目匹配的 SDK 和构建工具。以下 PowerShell 命令在仓库根目录运行。`$env:REIMV_BIN` 指向解压后的程序目录。
 
 ```powershell
-$ctl = Join-Path $env:SINAPIS_BIN 'reimvctl.exe'
+$ctl = Join-Path $env:REIMV_BIN 'reimvctl.exe'
 $out = Join-Path $env:TEMP 'ReimVHello-v1'
 python samples/hello/build.py --out $out
 $ipa = Join-Path $out 'ReimVHello.ipa'
@@ -22,8 +22,8 @@ Get-FileHash -Algorithm SHA256 $ipa
 先核对测试机的资料库、设备 ID、运行目录、写层和当前进程身份。只使用本次启动实际返回的本机端点。设备暂停、未就绪、端点变更或身份不确定时停止操作。
 
 ```powershell
-& $ctl vm status --no-start --data-dir $env:SINAPIS_DATA_DIR $env:SINAPIS_VM_ID
-$ep = $env:SINAPIS_HELLO_ENDPOINT
+& $ctl vm status --no-start --data-dir $env:REIMV_DATA_DIR $env:REIMV_VM_ID
+$ep = $env:REIMV_HELLO_ENDPOINT
 if ($ep -notmatch '^http://127\.0\.0\.1:[0-9]+$') { throw '请核对当前测试机端点' }
 & $ctl ios install --endpoint $ep --launch --timings $ipa
 & $ctl ios foreground --endpoint $ep

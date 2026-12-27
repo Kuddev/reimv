@@ -36,7 +36,7 @@ func TestColdLaunchUsesCallerDeadlineBeyondThirtySeconds(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	event, err := New(t.TempDir()).Run(ctx, uiapi.Request{Action: "app.launch", Endpoint: server.URL, ID: "dev.sinapis.hello"}, nil)
+	event, err := New(t.TempDir()).Run(ctx, uiapi.Request{Action: "app.launch", Endpoint: server.URL, ID: "dev.reimv.hello"}, nil)
 	if err != nil || !event.Launched || !event.Frontmost {
 		t.Fatalf("cold launch: event=%+v error=%v", event, err)
 	}
@@ -55,7 +55,7 @@ func TestLaunchKeepsShortCallerDeadline(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	_, err := New(t.TempDir()).Run(ctx, uiapi.Request{Action: "app.launch", Endpoint: server.URL, ID: "dev.sinapis.hello"}, nil)
+	_, err := New(t.TempDir()).Run(ctx, uiapi.Request{Action: "app.launch", Endpoint: server.URL, ID: "dev.reimv.hello"}, nil)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("short launch deadline: %v", err)
 	}

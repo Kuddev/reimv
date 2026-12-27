@@ -88,7 +88,7 @@ def main():
     shutil.copy2(args.work / 'portable-checks.json', stage / 'build-checks.json')
     shutil.copy2(args.work / 'swift-version.txt', stage / 'swift-version.txt')
     # Re-run every transformation from a moved directory with only Windows on PATH.
-    moved = args.output / 'relocated firmware 芥子'
+    moved = args.output / 'relocated firmware ReimV'
     stage.rename(moved)
     env = {key: value for key, value in os.environ.items()
            if key.upper() not in ('PATH', 'SDKROOT', 'LIB', 'INCLUDE', 'SWIFTFLAGS')}

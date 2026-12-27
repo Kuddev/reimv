@@ -23,7 +23,7 @@ Windows 启动器、后台服务、FastQVM 和渲染器均运行在本机。控�
 ```powershell
 Get-FileHash .\reimv-0.1.7-windows-amd64.zip -Algorithm SHA256
 Set-Location D:\Apps\ReimV
-$env:SINAPIS_DATA_DIR = 'D:\ReimVData'
+$env:REIMV_DATA_DIR = 'D:\ReimVData'
 .\reimvctl.exe doctor
 .\reimv.exe
 ```
@@ -75,7 +75,7 @@ $env:SINAPIS_DATA_DIR = 'D:\ReimVData'
 使用引擎自带的 `qemu-img.exe info --backing-chain` 检查实际磁盘链。
 
 ```powershell
-.\reimvctl.exe vm create --engine sinapis-ios --name 'iPhone 16' `
+.\reimvctl.exe vm create --engine reimv-ios --name 'iPhone 16' `
   --directory 'D:\ReimVVMs\iPhone16' --runtime 'D:\Apps\ReimV\engine' `
   --cpus 6 --memory-gib 4 --disk-gib 32 --cid 3
 .\reimvctl.exe vm list

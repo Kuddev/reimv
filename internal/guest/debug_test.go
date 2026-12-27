@@ -30,12 +30,12 @@ func TestDebugProtocolAndGuestFailures(t *testing.T) {
 		var result any
 		switch request.Method {
 		case "logs.syslog":
-			if request.Params["process"] != "SinapisHello" || request.Params["max_lines"] != float64(20) {
+			if request.Params["process"] != "ReimVHello" || request.Params["max_lines"] != float64(20) {
 				t.Error(request.Params)
 			}
 			result = map[string]any{"error": "log service unavailable"}
 		case "logs.crashes":
-			if request.Params["bundle_id"] != "dev.sinapis.hello" || request.Params["cursor"] != "100" {
+			if request.Params["bundle_id"] != "dev.reimv.hello" || request.Params["cursor"] != "100" {
 				t.Error(request.Params)
 			}
 			result = map[string]any{"crashes": []any{}, "count": 0, "truncated": false}
@@ -44,7 +44,7 @@ func TestDebugProtocolAndGuestFailures(t *testing.T) {
 		case "apps.terminate":
 			result = map[string]any{"killed": "dev.sinapis.wrong", "pids": []int{42}, "already_stopped": false}
 		case "apps.foreground":
-			result = map[string]any{"bundle_id": "dev.sinapis.hello", "pid": 42, "verified": false, "source": "process"}
+			result = map[string]any{"bundle_id": "dev.reimv.hello", "pid": 42, "verified": false, "source": "process"}
 		}
 		json.NewEncoder(w).Encode(map[string]any{"id": request.ID, "result": result})
 	}))
@@ -55,16 +55,16 @@ func TestDebugProtocolAndGuestFailures(t *testing.T) {
 	}
 	defer c.Close()
 	ctx := context.Background()
-	if _, err := c.Logs(ctx, LogOptions{Seconds: .1, MaxLines: 20, Level: "all", Process: "SinapisHello"}); err == nil || !strings.Contains(err.Error(), "log service unavailable") {
+	if _, err := c.Logs(ctx, LogOptions{Seconds: .1, MaxLines: 20, Level: "all", Process: "ReimVHello"}); err == nil || !strings.Contains(err.Error(), "log service unavailable") {
 		t.Fatal(err)
 	}
-	if _, err := c.CrashReports(ctx, "dev.sinapis.hello", "100", 10); err != nil {
+	if _, err := c.CrashReports(ctx, "dev.reimv.hello", "100", 10); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.CrashReport(ctx, "/var/mobile/Library/Logs/CrashReporter/SinapisHello.ips"); err != nil {
+	if _, err := c.CrashReport(ctx, "/var/mobile/Library/Logs/CrashReporter/ReimVHello.ips"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Terminate(ctx, "dev.sinapis.hello"); err == nil {
+	if _, err := c.Terminate(ctx, "dev.reimv.hello"); err == nil {
 		t.Fatal("accepted termination of another app")
 	}
 	front, err := c.Foreground(ctx)

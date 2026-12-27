@@ -11,7 +11,7 @@ import (
 )
 
 func TestBootWaterRisesInsideLogo(t *testing.T) {
-	base := sinapisBrandBitmap()
+	base := reimvBrandBitmap()
 	previous := 0
 	for _, dt := range []time.Duration{0, 10 * time.Second, 30 * time.Second, 90 * time.Second} {
 		wave := bootWaterBitmap(dt)

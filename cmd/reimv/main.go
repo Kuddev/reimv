@@ -12,10 +12,14 @@ import (
 	"github.com/Kuddev/mujica-ui/gfx"
 	"github.com/Kuddev/reimv/internal/apiv1"
 	desktop "github.com/Kuddev/reimv/internal/app"
+	"github.com/Kuddev/reimv/internal/brand"
 	"github.com/Kuddev/reimv/internal/cli"
 )
 
 func main() {
+	if err := brand.InitEnvironment(); err != nil {
+		log.Fatal(err)
+	}
 	if len(os.Args) > 1 {
 		prepareConsole()
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)

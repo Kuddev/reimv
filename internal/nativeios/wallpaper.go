@@ -26,7 +26,7 @@ var (
 )
 
 // DefaultGuestWallpaperPNG returns the PNG-encoded flagship titanium silk-aurora
-// wallpaper matching Sinapis's desktop standby phone frame. Generated once in
+// wallpaper matching ReimV's desktop standby phone frame. Generated once in
 // pure Go with zero external asset bloat.
 func DefaultGuestWallpaperPNG() ([]byte, error) {
 	guestWallpaperOnce.Do(func() {
@@ -110,7 +110,7 @@ func clampU8(v float64) byte {
 	return byte(v + 0.5)
 }
 
-// ApplyDefaultWallpaper uploads Sinapis's default wallpaper PNG into the iOS
+// ApplyDefaultWallpaper uploads ReimV's default wallpaper PNG into the iOS
 // guest and attempts to apply it to lock + home screens via vphoned's ObjC
 // bridge. Callers should treat errors as non-fatal during boot setup because
 // private wallpaper frameworks can vary across iOS builds.

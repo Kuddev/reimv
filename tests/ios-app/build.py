@@ -9,24 +9,24 @@ import zipfile
 
 root = pathlib.Path(__file__).resolve().parent
 output = root.parents[1] / 'build/ios-acceptance'
-app = output / 'Payload/SinapisAcceptance.app'
+app = output / 'Payload/ReimVAcceptance.app'
 app.mkdir(parents=True, exist_ok=True)
 sdk = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
 subprocess.run(['xcrun', '--sdk', 'iphoneos', 'clang', '-arch', 'arm64', '-isysroot', sdk,
                 '-miphoneos-version-min=17.0', '-fobjc-arc', '-O2', '-Wall', '-Wextra',
                 '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
                 '-framework', 'CoreGraphics',
-                str(root / 'main.m'), '-o', str(app / 'SinapisAcceptance')], check=True)
+                str(root / 'main.m'), '-o', str(app / 'ReimVAcceptance')], check=True)
 (app / 'Info.plist').write_bytes(plistlib.dumps({
-    'CFBundleIdentifier': 'dev.sinapis.acceptance', 'CFBundleExecutable': 'SinapisAcceptance',
-    'CFBundleName': 'Sinapis Acceptance', 'CFBundleDisplayName': 'Sinapis Test',
+    'CFBundleIdentifier': 'dev.reimv.acceptance', 'CFBundleExecutable': 'ReimVAcceptance',
+    'CFBundleName': 'ReimV Acceptance', 'CFBundleDisplayName': 'ReimV Test',
     'CFBundlePackageType': 'APPL', 'CFBundleVersion': '2', 'CFBundleShortVersionString': '1.0',
     'MinimumOSVersion': '17.0', 'UIDeviceFamily': [1, 2], 'LSRequiresIPhoneOS': True,
     'CADisableMinimumFrameDurationOnPhone': True, 'UILaunchScreen': {},
     'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait'],
 }))
 subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(app)], check=True)
-ipa = output / 'sinapis-acceptance.ipa'
+ipa = output / 'reimv-acceptance.ipa'
 with zipfile.ZipFile(ipa, 'w', zipfile.ZIP_DEFLATED) as archive:
     for file in sorted(app.rglob('*')):
         if file.is_file():

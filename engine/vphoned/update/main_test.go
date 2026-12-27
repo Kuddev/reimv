@@ -63,7 +63,7 @@ func verifyUpdate(t *testing.T, image string) {
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/health":
-			hash, id := guest.SinapisVphonedSHA256, "new"
+			hash, id := guest.VphonedSHA256, "new"
 			if image != "" && applies.Load() == 0 {
 				hash, id = guest.Vphoned2171SHA256, "old"
 			}
@@ -71,7 +71,7 @@ func verifyUpdate(t *testing.T, image string) {
 		case "/v1/files/content":
 			h := sha256.New()
 			n, err := io.Copy(h, r.Body)
-			if err != nil || hex.EncodeToString(h.Sum(nil)) != guest.SinapisVphonedSHA256 || n != guest.SinapisVphonedSize {
+			if err != nil || hex.EncodeToString(h.Sum(nil)) != guest.VphonedSHA256 || n != guest.VphonedSize {
 				t.Error("unexpected signed image", n, err)
 			}
 			uploads.Add(1)

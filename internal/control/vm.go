@@ -61,9 +61,12 @@ func (o Options) wsl(ctx context.Context, operation string, spec vm.Spec, id str
 		if err != nil {
 			return nil, err
 		}
-		candidate := filepath.Join(filepath.Dir(exe), "wsl", "sinapis")
+		candidate := filepath.Join(filepath.Dir(exe), "wsl", "reimv")
+		if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
+			candidate = filepath.Join(filepath.Dir(exe), "wsl", "sinapis")
+		}
 		if _, err := os.Stat(candidate); err != nil {
-			return nil, errors.New("找不到随包附带的 wsl/sinapis；请在运行时页面指定 WSL 内的 CLI 路径")
+			return nil, errors.New("找不到随包附带的 wsl/reimv；请在运行时页面指定 WSL 内的 CLI 路径")
 		}
 		args := append(append([]string{}, base...), "--exec", "wslpath", "-a", "-u", candidate)
 		cmd := exec.CommandContext(ctx, "wsl.exe", args...)

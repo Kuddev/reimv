@@ -11,12 +11,12 @@ import (
 )
 
 var (
-	sinapisIconOnce sync.Once
-	sinapisIconBmp  gfx.Bitmap
+	reimvIconOnce sync.Once
+	reimvIconBmp  gfx.Bitmap
 )
 
-func sinapisBrandBitmap() gfx.Bitmap {
-	sinapisIconOnce.Do(func() {
+func reimvBrandBitmap() gfx.Bitmap {
+	reimvIconOnce.Do(func() {
 		const size = 128
 		img := design.RenderAppIcon(size, false, false)
 		bgra := make([]byte, len(img.Pix))
@@ -28,13 +28,13 @@ func sinapisBrandBitmap() gfx.Bitmap {
 			bgra[i+2] = byte(uint32(img.Pix[i+0]) * a / 255)
 			bgra[i+3] = byte(a)
 		}
-		sinapisIconBmp = gfx.Bitmap{Pix: bgra, Width: size, Height: size, Stride: size * 4, ID: 0x53494e4150495301, Version: 1}
+		reimvIconBmp = gfx.Bitmap{Pix: bgra, Width: size, Height: size, Stride: size * 4, ID: 0x53494e4150495301, Version: 1}
 	})
-	return sinapisIconBmp
+	return reimvIconBmp
 }
 
-func drawSinapisMark(d *ui.DrawContext) {
-	d.Canvas.DrawBitmap(sinapisBrandBitmap(), d.Rect)
+func drawReimVMark(d *ui.DrawContext) {
+	d.Canvas.DrawBitmap(reimvBrandBitmap(), d.Rect)
 }
 
 type entrance struct {
