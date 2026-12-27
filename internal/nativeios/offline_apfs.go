@@ -44,6 +44,7 @@ type OfflineVolumeMap struct {
 }
 
 var errOfflineAPFSUnavailable = errors.New("offline APFS direct install unavailable for this disk")
+var errOfflineAPFSReadOnly = errors.New("offline APFS volume is read-only")
 
 func splitMountPrefix(guestPath string) (mount string, rel string, ok bool) {
 	cleaned := path.Clean(guestPath)
@@ -158,9 +159,20 @@ func DiscoverOfflineVolumes(
 	}
 	// Every mount prefix referenced by payload must be discovered.
 	needed := requiredMounts(payload)
+	orderedNeeded := make([]string, 0, len(needed))
 	for mount := range needed {
-		if _, ok := found.Volumes[mount]; !ok {
+		orderedNeeded = append(orderedNeeded, mount)
+	}
+	sort.Strings(orderedNeeded)
+	for _, mount := range orderedNeeded {
+		vol, ok := found.Volumes[mount]
+		if !ok {
 			return OfflineVolumeMap{}, fmt.Errorf("%w: missing APFS volume for %s", errOfflineAPFSUnavailable, mount)
+		}
+		if off, sz, okRange := part.ByteRange(); okRange {
+			if info, probeErr := iosbuild.InspectAPFSVolumeSlice(diskPath, off, sz, vol); probeErr == nil && info.ReadOnlyReason != "" {
+				return OfflineVolumeMap{}, fmt.Errorf("%w: %s（vol=%d）为%s，不支持离线直写", errOfflineAPFSReadOnly, mount, vol, info.ReadOnlyReason)
+			}
 		}
 	}
 	return found, nil

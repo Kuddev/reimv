@@ -58,6 +58,10 @@ func shaderCacheEnv(vmDir, goos string, getenv func(string) string) []string {
 	cacheRoot := filepath.Join(vmDir, "cache")
 	shaderDir := filepath.Join(cacheRoot, "shaders")
 	dxvkDir := filepath.Join(cacheRoot, "dxvk")
+	if goos == "windows" {
+		shaderDir = windowsSafeEnvDir(shaderDir, filepath.Join("cache", "shaders"))
+		dxvkDir = windowsSafeEnvDir(dxvkDir, filepath.Join("cache", "dxvk"))
+	}
 	pairs := []string{
 		"MESA_SHADER_CACHE_DIR=" + shaderDir,
 		"MESA_SHADER_CACHE_MAX_SIZE=512M",
@@ -114,6 +118,13 @@ func pipelineCacheEnv(spec vm.Spec) string {
 		}
 		info, err := os.Lstat(root)
 		if err != nil || !info.IsDir() || (runtime.GOOS != "windows" && info.Mode().Perm()&0022 != 0) {
+			return key + "off"
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if safe := windowsSafeEnvDir(root, ""); safe != "" {
+			root = safe
+		} else if containsNonASCII(root) {
 			return key + "off"
 		}
 	}
@@ -238,8 +249,11 @@ func (p GuestProfile) command(spec vm.Spec, options NativeOptions) (*exec.Cmd, e
 	if err != nil {
 		return nil, err
 	}
+	if rel, relErr := filepath.Rel(spec.Directory, rootDisk); relErr == nil && rel != "." && !strings.ContainsAny(rel, `/\`) {
+		rootDisk = bundleFileArg(spec.Directory, rel)
+	}
 	if boot.flashBase {
-		flash := "file=" + filepath.Join(spec.Directory, base.Name) + ",if=pflash,format=" + base.Format + ",file.locking=off"
+		flash := "file=" + bundleFileArg(spec.Directory, base.Name) + ",if=pflash,format=" + base.Format + ",file.locking=off"
 		if format == "qcow2" {
 			flash += ",readonly=on"
 		}

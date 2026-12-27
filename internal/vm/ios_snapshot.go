@@ -201,10 +201,13 @@ func prepareIOSCompanionQCow2(ctx context.Context, dir, runtimeDir, rawName, qco
 		return err
 	}
 	qcow2Stage := filepath.Join(stage, qcow2Name)
+	stageBase := filepath.Base(stage)
+	rawRel := filepath.Join(stageBase, "payload.raw")
+	qcow2Rel := filepath.Join(stageBase, qcow2Name)
 	for _, args := range [][]string{
-		{"convert", "-f", "raw", "-O", "qcow2", "-o", "compat=1.1,lazy_refcounts=off", rawStage, qcow2Stage},
-		{"check", "-q", "-f", "qcow2", qcow2Stage},
-		{"compare", "-q", "-f", "raw", "-F", "qcow2", rawStage, qcow2Stage},
+		{"convert", "-f", "raw", "-O", "qcow2", "-o", "compat=1.1,lazy_refcounts=off", rawRel, qcow2Rel},
+		{"check", "-q", "-f", "qcow2", qcow2Rel},
+		{"compare", "-q", "-f", "raw", "-F", "qcow2", rawRel, qcow2Rel},
 	} {
 		if _, err := imageCommand(ctx, dir, tool, args...); err != nil {
 			return err

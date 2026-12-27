@@ -702,7 +702,7 @@ func (d Driver) buildFirmware(ctx context.Context, r provision.Record, work stri
 	if _, err = os.Lstat(output); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("prepared firmware output already exists without a completion receipt; retained for inspection")
 	}
-	receipt := buildReceipt{RestoreDirectory: filepath.Join(output, "iPhone_Restore"), Files: map[string]string{}}
+	receipt := buildReceipt{RestoreDirectory: "iPhone_Restore", Files: map[string]string{}}
 	for _, name := range []string{"iPhone_Restore/BuildManifest.plist", "iPhone_Restore/Restore.plist", "patch-records.json"} {
 		_, hash, err := digestFile(ctx, filepath.Join(stage, filepath.FromSlash(name)))
 		if err != nil {
@@ -716,19 +716,47 @@ func (d Driver) buildFirmware(ctx context.Context, r provision.Record, work stri
 	return os.Rename(stage, output)
 }
 
+func validBuildRestoreDir(saved, work, expectedDir string) bool {
+	if saved == "iPhone_Restore" || filepath.Clean(saved) == filepath.Clean(expectedDir) {
+		return true
+	}
+	if !filepath.IsAbs(saved) {
+		return false
+	}
+	workClean := filepath.Clean(work)
+	workBase := filepath.Base(workClean)
+	workParent := filepath.Dir(workClean)
+	if workBase == "" || workBase == "." || workBase == string(filepath.Separator) || workParent == workClean {
+		return false
+	}
+	// Accept legacy receipts whose data root was relocated, as long as the
+	// trailing <parent>/<taskID>/firmware/iPhone_Restore structure still matches work.
+	clean := filepath.Clean(saved)
+	restoreBase := filepath.Base(clean)
+	firmwareDir := filepath.Dir(clean)
+	taskDir := filepath.Dir(firmwareDir)
+	taskParent := filepath.Dir(taskDir)
+	return taskParent != taskDir &&
+		restoreBase == "iPhone_Restore" &&
+		filepath.Base(firmwareDir) == "firmware" &&
+		filepath.Base(taskDir) == workBase &&
+		filepath.Base(taskParent) == filepath.Base(workParent)
+}
+
 func verifyBuild(ctx context.Context, work string) error {
 	var receipt buildReceipt
 	output := filepath.Join(work, "firmware")
 	if err := readJSON(filepath.Join(output, "completion.json"), &receipt); err != nil {
 		return err
 	}
-	if receipt.RestoreDirectory != filepath.Join(output, "iPhone_Restore") || len(receipt.Files) != 3 {
+	expectedDir := filepath.Join(output, "iPhone_Restore")
+	if !validBuildRestoreDir(receipt.RestoreDirectory, work, expectedDir) || len(receipt.Files) != 3 {
 		return errors.New("invalid firmware completion receipt")
 	}
 	names := []string{"iPhone_Restore/BuildManifest.plist", "iPhone_Restore/Restore.plist", "patch-records.json"}
 	if receipt.ImportedSHA256 != "" {
 		names[2] = "prepared-source.json"
-		_, hash, err := treeDigest(ctx, receipt.RestoreDirectory)
+		_, hash, err := treeDigest(ctx, expectedDir)
 		if err != nil {
 			return err
 		}

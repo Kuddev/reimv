@@ -124,7 +124,7 @@ func (s *GuestSources) Read(ctx context.Context, file GuestFile, consume func(io
 	if file.ZstdBytes != 0 {
 		return errors.Join(s.readZstdSource(ctx, f, file.Bytes, consume), f.Close())
 	}
-	return errors.Join(consume(f), f.Close())
+	return errors.Join(consume(&contextReader{ctx: ctx, r: f}), f.Close())
 }
 
 func (s *GuestSources) readZstdSource(ctx context.Context, src io.Reader, size int64, consume func(io.Reader) error) error {
@@ -210,9 +210,53 @@ func InstallGuestFiles(ctx context.Context, directory string, files []GuestFile,
 	return errors.Join(s.Install(ctx, files, fs, guest, emit), s.Close())
 }
 
+var errAbortSource = errors.New("abort upload source stream")
+
+// InstallProgress reports guest-confirmed monotonic installation progress:
+// CompletedFiles is the count of files verified and installed; when a file is
+// in flight, ConfirmedBytes reflects bytes confirmed on the guest via Stat or
+// SFTP WRITE ACK (never speculative local pre-read bytes).
+type InstallProgress struct {
+	CompletedFiles int
+	ActiveFile     int
+	ConfirmedBytes int64
+}
+
+type resumableGuestFilesystem interface {
+	WriteFileAt(context.Context, string, int64, io.Reader, int64, uint32) error
+}
+
+type hookedResumableGuestFilesystem interface {
+	writeFileAtWithHooks(context.Context, string, int64, io.Reader, int64, uint32, func(), func(int64)) error
+}
+
 func (s *GuestSources) Install(ctx context.Context, files []GuestFile, fs GuestFilesystem, guest GuestCommandRunner, emit func(string)) error {
 	if err := s.Check(ctx, files); err != nil {
 		return err
+	}
+	return s.InstallCheckedWithProgress(ctx, files, fs, guest, emit, nil)
+}
+
+// InstallChecked installs files whose local sources were already checked in
+// this session (e.g. after reconnecting SFTP inside the same ramdisk), while
+// still hashing every uploaded stream and reading back every guest file.
+func (s *GuestSources) InstallChecked(ctx context.Context, files []GuestFile, fs GuestFilesystem, guest GuestCommandRunner, emit func(string)) error {
+	return s.InstallCheckedWithProgress(ctx, files, fs, guest, emit, nil)
+}
+
+// InstallCheckedWithProgress is like InstallChecked and additionally reports
+// monotonic guest-confirmed progress via onProgress for retry stall detection.
+func (s *GuestSources) InstallCheckedWithProgress(ctx context.Context, files []GuestFile, fs GuestFilesystem, guest GuestCommandRunner, emit func(string), onProgress func(InstallProgress)) error {
+	rfs, canResume := fs.(resumableGuestFilesystem)
+	hfs, hasHooks := fs.(hookedResumableGuestFilesystem)
+	report := func(completed, active int, confirmed int64) {
+		if onProgress != nil {
+			onProgress(InstallProgress{
+				CompletedFiles: completed,
+				ActiveFile:     active,
+				ConfirmedBytes: confirmed,
+			})
+		}
 	}
 	for index, file := range files {
 		if err := ctx.Err(); err != nil {
@@ -235,6 +279,7 @@ func (s *GuestSources) Install(ctx context.Context, files []GuestFile, fs GuestF
 			if emit != nil {
 				emit("已核对并保留 " + file.Target)
 			}
+			report(index+1, index+1, 0)
 			continue
 		}
 		if exists && (file.PreviousSHA256 == "" || current != file.PreviousSHA256) {
@@ -245,6 +290,7 @@ func (s *GuestSources) Install(ctx context.Context, files []GuestFile, fs GuestF
 		}
 		temp := file.Target + ".sinapis-" + file.SHA256[:16] + ".partial"
 		staged := false
+		var resumeOffset int64
 		if info, err := fs.Stat(ctx, temp); err == nil {
 			if info.Mode&0170000 != 0100000 {
 				return fmt.Errorf("nonregular guest staging path: %s", temp)
@@ -255,8 +301,14 @@ func (s *GuestSources) Install(ctx context.Context, files []GuestFile, fs GuestF
 					return err
 				}
 				staged = hash == file.SHA256
+				if staged {
+					report(index, index, file.Bytes)
+				}
+			} else if canResume && info.Size > 0 && info.Size < uint64(file.Bytes) {
+				resumeOffset = int64(info.Size)
+				report(index, index, resumeOffset)
 			}
-			if !staged {
+			if !staged && resumeOffset == 0 {
 				if err = fs.Remove(ctx, temp); err != nil {
 					return err
 				}
@@ -264,20 +316,71 @@ func (s *GuestSources) Install(ctx context.Context, files []GuestFile, fs GuestF
 		} else if !missingGuest(err) {
 			return err
 		}
-		if !staged {
+		uploadAndVerify := func(offset int64) (string, error) {
 			h := sha256.New()
-			err = s.Read(ctx, file, func(in io.Reader) error {
-				return fs.WriteFile(ctx, temp, io.TeeReader(in, io.MultiWriter(h, progress("上传文件", file.Bytes))), file.Bytes, file.Mode)
+			fileCtx, cancelFile := context.WithCancelCause(ctx)
+			defer cancelFile(nil)
+			abortSource := func() { cancelFile(errAbortSource) }
+			onAck := func(confirmed int64) { report(index, index, confirmed) }
+			var capturedErr error
+			err := s.Read(fileCtx, file, func(in io.Reader) error {
+				if offset > 0 {
+					if _, err := io.CopyN(h, &contextReader{ctx: fileCtx, r: in}, offset); err != nil {
+						capturedErr = err
+						abortSource()
+						return err
+					}
+					prog := newGuestTransferProgressFrom(emit, fmt.Sprintf("上传文件 %d/%d %s", index+1, len(files), file.Target), offset, file.Bytes)
+					src := io.TeeReader(in, io.MultiWriter(h, prog))
+					if hasHooks {
+						capturedErr = hfs.writeFileAtWithHooks(ctx, temp, offset, src, file.Bytes, file.Mode, abortSource, onAck)
+					} else {
+						capturedErr = rfs.WriteFileAt(ctx, temp, offset, src, file.Bytes, file.Mode)
+					}
+				} else {
+					src := io.TeeReader(in, io.MultiWriter(h, progress("上传文件", file.Bytes)))
+					if hasHooks {
+						capturedErr = hfs.writeFileAtWithHooks(ctx, temp, 0, src, file.Bytes, file.Mode, abortSource, onAck)
+					} else {
+						capturedErr = fs.WriteFile(ctx, temp, src, file.Bytes, file.Mode)
+					}
+				}
+				if capturedErr != nil {
+					abortSource()
+				}
+				return capturedErr
 			})
+			if capturedErr != nil && (err == nil || errors.Is(err, errAbortSource)) {
+				err = capturedErr
+			}
 			if err != nil {
-				return err
+				return "", err
 			}
 			if hex.EncodeToString(h.Sum(nil)) != file.SHA256 {
-				return fmt.Errorf("CFW source changed during upload: %s", file.Source)
+				return "", fmt.Errorf("CFW source changed during upload: %s", file.Source)
 			}
 			hash, _, err := guestFileHash(ctx, fs, temp, progress("读回校验", file.Bytes))
 			if err != nil {
+				return "", err
+			}
+			return hash, nil
+		}
+		if !staged {
+			hash, err := uploadAndVerify(resumeOffset)
+			if err != nil {
 				return err
+			}
+			if hash != file.SHA256 && resumeOffset > 0 {
+				if emit != nil {
+					emit(fmt.Sprintf("续传读回校验不匹配，正在重传 %s", file.Target))
+				}
+				if err := fs.Remove(ctx, temp); err != nil {
+					return err
+				}
+				hash, err = uploadAndVerify(0)
+				if err != nil {
+					return err
+				}
 			}
 			if hash != file.SHA256 {
 				return fmt.Errorf("guest CFW readback mismatch: %s", file.Target)
@@ -292,6 +395,7 @@ func (s *GuestSources) Install(ctx context.Context, files []GuestFile, fs GuestF
 		if emit != nil {
 			emit("已验证并安装 " + file.Target)
 		}
+		report(index+1, index+1, 0)
 	}
 	_, err := guest.Run(ctx, "/bin/sync")
 	return err
@@ -336,6 +440,14 @@ func newGuestTransferProgress(emit func(string), phase string, total int64) *gue
 	p := &guestTransferProgress{emit: emit, phase: phase, total: total, last: time.Now()}
 	if emit != nil {
 		emit(phase)
+	}
+	return p
+}
+
+func newGuestTransferProgressFrom(emit func(string), phase string, initial, total int64) *guestTransferProgress {
+	p := &guestTransferProgress{emit: emit, phase: phase, bytes: initial, total: total, last: time.Now()}
+	if emit != nil {
+		emit(fmt.Sprintf("%s · %d/%d bytes", p.phase, p.bytes, p.total))
 	}
 	return p
 }

@@ -95,6 +95,11 @@ func openAPFSImage(ctx context.Context, helper, image string, writable bool, par
 	}
 	if _, err = s.Stat(ctx, "/"); err != nil {
 		s.Abort()
+		// Inspect stderr only after Abort() waits for process exit and drains
+		// the stderr pipe so the final kernel/helper diagnostic is never racy.
+		if stderr := s.log.String(); writable && isAPFSEINVAL(stderr) {
+			return nil, fmt.Errorf("open APFS image: APFS volume rejected read-write mount (-22/EINVAL, typically a sealed or snapshot-bearing volume): %w (%s)", err, stderr)
+		}
 		return nil, fmt.Errorf("open APFS image: %w", err)
 	}
 	return s, nil
@@ -164,7 +169,12 @@ func (s *APFSImage) exchange(ctx context.Context, op uint32, name string, mode u
 	terminal := true
 	defer func() {
 		if !stop() {
-			err = context.Cause(operation)
+			cause := context.Cause(operation)
+			// Preserve consumer-supplied transport errors when the caller aborted
+			// the APFS source specifically to unwind a failed upload.
+			if err == nil || (!errors.Is(cause, errAbortSource) && (errors.Is(cause, context.DeadlineExceeded) || ctx.Err() != nil)) {
+				err = cause
+			}
 			terminal = true
 		}
 		if err != nil && terminal {

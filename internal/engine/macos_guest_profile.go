@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -97,8 +96,8 @@ func macOSGuestProfile(spec vm.Spec) (GuestProfile, error) {
 				firmwareArgs:   []string{"-cpu", "max"},
 				machineOptions: ",gic-version=3",
 				beforeRoot: []string{
-					"-drive", "file=" + filepath.Join(spec.Directory, vm.ARM64EFIFirmware) + ",if=pflash,unit=0,format=raw,readonly=on",
-					"-drive", "file=" + filepath.Join(spec.Directory, vm.ARM64EFIVars) + ",if=pflash,unit=1,format=" + varsFormat + ",readonly=off",
+					"-drive", "file=" + bundleFileArg(spec.Directory, vm.ARM64EFIFirmware) + ",if=pflash,unit=0,format=raw,readonly=on",
+					"-drive", "file=" + bundleFileArg(spec.Directory, vm.ARM64EFIVars) + ",if=pflash,unit=1,format=" + varsFormat + ",readonly=off",
 				},
 				afterRoot: []string{"-device", "virtio-blk-pci,drive=root-pci,bootindex=1"},
 				engineEnv: genericARM64Environment(),

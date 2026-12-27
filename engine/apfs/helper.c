@@ -345,7 +345,7 @@ int main(int argc, char **argv) {
     if (lkl_init(&lkl_host_ops) < 0) { fprintf(stderr, "cannot initialize filesystem worker\n"); return 1; }
     int id = lkl_disk_add(&disk);
     if (id < 0) { fprintf(stderr, "cannot attach image: %s\n", lkl_strerror(id)); return 1; }
-    int ret = lkl_start_kernel("mem=128M loglevel=3");
+    int ret = lkl_start_kernel("mem=128M loglevel=5");
     if (ret) { fprintf(stderr, "cannot start filesystem worker: %s\n", lkl_strerror(ret)); return 1; }
     char mountpoint[64];
     char opts[64];

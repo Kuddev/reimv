@@ -67,10 +67,11 @@ func PrepareLiveVars(ctx context.Context, dir, runtimeDir string) error {
 	}
 	defer os.RemoveAll(stage)
 	src := filepath.Join(stage, ARM64EFIVars)
+	srcRel := filepath.Join(filepath.Base(stage), ARM64EFIVars)
 	for _, args := range [][]string{
-		{"convert", "-f", "raw", "-O", "qcow2", "-o", "compat=1.1,lazy_refcounts=off", dst, src},
-		{"check", "-q", "-f", "qcow2", src},
-		{"compare", "-q", "-f", "raw", "-F", "qcow2", dst, src},
+		{"convert", "-f", "raw", "-O", "qcow2", "-o", "compat=1.1,lazy_refcounts=off", ARM64EFIVars, srcRel},
+		{"check", "-q", "-f", "qcow2", srcRel},
+		{"compare", "-q", "-f", "raw", "-F", "qcow2", ARM64EFIVars, srcRel},
 	} {
 		if _, err := imageCommand(ctx, dir, tool, args...); err != nil {
 			return err

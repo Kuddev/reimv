@@ -38,7 +38,15 @@ const (
 	maxSFTPPacket     = 1 << 20
 	sftpWriteWindow   = 32
 	sftpWriteChunk    = 32 << 10
+	sftpIdleTimeout   = 60 * time.Second
 	SFTPServerCommand = "/usr/libexec/sftp-server"
+)
+
+var (
+	// ErrSFTPSourceTimeout is returned when the local upload source yields no
+	// bytes for sftpIdleTimeout while streaming to SFTP.
+	ErrSFTPSourceTimeout  = errors.New("SFTP 读取本地源超时")
+	errSourceSizeMismatch = errors.New("写入内容与声明大小不符")
 )
 
 // SFTP expects the authenticated SSH exec channel for SFTPServerCommand. The
@@ -126,7 +134,7 @@ func (s *SFTP) exchange(ctx context.Context, kind byte, body []byte) ([]byte, er
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(sftpIdleTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
@@ -190,13 +198,22 @@ func (s *SFTP) readPacket(reuse []byte) ([]byte, error) {
 	return response, nil
 }
 
-// writeStream pipelines SFTP write packets using a continuous sliding window
-// (up to sftpWriteWindow packets in flight) with zero batch-drain stalls.
-// SFTP v3 permits out-of-order replies; every request ID must be acknowledged
-// once with sftpOK before the stream succeeds.
-func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader, size int64) (err error) {
-	if size == 0 {
+func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader, size int64) error {
+	return s.writeStreamAt(ctx, handle, 0, source, size, nil, nil)
+}
+
+// writeStreamAt pipelines SFTP write packets starting at startOffset for length
+// bytes using a continuous sliding window (up to sftpWriteWindow packets in
+// flight). Deadlines are renewed on actual ACK progress, and source reads run
+// asynchronously so a peer timeout or stalled source never hangs past sftpIdleTimeout.
+// When onAbort is supplied, writeStreamAt invokes it on error and waits for the
+// reader goroutine to exit before returning, preserving io.Reader ownership.
+func (s *SFTP) writeStreamAt(ctx context.Context, handle []byte, startOffset int64, source io.Reader, length int64, onAbort func(), onAck func(int64)) (err error) {
+	if length == 0 {
 		return ctx.Err()
+	}
+	if startOffset < 0 || length < 0 {
+		return errors.New("SFTP 写入偏移或长度无效")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -204,7 +221,7 @@ func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader,
 		return err
 	}
 	setDeadline := func() error {
-		deadline := time.Now().Add(30 * time.Second)
+		deadline := time.Now().Add(sftpIdleTimeout)
 		if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 			deadline = d
 		}
@@ -216,9 +233,9 @@ func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader,
 	stop := context.AfterFunc(ctx, func() { s.conn.Close() })
 	defer stop()
 
-	totalChunks := (size + sftpWriteChunk - 1) / sftpWriteChunk
+	totalChunks := (length + sftpWriteChunk - 1) / sftpWriteChunk
 	var pendingMu sync.Mutex
-	pending := make(map[uint32]struct{}, sftpWriteWindow)
+	pending := make(map[uint32]int, sftpWriteWindow)
 	credits := make(chan struct{}, sftpWriteWindow)
 	for range sftpWriteWindow {
 		credits <- struct{}{}
@@ -226,6 +243,7 @@ func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader,
 	recvErr := make(chan error, 1)
 	go func() {
 		var ack []byte
+		var ackedBytes int64
 		for range totalChunks {
 			response, e := s.readPacket(ack)
 			if e != nil {
@@ -240,7 +258,7 @@ func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader,
 			}
 			id := binary.BigEndian.Uint32(response[1:5])
 			pendingMu.Lock()
-			_, ok := pending[id]
+			chunkBytes, ok := pending[id]
 			if ok {
 				delete(pending, id)
 			}
@@ -269,20 +287,70 @@ func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader,
 				recvErr <- &SFTPError{Code: code, Message: message}
 				return
 			}
+			ackedBytes += int64(chunkBytes)
+			if onAck != nil {
+				onAck(startOffset + ackedBytes)
+			}
+			// Renew the connection idle deadline on real guest ACK progress so
+			// slow steady disk flushes never trip a window-level timeout.
+			_ = setDeadline()
 			credits <- struct{}{}
 		}
 		recvErr <- nil
 	}()
 
+	type sourceChunk struct {
+		data []byte
+		err  error
+	}
+	readCh := make(chan sourceChunk, 2)
+	stopRead := make(chan struct{})
+	readDone := make(chan struct{})
+	var stopReadOnce sync.Once
+	finishReader := func(abort bool) {
+		stopReadOnce.Do(func() { close(stopRead) })
+		if abort && onAbort != nil {
+			onAbort()
+			<-readDone
+		}
+	}
+	defer func() {
+		finishReader(err != nil)
+	}()
+	go func() {
+		defer close(readDone)
+		defer close(readCh)
+		remain := length
+		for remain > 0 {
+			want := int(min(int64(sftpWriteChunk), remain))
+			buf := make([]byte, want)
+			if _, rErr := io.ReadFull(source, buf); rErr != nil {
+				if errors.Is(rErr, io.EOF) || errors.Is(rErr, io.ErrUnexpectedEOF) {
+					rErr = fmt.Errorf("%w: %v", errSourceSizeMismatch, rErr)
+				}
+				select {
+				case readCh <- sourceChunk{err: rErr}:
+				case <-stopRead:
+				}
+				return
+			}
+			remain -= int64(want)
+			select {
+			case readCh <- sourceChunk{data: buf}:
+			case <-stopRead:
+				return
+			}
+		}
+	}()
+
 	var sendErr error
-	// Read straight into the wire frame. Once Write returns, only the ID
-	// remains in flight; even a partial final chunk can reuse this storage.
 	const fixed = 5 + 4 // packet header and request ID
-	capacity := fixed + 4 + len(handle) + 8 + 4 + int(min(size, sftpWriteChunk))
+	capacity := fixed + 4 + len(handle) + 8 + 4 + int(min(length, sftpWriteChunk))
 	prefix := putString(make([]byte, fixed, capacity), handle)
-	var offset int64
-	var sentCount int
-	for offset < size {
+	sourceTimer := time.NewTimer(sftpIdleTimeout)
+	defer sourceTimer.Stop()
+	var written int64
+	for written < length {
 		select {
 		case <-credits:
 		case e := <-recvErr:
@@ -290,29 +358,61 @@ func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader,
 				e = errors.New("SFTP 写入接收提前结束")
 			}
 			s.conn.Close()
+			if ctx.Err() != nil {
+				return errors.Join(ctx.Err(), e)
+			}
 			return e
 		case <-ctx.Done():
 			s.conn.Close()
 			return errors.Join(ctx.Err(), <-recvErr)
 		}
-		chunk := int(min(int64(sftpWriteChunk), size-offset))
-		header := put32(put64(prefix, uint64(offset)), uint32(chunk))
-		packet := header[:len(header)+chunk]
-		_, readErr := io.ReadFull(source, packet[len(header):])
-		if readErr != nil {
-			sendErr = readErr
-			break
-		}
-		if sentCount%sftpWriteWindow == 0 {
-			if e := setDeadline(); e != nil {
-				sendErr = e
-				break
+
+		if !sourceTimer.Stop() {
+			select {
+			case <-sourceTimer.C:
+			default:
 			}
 		}
+		sourceTimer.Reset(sftpIdleTimeout)
+
+		var chunkData []byte
+		select {
+		case item, ok := <-readCh:
+			if !ok {
+				sendErr = errSourceSizeMismatch
+			} else if item.err != nil {
+				sendErr = item.err
+			} else {
+				chunkData = item.data
+			}
+		case e := <-recvErr:
+			if e == nil {
+				e = errors.New("SFTP 写入接收提前结束")
+			}
+			s.conn.Close()
+			if ctx.Err() != nil {
+				return errors.Join(ctx.Err(), e)
+			}
+			return e
+		case <-ctx.Done():
+			s.conn.Close()
+			return errors.Join(ctx.Err(), <-recvErr)
+		case <-sourceTimer.C:
+			sendErr = fmt.Errorf("%w（连续 %v 无数据进展）", ErrSFTPSourceTimeout, sftpIdleTimeout)
+		}
+		if sendErr != nil {
+			break
+		}
+
+		chunk := len(chunkData)
+		header := put32(put64(prefix, uint64(startOffset+written)), uint32(chunk))
+		packet := header[:len(header)+chunk]
+		copy(packet[len(header):], chunkData)
+
 		s.next++
 		id := s.next
 		pendingMu.Lock()
-		pending[id] = struct{}{}
+		pending[id] = chunk
 		pendingMu.Unlock()
 
 		binary.BigEndian.PutUint32(packet[5:fixed], id)
@@ -320,8 +420,7 @@ func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader,
 			sendErr = e
 			break
 		}
-		offset += int64(chunk)
-		sentCount++
+		written += int64(chunk)
 	}
 
 	if sendErr != nil {
@@ -334,9 +433,18 @@ func (s *SFTP) writeStream(ctx context.Context, handle []byte, source io.Reader,
 	}
 	if e := setDeadline(); e != nil {
 		s.conn.Close()
-		return errors.Join(e, <-recvErr)
+		return errors.Join(ctx.Err(), e, <-recvErr)
 	}
-	return <-recvErr
+	if rErr := <-recvErr; rErr != nil {
+		if ctx.Err() != nil {
+			return errors.Join(ctx.Err(), rErr)
+		}
+		return rErr
+	}
+	// All length bytes were consumed cleanly; ensure the reader goroutine has
+	// exited before WriteFileAt probes source for trailing EOF.
+	<-readDone
+	return nil
 }
 
 func (s *SFTP) call(ctx context.Context, kind byte, body []byte) (byte, []byte, error) {
@@ -527,11 +635,26 @@ func (s *SFTP) setFileAttributes(ctx context.Context, name string, attributes []
 // WriteFile uses exclusive create, preserving an existing guest file. A patch
 // pipeline writes a sibling temporary file and explicitly renames it after its
 // checksum and ownership are verified.
-func (s *SFTP) WriteFile(ctx context.Context, name string, source io.Reader, size int64, mode uint32) (err error) {
-	if size < 0 || mode&^uint32(07777) != 0 {
+func (s *SFTP) WriteFile(ctx context.Context, name string, source io.Reader, size int64, mode uint32) error {
+	return s.WriteFileAt(ctx, name, 0, source, size, mode)
+}
+
+// WriteFileAt writes either a new file exclusively (offset == 0) or resumes an
+// existing partial staging file from offset for the remaining (size - offset)
+// bytes without truncating the previously written prefix.
+func (s *SFTP) WriteFileAt(ctx context.Context, name string, offset int64, source io.Reader, size int64, mode uint32) error {
+	return s.writeFileAtWithHooks(ctx, name, offset, source, size, mode, nil, nil)
+}
+
+func (s *SFTP) writeFileAtWithHooks(ctx context.Context, name string, offset int64, source io.Reader, size int64, mode uint32, onAbort func(), onAck func(int64)) (err error) {
+	if size < 0 || offset < 0 || offset > size || mode&^uint32(07777) != 0 {
 		return errors.New("客体写入大小或权限无效")
 	}
-	handle, err := s.open(ctx, name, 2|8|32)
+	flags := uint32(2 | 8 | 32)
+	if offset > 0 {
+		flags = 2 // FXF_WRITE only; keep existing staging prefix intact.
+	}
+	handle, err := s.open(ctx, name, flags)
 	if err != nil {
 		return err
 	}
@@ -540,12 +663,12 @@ func (s *SFTP) WriteFile(ctx context.Context, name string, source io.Reader, siz
 		defer cancel()
 		err = errors.Join(err, s.closeHandle(cleanup, handle))
 	}()
-	if err := s.writeStream(ctx, handle, source, size); err != nil {
+	if err := s.writeStreamAt(ctx, handle, offset, source, size-offset, onAbort, onAck); err != nil {
 		return err
 	}
 	var extra [1]byte
 	if n, err := source.Read(extra[:]); n != 0 || err != io.EOF {
-		return errors.New("写入内容与声明大小不符")
+		return errSourceSizeMismatch
 	}
 	return s.setFileAttributes(ctx, name, put32(put32(nil, 4), mode))
 }

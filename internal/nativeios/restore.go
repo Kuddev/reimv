@@ -1,7 +1,11 @@
 package nativeios
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -38,15 +42,15 @@ func (d Driver) restore(ctx context.Context, r provision.Record, work string, p 
 	if err := readJSON(filepath.Join(r.Request.Directory, "sinapis-bundle.json"), &bundle); err != nil {
 		return err
 	}
-	_, hash, err := digestFile(ctx, filepath.Join(work, "firmware", "completion.json"))
+	canonicalHash, legacyHash, err := firmwareReceiptDigests(ctx, work)
 	if err != nil {
 		return err
 	}
-	want := restoreReceipt{TaskID: r.Task.ID, Directory: bundle.Directory, ECID: bundle.ECID, FirmwareSHA256: hash}
+	want := restoreReceipt{TaskID: r.Task.ID, Directory: bundle.Directory, ECID: bundle.ECID, FirmwareSHA256: canonicalHash}
 	receiptPath := filepath.Join(work, "restore.json")
 	var saved restoreReceipt
 	if err := readJSON(receiptPath, &saved); err == nil {
-		if err := matchRestoreReceipt(saved, want); err != nil {
+		if err := matchRestoreReceipt(saved, want, legacyHash); err != nil {
 			return err
 		}
 		progress("此设备的恢复工具已完成，沿用已保存的恢复结果", 0, 0)
@@ -122,8 +126,47 @@ func (d Driver) restore(ctx context.Context, r provision.Record, work string, p 
 	return nil
 }
 
-func matchRestoreReceipt(saved, want restoreReceipt) error {
-	if saved.TaskID != want.TaskID || saved.Directory != want.Directory || saved.ECID != want.ECID || saved.FirmwareSHA256 != want.FirmwareSHA256 || saved.Completed.IsZero() {
+// firmwareReceiptDigests computes both the path-independent canonical digest
+// of completion.json (excluding mutable local restore_directory paths) and the
+// legacy raw-file digest from a single bounded read so pre-v0.1.6 restore.json
+// checkpoints still validate without TOCTOU drift.
+func firmwareReceiptDigests(ctx context.Context, work string) (canonical, legacy string, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
+	completionPath := filepath.Join(work, "firmware", "completion.json")
+	raw, err := readSmall(completionPath, 1<<20)
+	if err != nil {
+		return "", "", err
+	}
+	legacySum := sha256.Sum256(raw)
+	legacy = hex.EncodeToString(legacySum[:])
+	var receipt buildReceipt
+	if err := decodeJSON(bytes.NewReader(raw), &receipt); err != nil {
+		return "", "", err
+	}
+	if len(receipt.Files) != 3 {
+		return "", "", errors.New("invalid firmware completion receipt")
+	}
+	payload := struct {
+		Files          map[string]string `json:"files"`
+		ImportedSHA256 string            `json:"imported_sha256,omitempty"`
+	}{
+		Files:          receipt.Files,
+		ImportedSHA256: receipt.ImportedSHA256,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "", "", err
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), legacy, nil
+}
+
+func matchRestoreReceipt(saved, want restoreReceipt, legacyFirmwareHash string) error {
+	firmwareMatch := saved.FirmwareSHA256 == want.FirmwareSHA256 ||
+		(legacyFirmwareHash != "" && saved.FirmwareSHA256 == legacyFirmwareHash)
+	if saved.TaskID != want.TaskID || saved.Directory != want.Directory || saved.ECID != want.ECID || !firmwareMatch || saved.Completed.IsZero() {
 		return errors.New("restore checkpoint does not match this VM and firmware")
 	}
 	return nil
@@ -142,7 +185,7 @@ func (d Driver) completedRestore(ctx context.Context, r provision.Record, work s
 	if err := verifyBuild(ctx, work); err != nil {
 		return bundle, false, err
 	}
-	_, hash, err := digestFile(ctx, filepath.Join(work, "firmware", "completion.json"))
+	canonicalHash, legacyHash, err := firmwareReceiptDigests(ctx, work)
 	if err != nil {
 		return bundle, false, err
 	}
@@ -150,8 +193,8 @@ func (d Driver) completedRestore(ctx context.Context, r provision.Record, work s
 	if err := readJSON(filepath.Join(work, "restore.json"), &saved); err != nil {
 		return bundle, false, err
 	}
-	want := restoreReceipt{TaskID: r.Task.ID, Directory: bundle.Directory, ECID: bundle.ECID, FirmwareSHA256: hash}
-	if err := matchRestoreReceipt(saved, want); err != nil {
+	want := restoreReceipt{TaskID: r.Task.ID, Directory: bundle.Directory, ECID: bundle.ECID, FirmwareSHA256: canonicalHash}
+	if err := matchRestoreReceipt(saved, want, legacyHash); err != nil {
 		return bundle, false, err
 	}
 	overlay, err := engine.InstallStorage(ctx, bundle.Directory, p.Runtime, int64(bundle.DiskGiB)<<30)

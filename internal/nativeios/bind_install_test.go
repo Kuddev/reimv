@@ -196,8 +196,35 @@ func TestBindInstallRejectsChangedOrActiveInputs(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "firmware receipt":
+				// Mutate Restore.plist and update completion.json (including
+				// ImportedSHA256 when present) so verifyBuild passes and
+				// matchRestoreReceipt must reject the firmware mismatch.
+				restoreDir := filepath.Join(work, "firmware", "iPhone_Restore")
+				restorePlist := filepath.Join(restoreDir, "Restore.plist")
+				write(t, restorePlist, append(readBindingFile(t, restorePlist), '\n'))
+				_, newHash, err := digestFile(ctx, restorePlist)
+				if err != nil {
+					t.Fatal(err)
+				}
 				file := filepath.Join(work, "firmware", "completion.json")
-				write(t, file, append(readBindingFile(t, file), '\n'))
+				var comp buildReceipt
+				if err := readJSON(file, &comp); err != nil {
+					t.Fatal(err)
+				}
+				comp.Files["iPhone_Restore/Restore.plist"] = newHash
+				if comp.ImportedSHA256 != "" {
+					_, treeHash, err := treeDigest(ctx, restoreDir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					comp.ImportedSHA256 = treeHash
+				}
+				if err := writeJSON(file, comp); err != nil {
+					t.Fatal(err)
+				}
+				if err := verifyBuild(ctx, work); err != nil {
+					t.Fatalf("self-consistent replaced firmware failed verifyBuild: %v", err)
+				}
 			case "payload":
 				write(t, candidate.PayloadManifest, []byte(`{"schema":1}`))
 			case "relative path":
@@ -259,8 +286,32 @@ func TestInstallationRechecksRestoreAndBoundManifestBeforePinning(t *testing.T) 
 					t.Fatal(err)
 				}
 			case "firmware":
+				restoreDir := filepath.Join(work, "firmware", "iPhone_Restore")
+				restorePlist := filepath.Join(restoreDir, "Restore.plist")
+				write(t, restorePlist, append(readBindingFile(t, restorePlist), '\n'))
+				_, newHash, err := digestFile(context.Background(), restorePlist)
+				if err != nil {
+					t.Fatal(err)
+				}
 				name := filepath.Join(work, "firmware", "completion.json")
-				write(t, name, append(readBindingFile(t, name), '\n'))
+				var comp buildReceipt
+				if err := readJSON(name, &comp); err != nil {
+					t.Fatal(err)
+				}
+				comp.Files["iPhone_Restore/Restore.plist"] = newHash
+				if comp.ImportedSHA256 != "" {
+					_, treeHash, err := treeDigest(context.Background(), restoreDir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					comp.ImportedSHA256 = treeHash
+				}
+				if err := writeJSON(name, comp); err != nil {
+					t.Fatal(err)
+				}
+				if err := verifyBuild(context.Background(), work); err != nil {
+					t.Fatalf("self-consistent replaced firmware failed verifyBuild: %v", err)
+				}
 			case "payload":
 				name := inputs.GuestInstall.PayloadManifest
 				write(t, name, append(readBindingFile(t, name), '\n'))

@@ -102,7 +102,7 @@ func (s *SFTP) readWindow(ctx context.Context, handle []byte, offset, size int64
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(sftpIdleTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}

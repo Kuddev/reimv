@@ -61,7 +61,6 @@ func FirmwareCommand(ctx context.Context, o FirmwareOptions) (*exec.Cmd, error) 
 	if o.Preset != "" && o.Preset != "standard" {
 		return nil, errors.New("native iOS firmware requires the standard preset")
 	}
-	args := []string{"patch-firmware", "--vm-directory", o.VMDirectory, "--preset", "standard"}
 	if o.RecordsPath != "" {
 		if !filepath.IsAbs(o.RecordsPath) || strings.ContainsAny(o.RecordsPath, "\x00\r\n") {
 			return nil, errors.New("firmware records path must be absolute")
@@ -72,11 +71,22 @@ func FirmwareCommand(ctx context.Context, o FirmwareOptions) (*exec.Cmd, error) 
 		if info, err := os.Stat(filepath.Dir(o.RecordsPath)); err != nil || !info.IsDir() {
 			return nil, errors.New("firmware records parent unavailable")
 		}
-		args = append(args, "--records-out", o.RecordsPath)
+	}
+	workDir, adapted, err := prepareANSIHelperPaths(o.VMDirectory, o.RecordsPath)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"patch-firmware", "--vm-directory", adapted[0], "--preset", "standard"}
+	if o.RecordsPath != "" {
+		args = append(args, "--records-out", adapted[1])
 	}
 	cmd := exec.CommandContext(ctx, o.Helper, args...)
 	hideProcessWindow(cmd)
-	cmd.Dir = o.VMDirectory
+	if workDir != "" {
+		cmd.Dir = workDir
+	} else {
+		cmd.Dir = o.VMDirectory
+	}
 	// Bound output-pipe shutdown if a helper descendant retains a descriptor.
 	cmd.WaitDelay = 2 * time.Second
 	return cmd, nil

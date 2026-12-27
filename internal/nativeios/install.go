@@ -249,6 +249,8 @@ func (d Driver) install(ctx context.Context, r provision.Record, work string, in
 				} else {
 					progress(fmt.Sprintf("离线 APFS 直写失败（%v），自动回退 32 窗口 SFTP 流水线", writeErr), 0, 0)
 				}
+			} else if errors.Is(discErr, errOfflineAPFSReadOnly) {
+				progress(fmt.Sprintf("检测到%v，使用 SSH ramdisk SFTP 流水线安装", discErr), 0, 0)
 			} else {
 				progress(fmt.Sprintf("离线 APFS 不可用（%v），自动回退 32 窗口 SFTP 流水线", discErr), 0, 0)
 			}
@@ -299,26 +301,41 @@ func (d Driver) install(ctx context.Context, r provision.Record, work string, in
 			progress("启动 SSH ramdisk，等待客体认证", 0, 0)
 			sshCtx, stopSSH := context.WithTimeout(ctx, 30*time.Minute)
 			defer stopSSH()
-			var client *iosbuild.RamdiskSSH
-			var last error
-			for client == nil {
-				attempt, stop := context.WithTimeout(sshCtx, 30*time.Second)
-				client, last = iosbuild.ConnectRamdiskSSH(ctx, iosbuild.RamdiskSSHOptions{ECID: bundle.ECID, HostKey: key, Password: password, Dial: func(context.Context) (net.Conn, error) { return transport.DialGuest(attempt, bundle.ECID, 22) }})
-				stop()
-				if client != nil {
-					break
+			connectSSH := func(waitCtx context.Context) (*iosbuild.RamdiskSSH, error) {
+				var c *iosbuild.RamdiskSSH
+				var last error
+				for c == nil {
+					attempt, stop := context.WithTimeout(waitCtx, 30*time.Second)
+					c, last = iosbuild.ConnectRamdiskSSH(ctx, iosbuild.RamdiskSSHOptions{ECID: bundle.ECID, HostKey: key, Password: password, Dial: func(context.Context) (net.Conn, error) { return transport.DialGuest(attempt, bundle.ECID, 22) }})
+					stop()
+					if c != nil {
+						if waitCtx.Err() != nil {
+							_ = c.Close()
+							return nil, waitCtx.Err()
+						}
+						return c, nil
+					}
+					// 恢复助手退出时会取消认证，保留各次错误才能区分 USB 等待与 SSH 握手失败。
+					progress(fmt.Sprintf("等待 SSH ramdisk 认证：%v", last), 0, 0)
+					timer := time.NewTimer(2 * time.Second)
+					select {
+					case <-waitCtx.Done():
+						timer.Stop()
+						return nil, errors.Join(waitCtx.Err(), last)
+					case <-timer.C:
+					}
 				}
-				// 恢复助手退出时会取消认证，保留各次错误才能区分 USB 等待与 SSH 握手失败。
-				progress(fmt.Sprintf("等待 SSH ramdisk 认证：%v", last), 0, 0)
-				timer := time.NewTimer(2 * time.Second)
-				select {
-				case <-sshCtx.Done():
-					timer.Stop()
-					return errors.Join(sshCtx.Err(), last)
-				case <-timer.C:
-				}
+				return c, nil
 			}
-			defer client.Close()
+			client, err := connectSSH(sshCtx)
+			if err != nil {
+				return err
+			}
+			defer func() {
+				if client != nil {
+					_ = client.Close()
+				}
+			}()
 			// The SSH image launches Dropbear instead of RestoreOS. Authenticated
 			// SSH establishes this stage even if the boot helper is still waiting.
 			stopBoot()
@@ -333,17 +350,27 @@ func (d Driver) install(ctx context.Context, r provision.Record, work string, in
 			if err != nil {
 				return err
 			}
-			defer fs.Close()
-			versionData, err := iosbuild.ReadGuestBytes(ctx, fs, "/mnt1/System/Library/CoreServices/SystemVersion.plist", 1<<20)
-			if err != nil {
-				return err
+			defer func() {
+				if fs != nil {
+					_ = fs.Close()
+				}
+			}()
+			verifyMountedSystem := func(sftpClient *iosbuild.SFTP) error {
+				versionData, err := iosbuild.ReadGuestBytes(ctx, sftpClient, "/mnt1/System/Library/CoreServices/SystemVersion.plist", 1<<20)
+				if err != nil {
+					return err
+				}
+				var version struct{ ProductVersion, ProductBuildVersion string }
+				if _, err := plist.Unmarshal(versionData, &version); err != nil {
+					return err
+				}
+				if version.ProductVersion != payload.Version || version.ProductBuildVersion != payload.Build {
+					return errors.New("mounted System version/build differs from the prepared CFW payload")
+				}
+				return nil
 			}
-			var version struct{ ProductVersion, ProductBuildVersion string }
-			if _, err := plist.Unmarshal(versionData, &version); err != nil {
+			if err := verifyMountedSystem(fs); err != nil {
 				return err
-			}
-			if version.ProductVersion != payload.Version || version.ProductBuildVersion != payload.Build {
-				return errors.New("mounted System version/build differs from the prepared CFW payload")
 			}
 			for _, directory := range payload.Directories {
 				info, err := fs.Stat(ctx, directory.Path)
@@ -377,9 +404,87 @@ func (d Driver) install(ctx context.Context, r provision.Record, work string, in
 				if err != nil {
 					return err
 				}
-				uploadErr := sources.Install(ctx, payload.Files, fs, client, func(line string) { progress(line, 0, 0) })
-				if err := errors.Join(uploadErr, sources.Close()); err != nil {
-					return err
+				if err := sources.Check(ctx, payload.Files); err != nil {
+					return errors.Join(err, sources.Close())
+				}
+				const maxStalledRetries = 3
+				const maxTotalReconnects = 12
+				stalledRetries, totalReconnects := 0, 0
+				var highWater iosbuild.InstallProgress
+				for {
+					var progressMu sync.Mutex
+					stopped := false
+					progressed := false
+					uploadErr := sources.InstallCheckedWithProgress(ctx, payload.Files, fs, client, func(line string) {
+						progress(line, 0, 0)
+					}, func(p iosbuild.InstallProgress) {
+						progressMu.Lock()
+						defer progressMu.Unlock()
+						if stopped {
+							return
+						}
+						if p.CompletedFiles > highWater.CompletedFiles ||
+							(p.CompletedFiles == highWater.CompletedFiles && p.ActiveFile > highWater.ActiveFile) ||
+							(p.CompletedFiles == highWater.CompletedFiles && p.ActiveFile == highWater.ActiveFile && p.ConfirmedBytes > highWater.ConfirmedBytes) {
+							highWater = p
+							progressed = true
+						}
+					})
+					progressMu.Lock()
+					stopped = true
+					madeProgress := progressed
+					progressMu.Unlock()
+					closeErr := sources.Close()
+					if uploadErr == nil {
+						if closeErr != nil {
+							return closeErr
+						}
+						break
+					}
+					if ctx.Err() != nil || !isRetryableSFTPInstallError(uploadErr) {
+						return errors.Join(uploadErr, closeErr)
+					}
+					if madeProgress {
+						stalledRetries = 0
+					} else {
+						stalledRetries++
+					}
+					totalReconnects++
+					if stalledRetries > maxStalledRetries || totalReconnects > maxTotalReconnects {
+						return errors.Join(uploadErr, closeErr)
+					}
+					progress(fmt.Sprintf("SFTP 传输中断（%v），正在重连 SSH ramdisk 并从断点续传（第 %d 次）", uploadErr, totalReconnects), 0, 0)
+					_ = fs.Close()
+					fs = nil
+					_ = client.Close()
+					client = nil
+					timer := time.NewTimer(2 * time.Second)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return ctx.Err()
+					case <-timer.C:
+					}
+					reconnCtx, stopReconn := context.WithTimeout(ctx, 2*time.Minute)
+					client, err = connectSSH(reconnCtx)
+					stopReconn()
+					if err != nil {
+						return errors.Join(uploadErr, err)
+					}
+					fs, err = client.OpenSFTP(ctx)
+					if err != nil {
+						return errors.Join(uploadErr, err)
+					}
+					// Re-verify /mnt1 is still mounted with the expected iOS
+					// build before resuming writes so an unmounted target never
+					// writes into the ramdisk rootfs.
+					if err = verifyMountedSystem(fs); err != nil {
+						return errors.Join(uploadErr, fmt.Errorf("reconnected ramdisk missing mounted System volume: %w", err))
+					}
+					sources, err = openPayloadSources(ctx, filepath.Dir(inputs.GuestInstall.PayloadManifest), payload, inputs.APFSHelper)
+					if err != nil {
+						return errors.Join(uploadErr, err)
+					}
 				}
 			}
 			for _, alias := range payload.Aliases {
@@ -562,6 +667,68 @@ func setBootNVRAM(ctx context.Context, directory string, autoBoot bool, scale in
 		return err
 	}
 	return replace(file.Name(), name)
+}
+
+// isRetryableSFTPInstallError uses a strict allowlist of transient transport
+// and timeout errors that can safely reconnect and resume from partial staging
+// offsets without retrying integrity, manifest, permission, or guest mismatches.
+func isRetryableSFTPInstallError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+		return false
+	}
+	var sftpErr *iosbuild.SFTPError
+	if errors.As(err, &sftpErr) {
+		return false
+	}
+	var exitErr *ssh.ExitError
+	if errors.As(err, &exitErr) {
+		return false
+	}
+	msg := err.Error()
+	for _, permanent := range []string{
+		"写入内容与声明大小不符",
+		"CFW source",
+		"guest file",
+		"guest parent",
+		"guest CFW readback mismatch",
+		"expected restored guest file",
+		"nonregular guest staging path",
+		"invalid compressed CFW",
+		"invalid CFW payload",
+		"missing read-only APFS source",
+		"APFS file size differs",
+		"APFS response exceeds",
+	} {
+		if strings.Contains(msg, permanent) {
+			return false
+		}
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, iosbuild.ErrSFTPSourceTimeout) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, iosbuild.ErrUSBReset) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	for _, transient := range []string{
+		"APFS helper stopped",
+		"客体拒绝或重置了 TCP 连接",
+		"USB mux",
+		"broken pipe",
+		"connection reset",
+	} {
+		if strings.Contains(msg, transient) {
+			return true
+		}
+	}
+	return false
 }
 
 // Mount by guest role discovery, restoring the original gigalocker name first.

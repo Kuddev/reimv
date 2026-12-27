@@ -81,7 +81,7 @@ func (d Driver) adoptPrepared(ctx context.Context, r provision.Record, work stri
 	if err := writeJSON(filepath.Join(stage, "prepared-source.json"), source); err != nil {
 		return err
 	}
-	receipt := buildReceipt{RestoreDirectory: filepath.Join(output, "iPhone_Restore"), ImportedSHA256: source.ObservedSHA256, Files: map[string]string{}}
+	receipt := buildReceipt{RestoreDirectory: "iPhone_Restore", ImportedSHA256: source.ObservedSHA256, Files: map[string]string{}}
 	for _, name := range []string{"iPhone_Restore/BuildManifest.plist", "iPhone_Restore/Restore.plist", "prepared-source.json"} {
 		_, hash, err := digestFile(ctx, filepath.Join(stage, filepath.FromSlash(name)))
 		if err != nil {

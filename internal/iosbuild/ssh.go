@@ -48,6 +48,10 @@ func ConnectRamdiskSSH(ctx context.Context, o RamdiskSSHOptions) (*RamdiskSSH, e
 		hostKeyAlgos = []string{ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSA}
 	}
 	config := &ssh.ClientConfig{
+		// Avoid initiating a client-side rekey at the 1 GiB chacha20 threshold
+		// concurrently with Dropbear's 1 GiB KEX_REKEY_DATA during multi-GB
+		// transfers; server-initiated rekeys are still handled normally.
+		Config:            ssh.Config{RekeyThreshold: 1 << 34},
 		User:              "root",
 		Auth:              []ssh.AuthMethod{ssh.Password(o.Password)},
 		HostKeyCallback:   ssh.FixedHostKey(o.HostKey),

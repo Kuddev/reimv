@@ -326,10 +326,10 @@ func iosBoot(spec vm.Spec, cpus, hz int, headless bool) (guestBoot, error) {
 	if err != nil || ecid == 0 {
 		return guestBoot{}, errors.New("设备ECID无效")
 	}
-	rom := filepath.Join(spec.Directory, "OpenSEP.bin")
+	rom := bundleFileArg(spec.Directory, "OpenSEP.bin")
 	boot := guestBoot{
 		smp:            fmt.Sprintf("%d,maxcpus=%d", cpus, cpus+1),
-		firmwareArgs:   []string{"-bios", filepath.Join(spec.Directory, "OpenAVB.bin")},
+		firmwareArgs:   []string{"-bios", bundleFileArg(spec.Directory, "OpenAVB.bin")},
 		machineOptions: fmt.Sprintf(",ecid=0x%x,sep-rom=%s", ecid, rom),
 		flashBase:      true,
 		usbGlobal:      "vresearch-vusb.chardev=vusb",
@@ -380,23 +380,23 @@ func iosBoot(spec vm.Spec, cpus, hz int, headless bool) (guestBoot, error) {
 			boot.flashBase = false
 			boot.beforeRoot = nil
 			boot.afterRoot = []string{
-				"-drive", "file=" + filepath.Join(spec.Directory, vm.IOSAuxImage) + ",if=none,id=aux-pci,format=qcow2,file.locking=off",
+				"-drive", "file=" + bundleFileArg(spec.Directory, vm.IOSAuxImage) + ",if=none,id=aux-pci,format=qcow2,file.locking=off",
 			}
 			if hasSEP {
 				boot.afterRoot = append(boot.afterRoot,
-					"-drive", "file="+filepath.Join(spec.Directory, vm.IOSSEPImage)+",if=none,id=sep-storage,format=qcow2,file.locking=off",
+					"-drive", "file="+bundleFileArg(spec.Directory, vm.IOSSEPImage)+",if=none,id=sep-storage,format=qcow2,file.locking=off",
 				)
 			}
 			return boot, nil
 		}
 	}
-	nvram := filepath.Join(spec.Directory, "nvram.bin")
+	nvram := bundleFileArg(spec.Directory, "nvram.bin")
 	boot.beforeRoot = []string{
 		"-drive", "file=" + nvram + ",if=pflash,format=raw,offset=16384,file.locking=off",
 		"-drive", "file=" + nvram + ",if=none,id=aux-pci,format=raw,offset=16384,file.locking=off",
 	}
-	if sep := filepath.Join(spec.Directory, "SEPStorage"); regular(sep) == nil {
-		boot.afterRoot = []string{"-drive", "file=" + sep + ",if=none,id=sep-storage,format=raw,file.locking=off"}
+	if regular(filepath.Join(spec.Directory, "SEPStorage")) == nil {
+		boot.afterRoot = []string{"-drive", "file=" + bundleFileArg(spec.Directory, "SEPStorage") + ",if=none,id=sep-storage,format=raw,file.locking=off"}
 	}
 	return boot, nil
 }

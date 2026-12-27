@@ -60,12 +60,20 @@ func RestoreCommand(ctx context.Context, o RestoreOptions) (*exec.Cmd, error) {
 	if err = os.MkdirAll(o.CacheDir, 0700); err != nil {
 		return nil, err
 	}
-	args := []string{"--restore-dir", o.RestoreDir, "--cache-dir", o.CacheDir, "--ecid", strconv.FormatUint(o.ECID, 16), "--vusb", o.VUSB, "--usbmux", o.USBMux}
 	if o.Ticket != "" {
 		if !filepath.IsAbs(o.Ticket) || strings.ContainsAny(o.Ticket, "\x00\r\n") {
 			return nil, errors.New("restore ticket path must be absolute")
 		}
-		args = append(args, "--ticket", o.Ticket)
+	}
+	// sinapis-restore-core enforces absolute_path() on every path flag; keep
+	// all arguments absolute while adapting non-ASCII Windows paths safely.
+	adapted, err := prepareANSIHelperAbsolutePaths(o.RestoreDir, o.CacheDir, o.Ticket)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"--restore-dir", adapted[0], "--cache-dir", adapted[1], "--ecid", strconv.FormatUint(o.ECID, 16), "--vusb", o.VUSB, "--usbmux", o.USBMux}
+	if o.Ticket != "" {
+		args = append(args, "--ticket", adapted[2])
 	}
 	if o.SHSHOnly {
 		args = append(args, "--shsh-only")

@@ -286,15 +286,21 @@ type muxConn struct {
 	err                         error
 }
 
-func (c *muxConn) signal() {
+func (c *muxConn) signalWrite() {
 	select {
 	case c.wake <- struct{}{}:
 	default:
 	}
+}
+func (c *muxConn) signalRead() {
 	select {
 	case c.readWake <- struct{}{}:
 	default:
 	}
+}
+func (c *muxConn) signal() {
+	c.signalWrite()
+	c.signalRead()
 }
 func (c *muxConn) fail(err error) {
 	c.mu.Lock()
@@ -437,6 +443,8 @@ func (c *muxConn) Write(p []byte) (int, error) {
 	c.writer.Lock()
 	defer c.writer.Unlock()
 	written := 0
+	probeInterval := 200 * time.Millisecond
+	const maxProbeInterval = time.Second
 	for len(p) > 0 {
 		c.mu.Lock()
 		err, deadline := c.err, c.writeDeadline
@@ -446,11 +454,40 @@ func (c *muxConn) Write(p []byte) (int, error) {
 			return written, err
 		}
 		if available <= 0 {
-			if err := waitMux(c.wake, deadline); err != nil {
-				return written, err
+			waitUntil := time.Now().Add(probeInterval)
+			if !deadline.IsZero() && deadline.Before(waitUntil) {
+				waitUntil = deadline
+			}
+			if waitErr := waitMux(c.wake, waitUntil); waitErr != nil {
+				if errors.Is(waitErr, os.ErrDeadlineExceeded) {
+					c.mu.Lock()
+					curErr, curDeadline := c.err, c.writeDeadline
+					curAvail := int64(c.window) - int64(uint32(c.tx-c.acked))
+					c.mu.Unlock()
+					if curErr != nil {
+						return written, curErr
+					}
+					if !curDeadline.IsZero() && !time.Now().Before(curDeadline) {
+						return written, os.ErrDeadlineExceeded
+					}
+					if curAvail > 0 {
+						continue
+					}
+					// Send a zero-length ACK at c.tx to avoid upsetting strict
+					// sequence-checking peers with an out-of-window sequence
+					// number, while prompting peers that answer ACK probes to
+					// advertise their updated window.
+					if err := c.sendTCP(0x10, nil); err != nil {
+						return written, err
+					}
+					probeInterval = min(probeInterval*2, maxProbeInterval)
+					continue
+				}
+				return written, waitErr
 			}
 			continue
 		}
+		probeInterval = 200 * time.Millisecond
 		n := min(len(p), muxPayload, int(available))
 		if err := c.sendTCP(0x10, p[:n]); err != nil {
 			return written, err
@@ -485,14 +522,14 @@ func (c *muxConn) SetReadDeadline(t time.Time) error {
 	c.mu.Lock()
 	c.readDeadline = t
 	c.mu.Unlock()
-	c.signal()
+	c.signalRead()
 	return nil
 }
 func (c *muxConn) SetWriteDeadline(t time.Time) error {
 	c.mu.Lock()
 	c.writeDeadline = t
 	c.mu.Unlock()
-	c.signal()
+	c.signalWrite()
 	return nil
 }
 
