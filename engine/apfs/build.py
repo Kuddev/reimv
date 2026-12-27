@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent
@@ -28,15 +30,36 @@ def check_windows_toolchain():
         subprocess.run([compiler, '-x', 'c', '-fsyntax-only', '-'], input=probe, text=True, check=True)
 
 
+def download_source(url, archive):
+    # Tag builds fetch the same pinned archives concurrently. Respect
+    # codeload throttling and never reuse a partial download on retry.
+    partial = archive.with_suffix('.part')
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response, partial.open('wb') as out:
+                shutil.copyfileobj(response, out)
+            partial.replace(archive)
+            return
+        except urllib.error.HTTPError as exc:
+            if attempt == 3 or exc.code not in (429, 500, 502, 503, 504):
+                raise
+            retry = exc.headers.get('Retry-After', '')
+            delay = max(10 * 2**attempt, int(retry) if retry.isdigit() else 0)
+            if delay > 180:
+                raise
+            print(f'HTTP {exc.code} for {archive.name}; retrying in {delay}s', flush=True)
+            time.sleep(delay)
+        finally:
+            partial.unlink(missing_ok=True)
+
+
 def prepare(work):
     pins = json.loads((ROOT / 'sources.json').read_text(encoding='utf-8'))
     trees = {}
     for name, pin in pins.items():
         archive = work / (name + '.tar.gz')
         if not archive.exists():
-            with urllib.request.urlopen(pin['url'], timeout=60) as response, archive.with_suffix('.part').open('wb') as out:
-                shutil.copyfileobj(response, out)
-            archive.with_suffix('.part').rename(archive)
+            download_source(pin['url'], archive)
         with archive.open('rb') as stream:
             if hashlib.file_digest(stream, 'sha256').hexdigest() != pin['sha256']:
                 raise SystemExit('Source checksum mismatch: ' + name)
