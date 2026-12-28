@@ -146,7 +146,7 @@ func TestGraphicsRetryPreparedStart(t *testing.T) {
 		failure := lastRunGraphicsFailure(filepath.Join(dir, "logs", "engine.log"))
 		envForced := slices.Contains(start.command.Env, vulkanCopyEnv+"=1")
 		if start.interrupted != interrupted || start.graphicsRetry != want || envForced != want {
-			t.Fatalf("first=%v interrupted=%v got interrupted=%v retry=%v want=%v managed=%v failure=%v runtime=%s/%s env=%v", first, interrupted, start.interrupted, start.graphicsRetry, want, managed, failure, runtime.GOOS, runtime.GOARCH, start.command.Env)
+			t.Fatalf("first=%v interrupted=%v got interrupted=%v retry=%v want=%v managed=%v failure=%v runtime=%s/%s root=%q runtimePath=%q registered=%q env=%v", first, interrupted, start.interrupted, start.graphicsRetry, want, managed, failure, runtime.GOOS, runtime.GOARCH, root, copy.Runtime, copy.RegisteredRuntime, start.command.Env)
 		}
 		if _, ok := os.LookupEnv(vulkanCopyEnv); ok {
 			t.Fatal("changed daemon environment")
