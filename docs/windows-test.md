@@ -7,7 +7,7 @@ Windows 启动器、后台服务、FastQVM 和渲染器均运行在本机。控�
 ## 解压开发包
 
 启动器 ZIP 包含 `reimv.exe`、终端入口 `reimvctl.exe`、`BUILD.json` 和许可证。
-完整解压到可写目录，例如 `D:\Apps\ReimV`。将兼容的 [FastQVM](https://github.com/Kuddev/fastqvm) 构建（或 `native-components` 预发布中的 Windows 引擎包）解压到
+完整解压到可写目录，例如 `D:\Apps\ReimV`。将兼容的 [FastQVM](https://github.com/Kuddev/fastqvm) 构建（或 [v0.1.8 的 Windows 完整引擎包](https://github.com/Kuddev/reimv/releases/download/v0.1.8/reimv-engine-0.1.8-windows-amd64.zip)）解压到
 `D:\Apps\ReimV\engine`（或 `<data_dir>\engines\sinapis-ios`），保留其 DLL、`manifest.json`、来源及许可证。
 引擎目录包含 `fastqvm.exe`、`qemu-img.exe`、`reims_vgpu_c.dll` 和 Vulkan loader；
 显卡的 Vulkan 驱动由宿主提供。
@@ -21,7 +21,7 @@ Windows 启动器、后台服务、FastQVM 和渲染器均运行在本机。控�
 在 PowerShell 中核对 ZIP 与随包 SHA-256 清单，再运行环境检查：
 
 ```powershell
-Get-FileHash .\reimv-0.1.7-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\reimv-0.1.8-windows-amd64.zip -Algorithm SHA256
 Set-Location D:\Apps\ReimV
 $env:REIMV_DATA_DIR = 'D:\ReimVData'
 .\reimvctl.exe doctor
@@ -37,6 +37,10 @@ $env:REIMV_DATA_DIR = 'D:\ReimVData'
 
 先正常关闭运行中的设备，退出旧启动器及后台服务。若不确定后台是否已退出，可重启 Windows。解压新版启动器，使用原来的数据目录和下载缓存，打开「任务」。不要删除设备、任务或 `preparation` 目录。
 
+- **第 2 步，固件分片超时**：新版只重试中断的范围，恢复后会清除原任务的失败通知。仍失败时检查「设置 → 网络」的代理配置，保留原缓存，在原任务重试。若确有另一个进程占用目录，请先正常退出该进程，不要删锁文件。
+- **第 5 步，`Unsupported iPhone/cloudOS build pairing`**：iOS 27.0、27.0.1、27.2 仅供下载，不能和当前 cloudOS 自动安装。请另建 iPhone 16 / iOS 26.6.2（23G90）任务，不要改写旧任务的构建号。
+- **第 7 步，只读提取报 `APFS Sealed`**：使用 v0.1.8 在原任务重试。提取原件允许只读打开密封卷，离线写入仍受限，不要移除密封或删除磁盘。
+- **第 9 步，图形引擎退出**：如果 `engine.log` 出现 `Vulkan device was lost` 或 `guest_display.present.texture_refused`，保留任务和磁盘，先核对显卡驱动、完整引擎版本与渲染器。不要把已有迁移记录当成解锁成功，也无需修改 `boot.json`。再次反馈请附脱敏的错误行及显卡、驱动版本。
 - **第 5 步，`native firmware patch: exit status 5`**：点「重试」。启动器会复核托管工具及 DLL，遇到退出码 5 或访问被拒时，会从本地原件重新合并后再试一次。退出码本身不能确定原因。若再次失败，请核对数据目录可写、固件工具及同目录 DLL 完整，并查看 Windows 安全中心的保护历史记录。反馈时请提供任务日志末尾的具体错误，不要上传凭据或固件。
 - **第 7 步，等待 SSH 恢复树、CFW 文件清单和凭据**：对内置 iPhone 16（iOS 26.6.2 / 23G90）任务点「继续」，让启动器在本机准备输入。首次准备需要联网获取缺少的开源组件。已手动绑定的输入不会被替换。
 - **第 7 步，`prepared CFW payload is missing /mnt1/sbin/launchd`**：点「重试」。新版可从旧版保存的代理清单继续，复核来源后生成完整清单。无需重新恢复已完成的系统。大文件校验和安装可能耗时数分钟。
@@ -59,9 +63,11 @@ $env:REIMV_DATA_DIR = 'D:\ReimVData'
 
 <a id="renderer-update"></a>
 
-## 更新 AMD Vulkan 渲染器
+## 更新 FastQVM 与渲染器
 
-启动器不内置渲染器。针对 [#1](https://github.com/Kuddev/reimv/issues/1)，请在虚拟机正常关机、引擎完全退出后核对同一预览版的渲染器压缩包与 `SHA256SUMS.txt`。仅使用与现有 Apple-PV 接口兼容的 Windows x64 引擎。使用引擎清单管理的安装应更新整套配套引擎，不要单独改写已校验的文件。
+v0.1.8 的新任务在没有指定本地引擎时可自动获取并验证对应的完整引擎。已有设备和未完成任务可能仍固定使用旧路径。手动维护时，正常关机并退出后台服务后，把 `reimv-engine-0.1.8-windows-amd64.zip` 完整解压至独立目录，保留旧版以便回退。不要在运行中替换 DLL，也不要直接改写受托管的组件缓存。
+
+启动器不内置渲染器。针对 [#1](https://github.com/Kuddev/reimv/issues/1)，请在虚拟机正常关机、引擎完全退出后核对同一版本的渲染器压缩包与 `SHA256SUMS.txt`。仅使用与现有 Apple-PV 接口兼容的 Windows x64 引擎。使用引擎清单管理的安装应更新整套配套引擎，不要单独改写已校验的文件。
 
 对手动维护的兼容引擎，先在独立目录备份原文件及清单，解压渲染器包，将 `bin/reims_vgpu_c.dll` 放在对应的引擎可执行文件旁，并保留随附的许可和来源说明。不兼容时恢复备份。只更新启动器不会应用此修复。实际显卡和驱动的验证范围见[验证记录](validation.md)。
 

@@ -10,7 +10,7 @@ import (
 )
 
 // Packaged launchers use the same version as BUILD.json (scripts/build.py).
-var ReleaseVersion = "0.1.8-preview.3"
+var ReleaseVersion = "0.1.8"
 
 type releaseNotesState struct {
 	marker        string

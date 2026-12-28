@@ -49,10 +49,10 @@ func WindowsPackages() []Package {
 		Artifact: store.Artifact{
 			ID:      "ios-engine",
 			Name:    "原生 iOS 引擎",
-			Version: "2ec43ed",
-			Size:    27024568,
-			SHA256:  "7de1b43dc6221da058269f3b21a5370d9e8acd38b4fa2f46c5fa4008e01f5a02",
-			URLs:    []string{releaseURL("reimv-engine-ios-windows-amd64-graphics.zip", defaultReleaseBaseURL+"/reimv-engine-ios-windows-amd64-graphics.zip")},
+			Version: "859ec37",
+			Size:    32924658,
+			SHA256:  "02e5e8718530b144c631494198d1667ab95f81baaa38578049b088cc3aefd919",
+			URLs:    []string{releaseURL("reimv-engine-0.1.8-windows-amd64.zip", "https://github.com/Kuddev/reimv/releases/download/v0.1.8/reimv-engine-0.1.8-windows-amd64.zip")},
 		},
 	}}}
 	restore := Package{ID: "ios-restore", Platform: "windows-amd64", Required: []string{"manifest.json", "sinapis-restore-core.exe", "NOTICE"}, Sources: []Source{{

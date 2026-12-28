@@ -6,7 +6,7 @@
 
 **基于 Go 与 Mujica UI 的原生虚拟机启动器**
 
-Windows x64 正式版 · [下载 ReimV v0.1.7](https://github.com/Kuddev/reimv/releases/tag/v0.1.7) · [FastQVM 引擎源码](https://github.com/Kuddev/fastqvm)
+Windows x64 正式版 · [下载 ReimV v0.1.8](https://github.com/Kuddev/reimv/releases/tag/v0.1.8) · [FastQVM 引擎源码](https://github.com/Kuddev/fastqvm)
 
 <p>
   <a href="https://reimv.ketty.ccwu.cc/?lang=zh"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-reimv.ketty.ccwu.cc-0023FB?style=for-the-badge" alt="官方网站" /></a>
@@ -39,11 +39,11 @@ Windows x64 正式版 · [下载 ReimV v0.1.7](https://github.com/Kuddev/reimv/r
 
 **在独立窗口里操作已有的 iOS 设备。** 从设备页启动手机，从屏幕底部上滑解锁，在侧边工具栏截屏或管理快照。切回主窗口，设备概览会同步显示当前画面。
 
-[**下载 Windows x64 启动器**](https://github.com/Kuddev/reimv/releases/download/v0.1.7/reimv-0.1.7-windows-amd64.zip) · [安装与验收](docs/windows-test.md) · [IPA 开发指南](docs/windows-ios-devloop.md)
+[**下载 Windows x64 启动器**](https://github.com/Kuddev/reimv/releases/download/v0.1.8/reimv-0.1.8-windows-amd64.zip) · [安装与验收](docs/windows-test.md) · [IPA 开发指南](docs/windows-ios-devloop.md)
 
-**AMD Vulkan 更新：** [渲染器更新包](https://github.com/Kuddev/reimv/releases/tag/v0.1.7)与启动器分开提供。只更新 `reimv.exe` 不会替换已有引擎中的渲染器，请参阅[更新步骤](docs/windows-test.md#renderer-update)。
+**引擎更新：** [v0.1.8 的完整引擎包](https://github.com/Kuddev/reimv/releases/download/v0.1.8/reimv-engine-0.1.8-windows-amd64.zip)包含本次 FastQVM 和渲染器优化。只替换启动器不会更新旧设备已绑定的引擎。见[更新步骤](docs/windows-test.md#renderer-update)。
 
-> **下载前请确认：** 本次发布的是未签名的 Windows x64 启动器正式版。开源宿主组件（含 `fastqvm.exe` 与 AMD Vulkan 兼容渲染器的引擎包、恢复工具与固件助手）统一发布在 [`native-components`](https://github.com/Kuddev/reimv/releases/tag/native-components)；运行或完成新机安装所需的 Apple 固件及合法授权客体材料须由用户自行准备。
+> **下载前请确认：** Windows x64 启动器未签名。恢复工具、固件助手等宿主组件仍由 [`native-components`](https://github.com/Kuddev/reimv/releases/tag/native-components) 提供。发布包不含 Apple 系统镜像、固件或凭据。
 >
 > **免责声明：** ReimV 是独立项目，与 Apple Inc. 无隶属关系。项目不托管、不镜像、不分发 Apple 专有源代码、系统镜像、固件、ROM 或预装系统。需要获取 Apple 固件时，由用户的电脑直接向 Apple 请求。请仅在适用许可允许的设备和用途范围内使用。[完整声明](DISCLAIMER.md)
 
@@ -73,7 +73,7 @@ Windows x64 正式版 · [下载 ReimV v0.1.7](https://github.com/Kuddev/reimv/r
 - **基线快照与 AI MCP 自动化：** 基于 `qcow2` 外部写层与 SHA-256 校验管理快拆快照；内置基于 `virtio-vsock` 的 stdio MCP JSON-RPC 2.0 服务（`reimv mcp`），提供 `ios_ui_snapshot`、`ios_ui_query`、`ios_ui_click`、`ios_ui_fill`、`ios_ui_wait_for`、`ios_ui_assert`、`ios_ui_diff` 等语义元素树工具。
 - **可核验运行时缓存：** 固定 TOML 运行时配方、SHA-256 内容缓存、断点续传、单文件镜像源、HTTP(S)/SOCKS5 代理与缓存清理。
 
-> **Windows 新建任务停在第 5 或第 7 步？** 正常退出旧版启动器和后台服务，用 v0.1.7 打开原数据目录，在原任务上点「继续」或「重试」。内置 iPhone 16（23G90）配方在本机准备安装文件，不需要 WSL、群内预装镜像或他人的 SSH 凭据。不要删除原任务，详见[恢复步骤](docs/windows-test.md#setup-retry)。
+> **恢复 Windows 安装：** 先正常退出旧版启动器和后台服务。iPhone 16 / iOS 26.6.2（23G90）在 v0.1.8 中使用原数据目录，选择原任务的「继续」或「重试」。旧版选错配方的 iOS 27 任务不要反复重试，请另建 26.6.2 任务。见[恢复步骤](docs/windows-test.md#setup-retry)。
 
 ## FastQVM 引擎性能对照（对比 QEMU / `qemu-vphone`）
 
