@@ -37,8 +37,22 @@ func resolvePortablePhone(root string, spec *vm.Spec) {
 
 func managedPhoneRuntime(root, registered string) bool {
 	key := filepath.Base(registered)
-	return filepath.IsAbs(root) && len(key) == 64 && strings.Trim(key, "0123456789abcdef") == "" &&
-		strings.EqualFold(filepath.Clean(registered), filepath.Join(root, "engines", "components", "ios-engine", key))
+	if !filepath.IsAbs(root) || len(key) != 64 || strings.Trim(key, "0123456789abcdef") != "" {
+		return false
+	}
+	expected := filepath.Join(root, "engines", "components", "ios-engine", key)
+	// Windows may hand the test process an 8.3 alias (for example
+	// C:\\Users\\RUNNER~1) while the package metadata contains the long form.
+	// Resolve both existing paths before comparing; the textual fallback keeps
+	// this predicate useful for callers validating an as-yet unmaterialized
+	// layout.
+	if canonical, err := filepath.EvalSymlinks(expected); err == nil {
+		expected = canonical
+	}
+	if canonical, err := filepath.EvalSymlinks(registered); err == nil {
+		registered = canonical
+	}
+	return strings.EqualFold(filepath.Clean(registered), filepath.Clean(expected))
 }
 
 func portableForLegacy(root, registered, launcher string) string {
