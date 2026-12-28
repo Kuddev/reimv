@@ -17,8 +17,12 @@ func TestPopoutOverviewFrameSamples(t *testing.T) {
 	}{
 		{"unscaled", 7, 5, 1},
 		{"landscape", 853, 11, 2},
+		{"phone", 786, 1704, 2},
+		{"exact group", 8, 854, 2},
+		{"three trailing pixels", 21, 1707, 3},
 		{"portrait", 1179, 2556, 3},
 		{"narrow", 1, 2557, 4},
+		{"larger step", 20, 2557, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &uiapi.Frame{Revision: 42, Width: tc.w, Height: tc.h, Stride: tc.w*4 + 7, Captured: time.Now()}
@@ -97,7 +101,11 @@ func TestPopoutOverviewFrameReconnect(t *testing.T) {
 
 // Measure a live overview refresh separately from repainting a cached preview.
 func BenchmarkPopoutOverviewFrame(b *testing.B) {
-	const w, h = 1179, 2556
+	b.Run("786x1704", func(b *testing.B) { benchmarkPopoutOverviewFrame(b, 786, 1704) })
+	b.Run("1179x2556", func(b *testing.B) { benchmarkPopoutOverviewFrame(b, 1179, 2556) })
+}
+
+func benchmarkPopoutOverviewFrame(b *testing.B, w, h int) {
 	stride, _, err := framebus.Layout(w, h)
 	if err != nil {
 		b.Fatal(err)

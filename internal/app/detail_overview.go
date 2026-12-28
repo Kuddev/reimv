@@ -197,11 +197,22 @@ func (pw *popoutDeviceWindow) overviewFrame() *uiapi.Frame {
 	for y := range h {
 		src := f.BGRA[y*scale*f.Stride:]
 		dst := pixels[y*stride : (y+1)*stride]
-		if scale == 1 {
+		switch scale {
+		case 1:
 			copy(dst, src)
 			continue
+		case 2:
+			for len(dst) >= 16 {
+				src = sampleOverview4(dst, src, 2*4)
+				dst = dst[16:]
+			}
+		case 3:
+			for len(dst) >= 16 {
+				src = sampleOverview4(dst, src, 3*4)
+				dst = dst[16:]
+			}
 		}
-		for i, j := 0, 0; i < stride; i, j = i+4, j+step {
+		for i, j := 0, 0; i < len(dst); i, j = i+4, j+step {
 			copy(dst[i:i+4], src[j:j+4])
 		}
 	}
@@ -209,6 +220,17 @@ func (pw *popoutDeviceWindow) overviewFrame() *uiapi.Frame {
 	pw.preview = &uiapi.Frame{Revision: overviewRevision.Add(1), Width: w, Height: h, Stride: stride, BGRA: pixels, Captured: f.Captured}
 	pw.previewAt = time.Now()
 	return pw.preview
+}
+
+// Constant steps let the compiler check a group of four BGRA samples at
+// once. Each input row has at least four complete steps per output group.
+func sampleOverview4(dst, src []byte, step int) []byte {
+	_ = src[4*step-1]
+	copy(dst[:4], src[:4])
+	copy(dst[4:8], src[step:step+4])
+	copy(dst[8:12], src[2*step:2*step+4])
+	copy(dst[12:16], src[3*step:3*step+4])
+	return src[4*step:]
 }
 
 func (m *Model) openDetailPanel(d *uiapi.Device, tab string) {
