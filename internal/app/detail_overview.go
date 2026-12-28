@@ -75,6 +75,38 @@ func (m *Model) overviewStatus(d *uiapi.Device) string {
 	return label
 }
 
+func (m *Model) showingOverview(id string) bool {
+	return !m.deviceView.hidden && m.page == "detail" && m.nextPage == "" && m.detailTab == "overview" && m.selected == id
+}
+
+// A stage survives navigation. Its last live snapshot need not: the canvas
+// holds its own slice until the next paint replaces the draw command.
+func (m *Model) clearOverviewPixels(id string) {
+	if stage := m.stages[id+"-detail"]; stage != nil {
+		stage.bitmap.Pix = nil
+	}
+}
+
+func (pw *popoutDeviceWindow) dropOverview() {
+	if pw.preview != nil {
+		pw.preview = nil
+		pw.model.clearOverviewPixels(pw.deviceID)
+	}
+}
+
+// The stage can outlive the transport lease. Own pixels only on first use;
+// superseded frames and frames discarded by navigation never get copied.
+func (v *deviceView) overviewSnapshot() *uiapi.Frame {
+	if v.stream.previewPending {
+		owned := v.frame.Frame.Clone()
+		owned.Revision = overviewRevision.Add(1)
+		releaseDisplayFrame(v.frame)
+		v.frame = &uiapi.DisplayFrame{Frame: owned}
+		v.stream.previewPending = false
+	}
+	return v.frame.Frame
+}
+
 func (m *Model) overviewPhone(c ui.C, d *uiapi.Device, compact bool) {
 	width, height, phone := design.DetailCleanStageWidth, design.DetailCleanStageHeight, design.DetailCleanPhoneHeight
 	if compact {
@@ -82,12 +114,12 @@ func (m *Model) overviewPhone(c ui.C, d *uiapi.Device, compact bool) {
 	}
 	ui.Column(c).Fixed(width).Items(ui.Center).Gap(design.S6).Children(func() {
 		preview := *d
-		if !isActiveDeviceState(d.State) {
+		if !isActiveDeviceState(d.State) || d.BootIssue != "" {
 			preview.Thumbnail = nil
 		} else if pw := m.popouts[d.ID]; pw != nil && pw.view.readyToPresent(d.ID) {
 			preview.Thumbnail = pw.overviewFrame()
 		} else if m.deviceView.readyToPresent(d.ID) && m.deviceView.stream.preview {
-			preview.Thumbnail = m.deviceView.frame.Frame
+			preview.Thumbnail = m.deviceView.overviewSnapshot()
 		}
 		if m.startRequested(d) {
 			preview.State = "starting"

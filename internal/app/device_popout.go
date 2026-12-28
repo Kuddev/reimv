@@ -38,6 +38,8 @@ type popoutDeviceWindow struct {
 	preview   *uiapi.Frame
 	sourceRev uint64
 	previewAt time.Time
+	minimized bool
+	invisible bool
 	theme     gfx.Theme
 	now       time.Duration
 	homeAt    time.Duration
@@ -48,6 +50,8 @@ type popoutDeviceWindow struct {
 	menuOpen  bool
 	power     popoutPower
 	closed    bool
+
+	cursorPending bool // window thread, cleared by OnWake
 }
 
 func targetPopoutWindowSize(frameW, frameH int, scale float32) (int, int) {
@@ -229,6 +233,23 @@ func (pw *popoutDeviceWindow) wake() {
 	pw.invalid.Invalidate()
 }
 
+// Minimize and visibility notifications can overlap. A restore must not start
+// a second producer while the window is still hidden (OnWake skips paint).
+func (pw *popoutDeviceWindow) syncVisibility() {
+	hidden := pw.minimized || pw.invisible
+	if pw.view.hidden == hidden {
+		return
+	}
+	pw.view.hidden = hidden
+	pw.cursorPending = false
+	if hidden && !pw.frozen && pw.view.bitmap.Pix == nil {
+		// No canvas has seen this lease. A painted frame, by contrast,
+		// must survive until its retained draw command is replaced.
+		pw.view.retireFrame()
+	}
+	pw.syncStream()
+}
+
 func (pw *popoutDeviceWindow) syncStream() {
 	if pw.closed || pw.view.hidden || pw.frozen {
 		pw.stopStream()
@@ -238,7 +259,6 @@ func (pw *popoutDeviceWindow) syncStream() {
 	if !pw.model.canDisplay(d) || d.BootIssue != "" || (d.State != "running" && d.State != "starting" && d.State != "paused") {
 		pw.stopStream()
 		pw.view.retireFrame()
-		pw.preview = nil
 		return
 	}
 	if pw.view.stream != nil || pw.view.err != "" {
@@ -247,12 +267,12 @@ func (pw *popoutDeviceWindow) syncStream() {
 	pw.view.stream = pw.view.newDisplayStream(pw.model.ctx, pw.model.backend.(uiapi.DisplayBackend), pw.deviceID, uint32(d.DisplayHz), pw.wake)
 	pw.view.sequence = 0
 	pw.view.freshFrame = false
-	pw.preview = nil
 	pw.view.input.sequence = 0
 	pw.view.foregroundApp = ""
 }
 
 func (pw *popoutDeviceWindow) stopStream() {
+	pw.dropOverview()
 	if pw.view.stream != nil {
 		pw.view.stream.stop()
 		pw.view.stream = nil
@@ -265,6 +285,7 @@ func (pw *popoutDeviceWindow) stopStream() {
 }
 
 func (pw *popoutDeviceWindow) drain() {
+	pw.cursorPending = false
 	v := &pw.view
 	if v.stream == nil {
 		return
@@ -305,8 +326,10 @@ func (pw *popoutDeviceWindow) drain() {
 			v.version++
 			v.freshFrame = true
 			m := pw.model
-			if m.page == "detail" && m.detailTab == "overview" && m.selected == pw.deviceID && !m.deviceView.hidden && time.Since(pw.previewAt) >= design.DetailPreviewInterval {
-				m.invalidator.Invalidate()
+			if !m.showingOverview(pw.deviceID) {
+				pw.dropOverview()
+			} else if pw.preview == nil || time.Since(pw.previewAt) >= design.DetailPreviewInterval {
+				m.wake()
 			}
 		}
 	}
@@ -346,12 +369,12 @@ func (pw *popoutDeviceWindow) config(title string, width, height int) native.Con
 		OnClosed:       pw.close,
 		OnFileDrop:     pw.fileDrop,
 		OnMinimize: func(minimized bool) {
-			pw.view.hidden = minimized
-			if minimized {
-				pw.stopStream()
-			} else {
-				pw.syncStream()
-			}
+			pw.minimized = minimized
+			pw.syncVisibility()
+		},
+		OnVisibility: func(visible bool) {
+			pw.invisible = !visible
+			pw.syncVisibility()
 		},
 	})
 	pw.bindPower(&cfg)
@@ -442,7 +465,13 @@ func (pw *popoutDeviceWindow) pointer(e gfx.PointerEvent) gfx.EventResult {
 	} else if pw.canInput(uiapi.InputTouch) {
 		handled = pw.view.input.pointer(e, pw.view.geometry.screen)
 	}
-	repaint := e.Kind != gfx.PointerMove || inside != wasInside || (inside && !pw.view.systemCursor && pw.canInput(uiapi.InputTouch) && previous != pw.view.cursor)
+	// Dispatch every input immediately, but draw the latest touch cursor on
+	// the same coalesced native wake as the guest frame, not per mouse packet.
+	repaint := e.Kind != gfx.PointerMove || inside != wasInside || pw.view.err != ""
+	if !repaint && inside && !pw.cursorPending && !pw.view.systemCursor && previous != pw.view.cursor && pw.canInput(uiapi.InputTouch) {
+		pw.cursorPending = true
+		pw.wake()
+	}
 	res := gfx.EventResult{Handled: handled, Repaint: repaint}
 	if inside && e.Kind == gfx.PointerDown && e.Button == gfx.PointerButtonPrimary {
 		res.Focus = pw.view.screenID
@@ -522,8 +551,12 @@ func (pw *popoutDeviceWindow) scroll(e gfx.ScrollEvent) gfx.EventResult {
 		return gfx.EventResult{}
 	}
 	f := pw.view.frame.Frame
-	handled := pw.view.input.scroll(e, pw.view.geometry.screen, f.Width, f.Height, pw.view.pixelsPerPoint, pw.now)
-	return gfx.EventResult{Handled: handled, Repaint: handled}
+	// The first event starts tick's frame loop. Further wheel packets only
+	// change its target and deadline; they need no synchronous paint.
+	active := pw.view.input.wheel
+	now := max(pw.now, pw.canvas.Now())
+	handled := pw.view.input.scroll(e, pw.view.geometry.screen, f.Width, f.Height, pw.view.pixelsPerPoint, now)
+	return gfx.EventResult{Handled: handled, Repaint: handled && !active}
 }
 
 func (pw *popoutDeviceWindow) render(c ui.C) {

@@ -125,3 +125,40 @@ func BenchmarkPopoutOverviewFrame(b *testing.B) {
 		}
 	})
 }
+
+func TestOverviewSnapshotOnlyCopiesPresentedFrame(t *testing.T) {
+	m, _ := displayModel()
+	defer m.Close()
+	v := &m.deviceView
+	v.stream = &displayStream{id: m.selected, preview: true, cancel: func() {}}
+	var released [4]int
+	deliver := func(seq uint64) *uiapi.Frame {
+		f := &uiapi.Frame{Revision: seq, Width: 1, Height: 1, Stride: 4, BGRA: []byte{byte(seq), 2, 3, 255}}
+		v.stream.publish(uiapi.DisplayUpdate{Frame: &uiapi.DisplayFrame{Frame: f, Release: func() {
+			released[seq]++
+			clear(f.BGRA)
+		}}}, func() {})
+		m.drainDisplay()
+		if v.frame.Frame != f || released[seq] != 0 {
+			t.Fatal("copied or released before an overview requested the frame")
+		}
+		return f
+	}
+	deliver(1)
+	second := deliver(2)
+	if released[1] != 1 {
+		t.Fatal("superseded preview lease retained")
+	}
+	got := v.overviewSnapshot()
+	if got == second || got.BGRA[0] != 2 || released[2] != 1 || v.overviewSnapshot() != got || v.sequence != 2 {
+		t.Fatal("overview must own one stable snapshot and preserve source sequencing")
+	}
+	stage := newStage()
+	stage.bitmap.Pix = got.BGRA
+	m.stages[m.selected+"-detail"] = stage
+	deliver(3)
+	m.minimizeDevice(true)
+	if stage.bitmap.Pix != nil || v.frame != nil || released != [4]int{0, 1, 1, 1} || got.BGRA[0] != 2 {
+		t.Fatal("hidden overview retained a frame or damaged canvas pixels", released)
+	}
+}

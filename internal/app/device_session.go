@@ -27,6 +27,8 @@ type displayStream struct {
 	hasPending bool
 	stopped    bool
 	textFailed atomic.Bool
+
+	previewPending bool // window thread: snapshot only if the stage consumes this frame
 }
 
 // deviceInputInterval aligns continuous MOVE coalescing with the active display
@@ -285,7 +287,7 @@ func (m *Model) syncDisplay() {
 	}
 	// With no independent window, subscribe only to the selected overview.
 	// The two windows never compete for the same native display binding.
-	preview := id == "" && !v.hidden && m.windowOpener != nil && m.page == "detail" && m.detailTab == "overview" && m.nextPage == "" && m.popouts[m.selected] == nil
+	preview := id == "" && m.windowOpener != nil && m.showingOverview(m.selected) && m.popouts[m.selected] == nil
 	if preview {
 		id = m.selected
 	}
@@ -325,6 +327,7 @@ func (m *Model) stopDisplay() {
 	v := &m.deviceView
 	if v.stream != nil {
 		if v.stream.preview {
+			m.clearOverviewPixels(v.stream.id)
 			v.retireFrame()
 			v.freshFrame = false
 		}
@@ -392,12 +395,7 @@ func (m *Model) drainDisplay() {
 					return
 				}
 			}
-			if v.stream.preview {
-				// The overview canvas may outlive the transport lease.
-				owned := f.Clone()
-				releaseDisplayFrame(u.Frame)
-				u.Frame = &uiapi.DisplayFrame{Frame: owned}
-			}
+			v.stream.previewPending = v.stream.preview
 			v.retireFrame()
 			v.frame, v.sequence = u.Frame, f.Revision
 			v.frameID = v.stream.id
@@ -431,6 +429,9 @@ func (m *Model) enqueueDeviceInput(input uiapi.DisplayInput) {
 func (m *Model) minimizeDevice(minimized bool) {
 	m.deviceView.hidden = minimized
 	if minimized {
+		if pw := m.popouts[m.selected]; pw != nil {
+			pw.dropOverview()
+		}
 		m.stopDisplay()
 	} else {
 		m.syncDisplay()

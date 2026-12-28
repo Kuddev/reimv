@@ -279,6 +279,66 @@ func (s *Server) display(stream grpc.BidiStreamingServer[pb.DisplayClientMessage
 		}
 		return stream.Send(&pb.DisplayServerMessage{Message: &pb.DisplayServerMessage_Closed{Closed: &pb.DisplayClosed{Error: message, Code: uint32(code)}}})
 	}
+	// A release and a newer backend frame can be ready together. Don't spend
+	// the freed credit on an obsolete slot, or send a burst that the client
+	// would map only to discard. Validate every transition, stop at health
+	// messages and bound the drain so input and Close still get a turn.
+	flush := func(update uiapi.DisplayUpdate) error {
+	drain:
+		for n := 0; ; n++ {
+			if update.Capabilities != nil {
+				caps = update.Capabilities
+			}
+			if update.Err != nil {
+				releaseFrame(update.Frame)
+				return finish(update.Err)
+			}
+			if frame := update.Frame; frame != nil {
+				d := frame.Descriptor
+				if d == nil || frame.Release == nil {
+					releaseFrame(frame)
+					return finish(status.Error(codes.Internal, "backend frame has no shared descriptor or lease"))
+				}
+				if err := d.Validate(); err != nil {
+					releaseFrame(frame)
+					return finish(status.Error(codes.DataLoss, err.Error()))
+				}
+				if !advancesDisplayFrame(&lastFrame, d) {
+					releaseFrame(frame)
+					return finish(status.Error(codes.DataLoss, "shared frame identity did not advance"))
+				}
+				lastFrame = *d
+				releaseFrame(pending)
+				pending = frame
+			}
+			if pending == nil || update.HealthKnown || update.PixelsPerPoint != 0 || n == uiapi.DisplayMaxInFlight {
+				break
+			}
+			select {
+			case next, ok := <-updates:
+				if !ok {
+					// Flush the last observation before handling disconnect.
+					break drain
+				}
+				update = next
+			default:
+				break drain
+			}
+		}
+		if err := sendPending(); err != nil {
+			return finish(err)
+		}
+		if update.HealthKnown || update.PixelsPerPoint != 0 {
+			if math.IsNaN(float64(update.PixelsPerPoint)) || math.IsInf(float64(update.PixelsPerPoint), 0) || update.PixelsPerPoint < 0 || update.PixelsPerPoint > 16 {
+				return finish(status.Error(codes.DataLoss, "invalid display point scale"))
+			}
+			if err := authorize("read"); err != nil {
+				return finish(err)
+			}
+			return stream.Send(&pb.DisplayServerMessage{Message: &pb.DisplayServerMessage_Health{Health: &pb.DisplayHealth{Known: update.HealthKnown, Healthy: update.Healthy, PixelsPerPoint: update.PixelsPerPoint}}})
+		}
+		return nil
+	}
 	for {
 		if closed && len(leases) == 0 {
 			return nil
@@ -332,11 +392,9 @@ func (s *Server) display(stream grpc.BidiStreamingServer[pb.DisplayClientMessage
 				}
 				delete(leases, id)
 				releaseFrame(frame)
-				if !closed {
-					if err := sendPending(); err != nil {
-						if err := finish(err); err != nil {
-							return err
-						}
+				if !closed && pending != nil {
+					if err := flush(uiapi.DisplayUpdate{}); err != nil {
+						return err
 					}
 				}
 			case *pb.DisplayClientMessage_Close:
@@ -389,66 +447,8 @@ func (s *Server) display(stream grpc.BidiStreamingServer[pb.DisplayClientMessage
 				}
 				continue
 			}
-			if update.Capabilities != nil {
-				caps = update.Capabilities
-			}
-			if update.Err != nil {
-				releaseFrame(update.Frame)
-				if err := finish(update.Err); err != nil {
-					return err
-				}
-				continue
-			}
-			if update.Frame != nil {
-				frame := update.Frame
-				d := frame.Descriptor
-				if d == nil || frame.Release == nil {
-					releaseFrame(frame)
-					if err := finish(status.Error(codes.Internal, "backend frame has no shared descriptor or lease")); err != nil {
-						return err
-					}
-					continue
-				}
-				if err := d.Validate(); err != nil {
-					releaseFrame(frame)
-					if err := finish(status.Error(codes.DataLoss, err.Error())); err != nil {
-						return err
-					}
-					continue
-				}
-				if !advancesDisplayFrame(&lastFrame, d) {
-					releaseFrame(frame)
-					if err := finish(status.Error(codes.DataLoss, "shared frame identity did not advance")); err != nil {
-						return err
-					}
-					continue
-				}
-				lastFrame = *d
-				releaseFrame(pending)
-				pending = frame
-				if err := sendPending(); err != nil {
-					if err := finish(err); err != nil {
-						return err
-					}
-					continue
-				}
-			}
-			if update.HealthKnown || update.PixelsPerPoint != 0 {
-				if math.IsNaN(float64(update.PixelsPerPoint)) || math.IsInf(float64(update.PixelsPerPoint), 0) || update.PixelsPerPoint < 0 || update.PixelsPerPoint > 16 {
-					if err := finish(status.Error(codes.DataLoss, "invalid display point scale")); err != nil {
-						return err
-					}
-					continue
-				}
-				if err := authorize("read"); err != nil {
-					if err := finish(err); err != nil {
-						return err
-					}
-					continue
-				}
-				if err := stream.Send(&pb.DisplayServerMessage{Message: &pb.DisplayServerMessage_Health{Health: &pb.DisplayHealth{Known: update.HealthKnown, Healthy: update.Healthy, PixelsPerPoint: update.PixelsPerPoint}}}); err != nil {
-					return err
-				}
+			if err := flush(update); err != nil {
+				return err
 			}
 		}
 	}

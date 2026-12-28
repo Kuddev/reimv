@@ -489,6 +489,101 @@ func TestDisplayRevocationIsCheckedWithinStream(t *testing.T) {
 	}
 }
 
+func TestDisplayBurstBeforeWire(t *testing.T) {
+	for _, mode := range []string{"latest", "health", "repeated"} {
+		t.Run(mode, func(t *testing.T) {
+			path, owner := sharedFixture(t)
+			a := leaseFixture(t, path, owner, 1, 1, 1)
+			b := leaseFixture(t, path, owner, 2, 1, 2)
+			c := leaseFixture(t, path, owner, 3, 1, 3)
+			if mode == "repeated" {
+				b.frame.Descriptor.Revision = 1
+			}
+			// Preload the backend before the server loop starts. Observe raw
+			// messages so the client's latest-only mailbox can't hide sends.
+			client, server, _ := startDisplayAPI(t, false, func(s *Server) {
+				backend := s.Backend.(*displayBackendFixture)
+				s.DisplayBackend = uiapi.DisplayBackendFunc(func(ctx context.Context, r uiapi.DisplayRequest) (uiapi.DisplaySession, error) {
+					session, err := backend.OpenDisplay(ctx, r)
+					if err != nil {
+						return nil, err
+					}
+					updates := session.(*displaySessionFixture).updates
+					updates <- uiapi.DisplayUpdate{Frame: a.frame}
+					updates <- uiapi.DisplayUpdate{Frame: b.frame, HealthKnown: mode == "health"}
+					updates <- uiapi.DisplayUpdate{Frame: c.frame}
+					return session, nil
+				})
+			})
+			token, err := server.Tokens.Issue("reader", "read")
+			if err != nil {
+				t.Fatal(err)
+			}
+			stream, cancel := rawDisplay(t, client, token)
+			defer cancel()
+			if _, err := stream.Recv(); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "repeated" {
+				expectDisplayClosed(t, stream, codes.DataLoss)
+			} else {
+				if mode == "health" {
+					if msg, err := stream.Recv(); err != nil || msg.GetFrame().GetDescriptor_().GetRevision() != 2 {
+						t.Fatal("lost frame preceding health", msg, err)
+					}
+					if msg, err := stream.Recv(); err != nil || !msg.GetHealth().GetKnown() {
+						t.Fatal("lost health boundary", msg, err)
+					}
+				}
+				msg, err := stream.Recv()
+				if err != nil || msg.GetFrame().GetDescriptor_().GetRevision() != 3 {
+					t.Fatal("stale frame crossed the wire", msg, err)
+				}
+				if a.count.Load() != 1 || c.count.Load() != 0 || (mode == "latest" && (b.count.Load() != 1 || msg.GetFrame().LeaseId != 1)) {
+					t.Fatal("discarded frames consumed credit or changed live leases")
+				}
+				cancel()
+			}
+			for _, tracked := range []*trackedFrame{a, b, c} {
+				receive(t, tracked.released)
+				if tracked.count.Load() != 1 {
+					t.Fatal("lease not released exactly once")
+				}
+			}
+		})
+	}
+}
+
+type displaySendRecorder struct {
+	grpc.BidiStreamingClient[pb.DisplayClientMessage, pb.DisplayServerMessage]
+	messages []*pb.DisplayClientMessage
+}
+
+func (r *displaySendRecorder) Send(message *pb.DisplayClientMessage) error {
+	r.messages = append(r.messages, message)
+	if len(r.messages) == 4 {
+		return io.EOF
+	}
+	return nil
+}
+
+func TestDisplayWriterReturnsCreditsBeforeSwipeInput(t *testing.T) {
+	writer := &displaySendRecorder{}
+	s := &remoteDisplay{stream: writer, sends: make(chan displaySend, 2), releases: make(chan uint64, 2), pending: make(map[uint64]chan error)}
+	for i := uint64(1); i <= 2; i++ {
+		s.releases <- i
+		s.sends <- displaySend{ctx: t.Context(), input: uiapi.DisplayInput{Events: touchBatch(i).Events}}
+	}
+	s.write()
+	for i := range 2 {
+		id := uint64(i + 1)
+		input := writer.messages[i+2].GetInput()
+		if writer.messages[i].GetRelease().GetLeaseId() != id || input.GetRequestId() != id || input.Events[0].Sequence != id {
+			t.Fatal("queued credits delayed or swipe input reordered", writer.messages)
+		}
+	}
+}
+
 func TestDisplayBoundedLeasesRetainLatestPendingFrame(t *testing.T) {
 	path, owner := sharedFixture(t)
 	path2, owner2 := sharedFixture(t)

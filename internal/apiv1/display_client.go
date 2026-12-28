@@ -185,6 +185,17 @@ func (s *remoteDisplay) fail(err error) {
 }
 
 func (s *remoteDisplay) write() {
+	send := func(message *pb.DisplayClientMessage) bool {
+		if err := s.stream.Send(message); err != nil {
+			// gRPC reports EOF here when the peer has finished sending its
+			// status. Let read consume Closed/trailers before deciding failure.
+			if !errors.Is(err, io.EOF) {
+				s.fail(err)
+			}
+			return false
+		}
+		return true
+	}
 	closeRequest := s.closeRequest
 	var next uint64
 	for {
@@ -203,6 +214,14 @@ func (s *remoteDisplay) write() {
 			}
 			message = &pb.DisplayClientMessage{Message: &pb.DisplayClientMessage_Close{Close: &pb.DisplayClose{}}}
 		case command := <-s.sends:
+			// Two outstanding leases can pin both unpublished F7 slots.
+			// Return queued credits before more swipe input. Only this writer
+			// consumes releases; a snapshot bounds the input delay.
+			for range len(s.releases) {
+				if !send(displayReleaseMessage(<-s.releases)) {
+					return
+				}
+			}
 			if err := command.ctx.Err(); err != nil {
 				command.result <- err
 				continue
@@ -218,12 +237,7 @@ func (s *remoteDisplay) write() {
 			s.mu.Unlock()
 			message = &pb.DisplayClientMessage{Message: &pb.DisplayClientMessage_Input{Input: &pb.DisplayInput{RequestId: next, Events: command.input.Events, Button: command.input.Button}}}
 		}
-		if err := s.stream.Send(message); err != nil {
-			// gRPC reports EOF here when the peer has finished sending its
-			// status. Let read consume Closed/trailers before deciding failure.
-			if !errors.Is(err, io.EOF) {
-				s.fail(err)
-			}
+		if !send(message) {
 			return
 		}
 	}
