@@ -127,6 +127,7 @@ func archivePanic(path string, data []byte) error {
 // Observe only bytes appended by this engine. Join the readiness/migration
 // worker before requesting shutdown so a stale probe cannot mutate the receipt.
 func monitorMigration(ctx context.Context, w daemon.BootWatch, trace *migrationTrace, run func(context.Context) error) ([]byte, error) {
+	var scan migrationScan
 	check := func() ([]byte, error) { return nil, nil }
 	if w.LogStart != nil && w.Stop != nil {
 		log, err := os.Lstat(w.Record.Log)
@@ -138,7 +139,7 @@ func monitorMigration(ctx context.Context, w daemon.BootWatch, trace *migrationT
 			return nil, err
 		}
 		defer f.Close()
-		scan := migrationScan{offset: w.LogStart.Size(), mentions: trace.report.LogMentions}
+		scan = migrationScan{offset: w.LogStart.Size(), mentions: trace.report.LogMentions}
 		check = func() ([]byte, error) {
 			st, err := f.Stat()
 			if err != nil || !os.SameFile(st, w.LogStart) || st.Size() < scan.offset {
@@ -166,10 +167,19 @@ func monitorMigration(ctx context.Context, w daemon.BootWatch, trace *migrationT
 			if data, err := check(); data != nil || err != nil {
 				return data, err
 			}
-			return nil, errors.New("数据迁移完成前引擎已退出，请检查 engine.log")
+			return nil, scan.exitError()
 		case <-finished:
 			if data, e := check(); data != nil || e != nil {
 				return data, e
+			}
+			// A child exit can wake both the RPC and the process waiter.
+			// Do not randomly report a transport error instead of the cause.
+			select {
+			case <-w.Done:
+				if ctx.Err() == nil {
+					return nil, scan.exitError()
+				}
+			default:
 			}
 			return nil, runErr
 		case <-trace.waiting:
@@ -229,4 +239,22 @@ func (s *migrationScan) read(ctx context.Context, f *os.File, end int64) ([]byte
 		}
 	}
 	return nil, nil
+}
+
+// Only classify known fatal lines from the current child. Never copy raw log
+// text (which may include private paths) or infer a GPU fault from a warning.
+func (s *migrationScan) exitError() error {
+	for _, line := range bytes.Split(s.tail, []byte("\n")) {
+		_, detail, fatal := bytes.Cut(line, []byte("reims-vgpu: fatal:"))
+		if !fatal {
+			continue
+		}
+		switch {
+		case bytes.Contains(detail, []byte("Vulkan device was lost")):
+			return errors.New("图形引擎已退出：Vulkan 设备丢失。请核对显卡驱动和配套引擎，保留原任务和磁盘后重试。")
+		case bytes.Contains(detail, []byte("guest_display.present.texture_refused")):
+			return errors.New("图形引擎已退出：画面纹理提交失败（texture_refused）。请检查 engine.log 和配套渲染器，保留原任务和磁盘。")
+		}
+	}
+	return errors.New("首次启动期间引擎已退出，请检查 engine.log")
 }

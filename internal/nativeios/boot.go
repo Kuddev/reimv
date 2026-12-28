@@ -101,7 +101,17 @@ func (d Driver) firstBoot(ctx context.Context, r provision.Record, work string, 
 	defer stop()
 	return d.watchFirstBoot(bounded, selected, work, progress, func(ctx context.Context, ready vm.Record, trace *migrationTrace) error {
 		boot := bootReceipt{TaskID: r.Task.ID, VMID: ready.ID, ECID: bundle.ECID, GuestReady: true}
-		if err := writeJSON(filepath.Join(work, "boot.json"), boot); err != nil {
+		path := filepath.Join(work, "boot.json")
+		// A setup retry can attach to a new child for the same installation.
+		// Retain completed work, but always recheck migration and unlock live.
+		var prior bootReceipt
+		if migrate != nil && readJSON(path, &prior) == nil && prior.GuestReady && prior.MigrationDone &&
+			prior.TaskID == boot.TaskID && prior.VMID == boot.VMID && prior.ECID == boot.ECID {
+			boot.MigrationDone = true
+			boot.AutoLockNever = prior.AutoLockNever
+			boot.WallpaperApplied = prior.WallpaperApplied
+		}
+		if err := writeJSON(path, boot); err != nil {
 			return err
 		}
 		if migrate != nil {
@@ -165,15 +175,21 @@ func (d Driver) setup(ctx context.Context, r provision.Record, work string, inpu
 			progress("客体自动锁屏未在时限内确认，已跳过并继续完成设置", 0, 0)
 		} else {
 			boot.AutoLockNever = true
+			if err := writeJSON(filepath.Join(work, "boot.json"), boot); err != nil {
+				return err
+			}
 		}
 	}
 	if !boot.WallpaperApplied {
 		if applied, err := ApplyDefaultWallpaper(ctx, client); err == nil && applied {
 			boot.WallpaperApplied = true
+			if err := writeJSON(filepath.Join(work, "boot.json"), boot); err != nil {
+				return err
+			}
 		}
 	}
 	if err := client.UnlockScreen(ctx); err != nil {
-		return err
+		return fmt.Errorf("数据迁移已完成，但未确认屏幕解锁；请保留原任务和磁盘，检查 engine.log 后重试：%w", err)
 	}
 	boot.Unlocked = true
 	if err := writeJSON(filepath.Join(work, "boot.json"), boot); err != nil {
