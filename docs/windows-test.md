@@ -42,7 +42,8 @@ $env:REIMV_DATA_DIR = 'D:\ReimVData'
 - **第 7 步，只读提取报 `APFS Sealed`**：使用 v0.1.8 在原任务重试。提取原件允许只读打开密封卷，离线写入仍受限，不要移除密封或删除磁盘。
 - **第 9 步，图形引擎退出**：如果 `engine.log` 出现 `Vulkan device was lost` 或 `guest_display.present.texture_refused`，保留任务和磁盘，先核对显卡驱动、完整引擎版本与渲染器。不要把已有迁移记录当成解锁成功，也无需修改 `boot.json`。再次反馈请附脱敏的错误行及显卡、驱动版本。
   - 包含渲染器补丁 `0012` 的 Windows 引擎会在驱动无法导入客体内存时自动尝试同步复制。仅更新启动器或继续使用 v0.1.8 引擎不会生效。
-  - 若驱动报告支持导入、但在 `replaceBackingWithRanges:readOnly:` 附近退出，可先正常关闭虚拟机、启动器和后台服务，在 PowerShell 中运行 `$env:SINAPIS_VULKAN_COPY_GUEST_MEMORY = '1'`，再从**同一窗口**启动 ReimV，重试原任务的「完成设置」。在 `engine.log` 中查找 `Windows Vulkan guest memory copy mode enabled`。此选项可能增加内存占用并降低帧率，不能恢复已丢失的 Vulkan 设备。
+  - Windows x64 的受管旧 iOS 引擎在检测到**上一次同一任务**的上述 renderer fatal 后，下一次正常重试会自动把 `SINAPIS_VULKAN_COPY_GUEST_MEMORY=1` 注入新引擎进程。它不会改写任务、磁盘或后台服务环境，也不会对自定义引擎生效；启动日志会记录 `ReimV: requested Windows Vulkan guest memory copy mode for this setup retry`。如果要保持零拷贝路径，请在启动 ReimV 的同一 PowerShell 中显式设置 `$env:SINAPIS_VULKAN_COPY_GUEST_MEMORY = '0'`。
+  - 若驱动报告支持导入、但在 `replaceBackingWithRanges:readOnly:` 附近退出，可先正常关闭虚拟机、启动器和后台服务，在 PowerShell 中运行 `$env:SINAPIS_VULKAN_COPY_GUEST_MEMORY = '1'`，再从**同一窗口**启动 ReimV，重试原任务的「完成设置」。在 `engine.log` 中查找 `Windows Vulkan guest memory copy mode enabled`。自动模式和手动模式都可能增加内存占用并降低帧率，不能恢复已丢失的 Vulkan 设备。
   - 要还原，正常退出上述进程，执行 `Remove-Item Env:SINAPIS_VULKAN_COPY_GUEST_MEMORY -ErrorAction SilentlyContinue` 后重启。请记录是否实际解锁、能否持续滑动和引擎退出码；不要上传磁盘、凭据或固件。
 - **第 5 步，`native firmware patch: exit status 5`**：点「重试」。启动器会复核托管工具及 DLL，遇到退出码 5 或访问被拒时，会从本地原件重新合并后再试一次。退出码本身不能确定原因。若再次失败，请核对数据目录可写、固件工具及同目录 DLL 完整，并查看 Windows 安全中心的保护历史记录。反馈时请提供任务日志末尾的具体错误，不要上传凭据或固件。
 - **第 7 步，等待 SSH 恢复树、CFW 文件清单和凭据**：对内置 iPhone 16（iOS 26.6.2 / 23G90）任务点「继续」，让启动器在本机准备输入。首次准备需要联网获取缺少的开源组件。已手动绑定的输入不会被替换。

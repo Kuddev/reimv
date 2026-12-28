@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -275,6 +276,9 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 		return vm.Record{}, err
 	}
 	fmt.Fprintf(log, "\n[%s] start %s\n", time.Now().UTC().Format(time.RFC3339), spec.Name)
+	if start.graphicsRetry {
+		fmt.Fprintln(log, "ReimV: requested Windows Vulkan guest memory copy mode for this setup retry")
+	}
 	var bootLog, coldLog os.FileInfo
 	if first || (channels != nil && effectiveWarm == "" && spec.NativeGuestID() == vm.IOSARM64) {
 		if st, statErr := log.Stat(); statErr == nil && st.Mode().IsRegular() {
@@ -501,6 +505,7 @@ type preparedStart struct {
 	warmTag            string
 	quickBootSlot      string
 	interrupted        bool
+	graphicsRetry      bool
 }
 
 var errStartSpecChanged = errors.New("启动准备期间设备配置已变化，请刷新后重新启动")
@@ -601,6 +606,9 @@ func (s *preparedStart) prepare(ctx context.Context, library vm.Library, spec *v
 	}
 	if spec.Engine == "sinapis-ios" {
 		s.command, s.channels, err = prepareNativeBoot(spec, s.qmp, s.threads, first, s.warmTag != "")
+		if err == nil && first && s.interrupted && runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+			s.graphicsRetry = requestGraphicsRetry(s.command, *spec, library.Root, dir)
+		}
 	} else {
 		s.command, err = engine.CommandWithOptions(*spec, s.qmp, s.threads)
 	}

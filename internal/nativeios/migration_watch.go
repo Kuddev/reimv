@@ -342,17 +342,8 @@ func (s *migrationScan) exitError(w daemon.BootWatch) error {
 }
 
 func (s *migrationScan) exitCause() error {
-	for _, line := range bytes.Split(s.tail, []byte("\n")) {
-		_, detail, fatal := bytes.Cut(line, []byte("reims-vgpu: fatal:"))
-		if !fatal {
-			continue
-		}
-		switch {
-		case bytes.Contains(detail, []byte("Vulkan device was lost")):
-			return errors.New("图形引擎已退出：Vulkan 设备丢失。请核对显卡驱动和配套引擎，保留原任务和磁盘后重试。")
-		case bytes.Contains(detail, []byte("guest_display.present.texture_refused")):
-			return errors.New("图形引擎已退出：画面纹理提交失败（texture_refused）。请检查 engine.log 和配套渲染器，保留原任务和磁盘。")
-		}
+	if err := daemon.FirstBootGraphicsError(s.tail); err != nil {
+		return err
 	}
 	return errors.New("首次启动期间引擎已退出，请检查 engine.log")
 }
