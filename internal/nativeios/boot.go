@@ -83,7 +83,14 @@ func (d Driver) firstBoot(ctx context.Context, r provision.Record, work string, 
 	var selected vm.Record
 	for _, record := range records {
 		if record.Directory == directory {
-			if record.Engine != uiapi.NativeIOSEngine || record.CID != bundle.CID || record.Runtime != runtimeDirectory {
+			// A portable engine replaces the executable, not the task's pinned
+			// registration. Never accept an unrelated VM just because it runs
+			// from the same portable directory.
+			registered := record.RegisteredRuntime
+			if registered == "" {
+				registered = record.Runtime
+			}
+			if record.Engine != uiapi.NativeIOSEngine || record.CID != bundle.CID || registered != runtimeDirectory {
 				return errors.New("existing VM registration differs from this prepared bundle")
 			}
 			selected = record

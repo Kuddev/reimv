@@ -30,13 +30,19 @@ func resolvePortablePhone(root string, spec *vm.Spec) {
 		// engine upgrade must not silently insert one before the boot disk.
 		old, err := engine.ReadManifest(spec.Runtime)
 		spec.LegacyPhoneLayout = err == nil && !old.Capabilities.VirtIOSound
+		spec.RegisteredRuntime = spec.Runtime
 		spec.Runtime = dir
 	}
 }
 
-func portableForLegacy(root, registered, launcher string) string {
+func managedPhoneRuntime(root, registered string) bool {
 	key := filepath.Base(registered)
-	if len(key) != 64 || strings.Trim(key, "0123456789abcdef") != "" || !strings.EqualFold(filepath.Clean(registered), filepath.Join(root, "engines", "components", "ios-engine", key)) {
+	return filepath.IsAbs(root) && len(key) == 64 && strings.Trim(key, "0123456789abcdef") == "" &&
+		strings.EqualFold(filepath.Clean(registered), filepath.Join(root, "engines", "components", "ios-engine", key))
+}
+
+func portableForLegacy(root, registered, launcher string) string {
+	if !managedPhoneRuntime(root, registered) {
 		return ""
 	}
 	legacy, err := os.Lstat(filepath.Join(registered, "qemu-system-aarch64.exe"))

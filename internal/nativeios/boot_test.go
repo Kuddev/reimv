@@ -84,6 +84,14 @@ func TestFirstBootWaitsForGuestAndCompletesSetupFromResponses(t *testing.T) {
 		t.Fatalf("start calls=%d, boot error=%v", controller.starts, bootErr)
 	}
 	controller.ready = true
+	// A live portable engine is allowed only for this task's own pinned
+	// registration. A matching executable alone must never attach another VM.
+	registered := controller.record.Runtime
+	controller.record.RegisteredRuntime = t.TempDir()
+	if err := d.RunStep(t.Context(), r, "boot", nil); err == nil || !strings.Contains(err.Error(), "existing VM registration differs") {
+		t.Fatalf("accepted unrelated registration: %v", err)
+	}
+	controller.record.RegisteredRuntime, controller.record.Runtime = registered, t.TempDir()
 	if err := d.RunStep(context.Background(), r, "boot", nil); err != nil {
 		t.Fatal(err)
 	}

@@ -522,7 +522,9 @@ func (s *preparedStart) prepare(ctx context.Context, library vm.Library, spec *v
 	}
 	// Resolve only after comparing the original on-disk registration. The
 	// regular validation and interrupted-run checks below remain mandatory.
-	resolvePortablePhone(library.Root, spec)
+	if err := resolvePhoneForStart(ctx, library.Root, spec); err != nil {
+		return err
+	}
 	// Validate before writing even the owner lock into the external bundle.
 	if err := engine.Validate(*spec); err != nil {
 		return err

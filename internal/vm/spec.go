@@ -12,7 +12,10 @@ import (
 type Spec struct {
 	// A portable engine must keep the original device topology. This is
 	// derived from the managed runtime at launch, never saved in a VM.
-	LegacyPhoneLayout bool      `json:"-"`
+	LegacyPhoneLayout bool `json:"-"`
+	// RegisteredRuntime is set only on a resolved portable launch. Pinned
+	// provisioning inputs identify the registration, not the replacement executable.
+	RegisteredRuntime string    `json:"-"`
 	Build             string    `json:"build,omitempty"`
 	Updated           time.Time `json:"updated"`
 	MemoryMB          int       `json:"memory_mb,omitempty"`

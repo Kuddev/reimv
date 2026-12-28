@@ -41,6 +41,9 @@ $env:REIMV_DATA_DIR = 'D:\ReimVData'
 - **第 5 步，`Unsupported iPhone/cloudOS build pairing`**：iOS 27.0、27.0.1、27.2 仅供下载，不能和当前 cloudOS 自动安装。请另建 iPhone 16 / iOS 26.6.2（23G90）任务，不要改写旧任务的构建号。
 - **第 7 步，只读提取报 `APFS Sealed`**：使用 v0.1.8 在原任务重试。提取原件允许只读打开密封卷，离线写入仍受限，不要移除密封或删除磁盘。
 - **第 9 步，图形引擎退出**：如果 `engine.log` 出现 `Vulkan device was lost` 或 `guest_display.present.texture_refused`，保留任务和磁盘，先核对显卡驱动、完整引擎版本与渲染器。不要把已有迁移记录当成解锁成功，也无需修改 `boot.json`。再次反馈请附脱敏的错误行及显卡、驱动版本。
+  - 包含渲染器补丁 `0012` 的 Windows 引擎会在驱动无法导入客体内存时自动尝试同步复制。仅更新启动器或继续使用 v0.1.8 引擎不会生效。
+  - 若驱动报告支持导入、但在 `replaceBackingWithRanges:readOnly:` 附近退出，可先正常关闭虚拟机、启动器和后台服务，在 PowerShell 中运行 `$env:SINAPIS_VULKAN_COPY_GUEST_MEMORY = '1'`，再从**同一窗口**启动 ReimV，重试原任务的「完成设置」。在 `engine.log` 中查找 `Windows Vulkan guest memory copy mode enabled`。此选项可能增加内存占用并降低帧率，不能恢复已丢失的 Vulkan 设备。
+  - 要还原，正常退出上述进程，执行 `Remove-Item Env:SINAPIS_VULKAN_COPY_GUEST_MEMORY -ErrorAction SilentlyContinue` 后重启。请记录是否实际解锁、能否持续滑动和引擎退出码；不要上传磁盘、凭据或固件。
 - **第 5 步，`native firmware patch: exit status 5`**：点「重试」。启动器会复核托管工具及 DLL，遇到退出码 5 或访问被拒时，会从本地原件重新合并后再试一次。退出码本身不能确定原因。若再次失败，请核对数据目录可写、固件工具及同目录 DLL 完整，并查看 Windows 安全中心的保护历史记录。反馈时请提供任务日志末尾的具体错误，不要上传凭据或固件。
 - **第 7 步，等待 SSH 恢复树、CFW 文件清单和凭据**：对内置 iPhone 16（iOS 26.6.2 / 23G90）任务点「继续」，让启动器在本机准备输入。首次准备需要联网获取缺少的开源组件。已手动绑定的输入不会被替换。
 - **第 7 步，`prepared CFW payload is missing /mnt1/sbin/launchd`**：点「重试」。新版可从旧版保存的代理清单继续，复核来源后生成完整清单。无需重新恢复已完成的系统。大文件校验和安装可能耗时数分钟。
@@ -66,6 +69,17 @@ $env:REIMV_DATA_DIR = 'D:\ReimVData'
 ## 更新 FastQVM 与渲染器
 
 v0.1.8 的新任务在没有指定本地引擎时可自动获取并验证对应的完整引擎。已有设备和未完成任务可能仍固定使用旧路径。手动维护时，正常关机并退出后台服务后，把 `reimv-engine-0.1.8-windows-amd64.zip` 完整解压至独立目录，保留旧版以便回退。不要在运行中替换 DLL，也不要直接改写受托管的组件缓存。
+
+### 已有托管设备：临时使用另一套完整引擎（v0.1.8 之后的启动器）
+
+无需新建任务。保留原数据目录、旧引擎、写层和 `boot.json`。从可信发布页核对完整引擎 ZIP 的 SHA-256 后，解压至独立目录。先正常关闭设备、启动器和后台服务，再从同一个 PowerShell 窗口运行含此改动的启动器：
+
+```powershell
+$env:REIMV_IOS_ENGINE_DIR = 'D:\Apps\ReimV\engine-018'  # 直接包含 manifest.json 和 fastqvm.exe
+.\reimv.exe
+```
+
+在原任务点「重试」。此设置仅影响该后台服务随后启动的 Windows x64 托管 iOS 设备（`engines\components\ios-engine\<64 位哈希>`），不替换自定义引擎、运行中的进程或资料库登记。启动前检查平台、设备布局、图形能力和文件清单；校验失败会阻止启动，不会悄悄改用旧引擎。清单校验不替代核对发布包。运行时用 `.\reimvctl.exe vm status 设备ID` 核对 `runtime`；关机后显示的是登记路径。要恢复，正常退出设备和后台服务，执行 `Remove-Item Env:REIMV_IOS_ENGINE_DIR -ErrorAction SilentlyContinue` 后重新启动。v0.1.8 启动器本身不识别这个变量。
 
 启动器不内置渲染器。针对 [#1](https://github.com/Kuddev/reimv/issues/1)，请在虚拟机正常关机、引擎完全退出后核对同一版本的渲染器压缩包与 `SHA256SUMS.txt`。仅使用与现有 Apple-PV 接口兼容的 Windows x64 引擎。使用引擎清单管理的安装应更新整套配套引擎，不要单独改写已校验的文件。
 
