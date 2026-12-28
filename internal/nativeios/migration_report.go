@@ -39,6 +39,7 @@ type migrationReport struct {
 // The monitor owns reporting and log counters. The probe worker only
 // updates readiness and RPC results, never holding the lock over I/O.
 type migrationTrace struct {
+	watch    daemon.BootWatch
 	mu       sync.Mutex
 	report   migrationReport
 	start    time.Time
@@ -57,7 +58,7 @@ func traceMigration(work string, attempt int, w daemon.BootWatch, progress func(
 	if start.IsZero() {
 		start = time.Now()
 	}
-	t := &migrationTrace{start: start, path: migrationPath(work, attempt), progress: progress, waiting: make(chan struct{}, 1)}
+	t := &migrationTrace{watch: w, start: start, path: migrationPath(work, attempt), progress: progress, waiting: make(chan struct{}, 1)}
 	r := &t.report
 	*r = migrationReport{VMID: w.Record.ID, Attempt: attempt, StartedAt: start.UTC(), Caches: w.Caches, LogMentions: make(map[string]int)}
 	prior := func(n int) (migrationReport, bool) {

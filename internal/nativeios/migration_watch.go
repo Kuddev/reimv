@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"time"
 
 	"github.com/Kuddev/reimv/internal/daemon"
@@ -167,7 +168,7 @@ func monitorMigration(ctx context.Context, w daemon.BootWatch, trace *migrationT
 			if data, err := check(); data != nil || err != nil {
 				return data, err
 			}
-			return nil, scan.exitError()
+			return nil, scan.exitError(w)
 		case <-finished:
 			if data, e := check(); data != nil || e != nil {
 				return data, e
@@ -175,9 +176,9 @@ func monitorMigration(ctx context.Context, w daemon.BootWatch, trace *migrationT
 			// A child exit can wake both the RPC and the process waiter.
 			// Do not randomly report a transport error instead of the cause.
 			select {
-			case <-w.Done:
+			case <-childExit(w):
 				if ctx.Err() == nil {
-					return nil, scan.exitError()
+					return nil, scan.exitError(w)
 				}
 			default:
 			}
@@ -195,6 +196,87 @@ func monitorMigration(ctx context.Context, w daemon.BootWatch, trace *migrationT
 			}
 		}
 	}
+}
+
+// Observe Wait before transport teardown. Older controllers may expose
+// only the daemon's final cleanup signal.
+func childExit(w daemon.BootWatch) <-chan struct{} {
+	if w.Exited != nil {
+		return w.Exited
+	}
+	return w.Done
+}
+
+// The migration worker has joined. Only the original child's exit can
+// interrupt setup; a late watchdog line must never replay setup.skip.
+func (t *migrationTrace) watchSetup(ctx context.Context, run func(context.Context) error) error {
+	w := t.watch
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	exited := childExit(w)
+	if exited == nil {
+		return run(ctx)
+	}
+	select {
+	case <-exited:
+		return setupExitError(w)
+	default:
+	}
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() { finished <- run(child) }()
+	var err error
+	select {
+	case <-exited:
+		cancel()
+		<-finished
+	case err = <-finished:
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	// Both channels can be ready when the final RPC replies. Only commit
+	// the unlock receipt if the child has not already exited.
+	select {
+	case <-exited:
+		return setupExitError(w)
+	default:
+		return err
+	}
+}
+
+// On exit only, inspect a bounded tail of the same log. Never read history
+// before this child's start or allow diagnostics to block normal setup.
+func setupExitError(w daemon.BootWatch) error {
+	scan := migrationScan{tail: setupLogTail(w)}
+	return scan.exitError(w)
+}
+
+func setupLogTail(w daemon.BootWatch) []byte {
+	if w.LogStart == nil {
+		return nil
+	}
+	info, err := os.Lstat(w.Record.Log)
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(info, w.LogStart) {
+		return nil
+	}
+	f, err := os.Open(w.Record.Log)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !os.SameFile(st, w.LogStart) || st.Size() <= w.LogStart.Size() {
+		return nil
+	}
+	start := max(w.LogStart.Size(), st.Size()-panicContext)
+	buf := make([]byte, st.Size()-start)
+	if _, err := f.ReadAt(buf, start); err != nil {
+		return nil
+	}
+	return buf
 }
 
 type migrationScan struct {
@@ -243,7 +325,23 @@ func (s *migrationScan) read(ctx context.Context, f *os.File, end int64) ([]byte
 
 // Only classify known fatal lines from the current child. Never copy raw log
 // text (which may include private paths) or infer a GPU fault from a warning.
-func (s *migrationScan) exitError() error {
+func (s *migrationScan) exitError(w daemon.BootWatch) error {
+	cause := s.exitCause()
+	if w.ExitCode != nil {
+		if code, ok := w.ExitCode(); ok && code != 0 && code != -1 {
+			if runtime.GOOS == "windows" {
+				if uint32(code) == 0xc0000005 {
+					return fmt.Errorf("%w（Windows 访问冲突 0xC0000005）", cause)
+				}
+				return fmt.Errorf("%w（退出码 0x%08X）", cause, uint32(code))
+			}
+			return fmt.Errorf("%w（退出码 %d）", cause, code)
+		}
+	}
+	return cause
+}
+
+func (s *migrationScan) exitCause() error {
 	for _, line := range bytes.Split(s.tail, []byte("\n")) {
 		_, detail, fatal := bytes.Cut(line, []byte("reims-vgpu: fatal:"))
 		if !fatal {

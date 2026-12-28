@@ -21,7 +21,9 @@ type BootWatch struct {
 	Caches   BootCaches
 	Record   vm.Record
 	LogStart os.FileInfo
-	Done     <-chan struct{}
+	Done     <-chan struct{} // daemon cleanup complete; safe to retry
+	Exited   <-chan struct{} // child exited, before guest channels are closed
+	ExitCode func() (int, bool)
 	Ready    func(context.Context) (vm.Record, error)
 	Stop     func(context.Context, string) error
 }
@@ -42,12 +44,26 @@ func (m *Manager) FirstBoot(ctx context.Context, id string, start bool) (BootWat
 		return BootWatch{}, errors.New("首次启动的 iOS 进程不可用")
 	}
 	w := BootWatch{Record: p.record, Started: p.bootStart, Caches: p.bootCaches, Done: p.done, LogStart: p.bootLog,
+		Exited: p.exited, ExitCode: p.bootExitCode,
 		Ready: func(ctx context.Context) (vm.Record, error) { return m.waitProcessReady(ctx, p) }}
 	// A manual launch may be probed, but never stopped by provisioning.
 	if p.bootLog != nil {
 		w.Stop = func(ctx context.Context, plugin string) error { return m.stopMigration(ctx, id, p, plugin) }
 	}
 	return w, nil
+}
+
+// Wait publishes ProcessState before closing exited. Never query a newer
+// child by VM ID, or read ProcessState concurrently with Wait.
+func (p *process) bootExitCode() (int, bool) {
+	select {
+	case <-p.exited:
+		if p.command != nil && p.command.ProcessState != nil {
+			return p.command.ProcessState.ExitCode(), true
+		}
+	default:
+	}
+	return 0, false
 }
 
 // A clean QMP quit after a guest panic is still a failed boot.

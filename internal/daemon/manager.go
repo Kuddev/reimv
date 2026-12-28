@@ -25,7 +25,8 @@ type process struct {
 	control          sync.Mutex
 	record           vm.Record
 	command          *exec.Cmd
-	done             chan struct{}
+	exited           chan struct{} // Wait returned; guest transports may still be draining
+	done             chan struct{} // teardown and state publication finished
 	qmp              string
 	stopTimeoutQMP   string // control monitor of this child when graceful shutdown timed out; protected by Manager.mu
 	channels         *nativeChannels
@@ -349,6 +350,7 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 	if spec.Engine == "sinapis-ios" && len(cmd.Args) >= 3 && cmd.Args[1] == "-accel" && cmd.Args[2] == "whpx" {
 		p.record.Accelerator = "whpx"
 	}
+	p.exited = make(chan struct{})
 	p.coldLog = coldLog
 	p.bootLog, p.bootStart, p.bootCaches = bootLog, bootStart, caches
 	if bootTimingEnabled {
@@ -373,6 +375,7 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 	}
 	go func() {
 		err := cmd.Wait()
+		close(p.exited)
 		channels.Close()
 		if channels != nil && err == nil {
 			err = vm.FinishNativeRun(spec.Directory)

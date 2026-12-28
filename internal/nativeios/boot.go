@@ -129,8 +129,9 @@ func (d Driver) setup(ctx context.Context, r provision.Record, work string, inpu
 	// Reconcile that VM through the same idempotent lifecycle before setup.
 	var endpoint string
 	var setupDone bool
+	var migration *migrationTrace
 	err := d.firstBoot(ctx, r, work, inputs, progress, func(ctx context.Context, ready vm.Record, trace *migrationTrace) error {
-		endpoint = ready.Endpoint
+		migration, endpoint = trace, ready.Endpoint
 		client, err := guest.New(endpoint)
 		if err != nil {
 			return err
@@ -142,24 +143,42 @@ func (d Driver) setup(ctx context.Context, r provision.Record, work string, inpu
 	if err != nil {
 		return err
 	}
+	path := filepath.Join(work, "boot.json")
 	var boot bootReceipt
-	if err := readJSON(filepath.Join(work, "boot.json"), &boot); err != nil {
+	if err := readJSON(path, &boot); err != nil {
 		return err
 	}
 	if boot.TaskID != r.Task.ID || !boot.GuestReady {
 		return errors.New("first boot has no verified guest response")
 	}
+	boot.MigrationDone = true
+	if err := writeJSON(path, boot); err != nil {
+		return err
+	}
+	// Keep setup's separate time budget, but never attach to a replacement
+	// process or replay setup mutations through the migration retry loop.
 	ctx, stop := context.WithTimeout(ctx, 45*time.Minute)
 	defer stop()
+	err = migration.watchSetup(ctx, func(ctx context.Context) error {
+		return finishSetup(ctx, endpoint, path, &boot, setupDone, progress)
+	})
+	if err != nil {
+		return err
+	}
+	boot.Unlocked = true
+	if err := writeJSON(path, boot); err != nil {
+		return err
+	}
+	progress("iOS 数据迁移完成，客体已确认解锁；VM "+boot.VMID, 0, 0)
+	return nil
+}
+
+func finishSetup(ctx context.Context, endpoint, path string, boot *bootReceipt, setupDone bool, progress func(string, int64, int64)) error {
 	client, err := guest.New(endpoint)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	boot.MigrationDone = true
-	if err := writeJSON(filepath.Join(work, "boot.json"), boot); err != nil {
-		return err
-	}
 	if !setupDone {
 		if err := completeSetup(ctx, client); err != nil {
 			return err
@@ -175,7 +194,7 @@ func (d Driver) setup(ctx context.Context, r provision.Record, work string, inpu
 			progress("客体自动锁屏未在时限内确认，已跳过并继续完成设置", 0, 0)
 		} else {
 			boot.AutoLockNever = true
-			if err := writeJSON(filepath.Join(work, "boot.json"), boot); err != nil {
+			if err := writeJSON(path, boot); err != nil {
 				return err
 			}
 		}
@@ -183,7 +202,7 @@ func (d Driver) setup(ctx context.Context, r provision.Record, work string, inpu
 	if !boot.WallpaperApplied {
 		if applied, err := ApplyDefaultWallpaper(ctx, client); err == nil && applied {
 			boot.WallpaperApplied = true
-			if err := writeJSON(filepath.Join(work, "boot.json"), boot); err != nil {
+			if err := writeJSON(path, boot); err != nil {
 				return err
 			}
 		}
@@ -191,11 +210,6 @@ func (d Driver) setup(ctx context.Context, r provision.Record, work string, inpu
 	if err := client.UnlockScreen(ctx); err != nil {
 		return fmt.Errorf("数据迁移已完成，但未确认屏幕解锁；请保留原任务和磁盘，检查 engine.log 后重试：%w", err)
 	}
-	boot.Unlocked = true
-	if err := writeJSON(filepath.Join(work, "boot.json"), boot); err != nil {
-		return err
-	}
-	progress("iOS 数据迁移完成，客体已确认解锁；VM "+boot.VMID, 0, 0)
 	return nil
 }
 
