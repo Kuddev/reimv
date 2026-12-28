@@ -52,6 +52,11 @@ type Frame struct {
 	hasTexture            bool
 }
 
+// Frame leases are short-lived window-thread objects. Pooling the small lease
+// header removes one heap allocation per acquired frame without pooling pixel
+// mappings or extending their lifetime.
+var framePool = sync.Pool{New: func() any { return new(Frame) }}
+
 func Name(id string, display uint32) (string, error) {
 	if !vm.ValidID(id) || display > 15 {
 		return "", errors.New("invalid frame segment identity")
@@ -193,7 +198,16 @@ func (b *Buffer) leaseSlot(slot int, seq uint64, consecutive bool) (*Frame, erro
 		atomic.AddUint32(b.u32(offset), ^uint32(0))
 		return nil, errors.New("too many dirty rectangles")
 	}
-	frame := &Frame{ABIVersion: b.version, Sequence: seq, TimestampNS: binary.LittleEndian.Uint64(b.data[offset+16:]), Width: b.width, Height: b.height, Stride: b.stride, buffer: b, slot: slot}
+	frame := framePool.Get().(*Frame)
+	frame.Sequence = seq
+	frame.TimestampNS = binary.LittleEndian.Uint64(b.data[offset+16:])
+	frame.Width, frame.Height, frame.Stride = b.width, b.height, b.stride
+	frame.ABIVersion = b.version
+	frame.Dirty = nil
+	frame.Pixels = nil
+	frame.buffer = b
+	frame.slot = slot
+	frame.released.Store(false)
 	// F7 v1 reserved2 is tagged only after a successful GPU upload.
 	frame.hasTexture = binary.LittleEndian.Uint32(b.data[offset+28:]) == 0x31443344 // D3D1
 	// Validate even discarded rectangles without allocating a list for a gap.
@@ -207,6 +221,9 @@ func (b *Buffer) leaseSlot(slot int, seq uint64, consecutive bool) (*Frame, erro
 		r := Rect{binary.LittleEndian.Uint32(p), binary.LittleEndian.Uint32(p[4:]), binary.LittleEndian.Uint32(p[8:]), binary.LittleEndian.Uint32(p[12:])}
 		if r.X > uint32(b.width) || r.Y > uint32(b.height) || r.Width > uint32(b.width)-r.X || r.Height > uint32(b.height)-r.Y {
 			atomic.AddUint32(b.u32(offset), ^uint32(0))
+			frame.buffer = nil
+			frame.Dirty = nil
+			framePool.Put(frame)
 			return nil, errors.New("dirty rectangle exceeds frame")
 		}
 		if consecutive {
@@ -227,12 +244,16 @@ func (f *Frame) Release() {
 	if f == nil || f.released.Swap(true) {
 		return
 	}
-	atomic.AddUint32(f.buffer.u32(128+320*f.slot), ^uint32(0))
+	buffer := f.buffer
+	atomic.AddUint32(buffer.u32(128+320*f.slot), ^uint32(0))
 	f.Pixels = nil
-	if f.buffer.leases.Add(-1) == 0 && f.buffer.retiring.Load() {
+	f.Dirty = nil
+	f.buffer = nil
+	if buffer.leases.Add(-1) == 0 && buffer.retiring.Load() {
 		// Releasing from the UI never waits for unmapping or file cleanup.
-		go f.buffer.finishRetire()
+		go buffer.finishRetire()
 	}
+	framePool.Put(f)
 }
 
 // Retire prevents new readers and unmaps after the final lease is returned.
