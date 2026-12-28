@@ -16,13 +16,17 @@ import (
 )
 
 func TestCaptureGuestOriginals(t *testing.T) {
-	for _, tc := range []string{"ok", "busy", "wrong build", "invalid active", "missing service", "wrong link", "no preboot",
+	for _, tc := range []string{"ok", "sealed system", "busy", "wrong build", "invalid active", "missing service", "wrong link", "no preboot",
 		"cancel", "in VM", "disk replaced", "multiple systems", "multiple preboots", "cancel discovery"} {
 		t.Run(tc, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			vm, parent := t.TempDir(), t.TempDir()
-			disk := writeMinimalAPFSGPTDisk(t, vm)
+			makeDisk, systemIndex := writeMinimalAPFSGPTDisk, uint32(2)
+			if tc == "sealed system" {
+				makeDisk, systemIndex = writeSealedSystemDisk, 0
+			}
+			disk := makeDisk(t, vm)
 			// 生产入口会展开 Windows 短路径和 macOS 的 /var 链接，预期路径也应使用实际目录。
 			disk, err := filepath.EvalSymlinks(disk)
 			if err != nil {
@@ -72,7 +76,7 @@ func TestCaptureGuestOriginals(t *testing.T) {
 				}
 				var v *memAPFSVolume
 				switch vol {
-				case 2:
+				case systemIndex:
 					v = system
 				case 5:
 					v = preboot
@@ -117,7 +121,7 @@ func TestCaptureGuestOriginals(t *testing.T) {
 			if active {
 				t.Fatal("volume still open")
 			}
-			if tc != "ok" {
+			if tc != "ok" && tc != "sealed system" {
 				if err == nil || result.Originals != "" {
 					t.Fatal(result, err)
 				}

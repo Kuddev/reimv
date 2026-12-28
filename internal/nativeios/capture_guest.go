@@ -62,7 +62,7 @@ func captureGuestOriginals(ctx context.Context, vm, parent string, open OfflineA
 	}
 	defer lock.Close()
 	pins := cryptex23G90()
-	vols, err := DiscoverOfflineVolumes(ctx, disk, InstallPayload{Version: pins.Version, Build: pins.Build}, open, 8)
+	vols, err := discoverOfflineVolumes(ctx, disk, InstallPayload{Version: pins.Version, Build: pins.Build}, open, 8, false)
 	if err != nil {
 		return empty, err
 	}

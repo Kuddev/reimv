@@ -179,8 +179,8 @@ func TestIsRetryableSFTPInstallError(t *testing.T) {
 	}
 }
 
-func TestDiscoverOfflineVolumesSkipsSealedAPFSVolume(t *testing.T) {
-	dir := t.TempDir()
+func writeSealedSystemDisk(t *testing.T, dir string) string {
+	t.Helper()
 	diskPath := writeMinimalAPFSGPTDisk(t, dir)
 
 	// Write a minimal valid APFS container with APFS_INCOMPAT_SEALED_VOLUME (0x20)
@@ -244,6 +244,11 @@ func TestDiscoverOfflineVolumesSkipsSealedAPFSVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	return diskPath
+}
+
+func TestDiscoverOfflineVolumesSkipsSealedAPFSVolume(t *testing.T) {
+	diskPath := writeSealedSystemDisk(t, t.TempDir())
 	sysVer, err := plist.Marshal(map[string]string{
 		"ProductVersion":      "26.6.2",
 		"ProductBuildVersion": "23G90",

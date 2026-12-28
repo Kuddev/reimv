@@ -91,15 +91,27 @@ func prebootProbePaths(payload InstallPayload) []string {
 	return probes
 }
 
-// DiscoverOfflineVolumes scans the GPT APFS partition and probes up to maxVols
-// APFS volumes read-only (strictly one volume at a time) to identify System
-// (/mnt1), Data (/mnt2), and Preboot (/mnt6) without booting QEMU.
+// DiscoverOfflineVolumes preflights the mounts for an offline installation.
+// Capture only needs read access, even when the restored System is sealed.
 func DiscoverOfflineVolumes(
 	ctx context.Context,
 	diskPath string,
 	payload InstallPayload,
 	opener OfflineAPFSOpener,
 	maxVols uint32,
+) (OfflineVolumeMap, error) {
+	return discoverOfflineVolumes(ctx, diskPath, payload, opener, maxVols, true)
+}
+
+// Probe strictly one read-only volume at a time. Matching and ambiguity
+// checks must be identical for original capture and direct installation.
+func discoverOfflineVolumes(
+	ctx context.Context,
+	diskPath string,
+	payload InstallPayload,
+	opener OfflineAPFSOpener,
+	maxVols uint32,
+	requireWritable bool,
 ) (OfflineVolumeMap, error) {
 	part, err := iosbuild.FindAPFSPartition(diskPath)
 	if err != nil {
@@ -169,7 +181,7 @@ func DiscoverOfflineVolumes(
 		if !ok {
 			return OfflineVolumeMap{}, fmt.Errorf("%w: missing APFS volume for %s", errOfflineAPFSUnavailable, mount)
 		}
-		if off, sz, okRange := part.ByteRange(); okRange {
+		if off, sz, okRange := part.ByteRange(); requireWritable && okRange {
 			if info, probeErr := iosbuild.InspectAPFSVolumeSlice(diskPath, off, sz, vol); probeErr == nil && info.ReadOnlyReason != "" {
 				return OfflineVolumeMap{}, fmt.Errorf("%w: %s（vol=%d）为%s，不支持离线直写", errOfflineAPFSReadOnly, mount, vol, info.ReadOnlyReason)
 			}

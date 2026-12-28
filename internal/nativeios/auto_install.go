@@ -165,7 +165,11 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 		progress("正在从已恢复磁盘只读提取系统与 Preboot 原件", 0, 0)
 		captured, err := CaptureGuestOriginals(ctx, bundle.Directory, autoDir, tools.APFSHelper)
 		if err != nil {
-			return inputs, fmt.Errorf("提取客体系统原件失败：%w", err)
+			err = fmt.Errorf("提取客体系统原件失败：%w", err)
+			if ctx.Err() == nil {
+				progress(err.Error(), 0, 0)
+			}
+			return inputs, err
 		}
 		state.OriginalsDir = captured.Originals
 		if err := saveState(); err != nil {
