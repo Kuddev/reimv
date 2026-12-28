@@ -21,7 +21,9 @@ import (
 // path from a start RPC, rewrite the registration, or change a custom runtime.
 func resolvePhoneForStart(ctx context.Context, root string, spec *vm.Spec) error {
 	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
-		if dir := os.Getenv("REIMV_IOS_ENGINE_DIR"); dir != "" && spec.NativeGuestID() == vm.IOSARM64 && managedPhoneRuntime(root, spec.Runtime) {
+		// brand.InitEnvironment normalizes the public REIMV_ alias before
+		// starting the daemon, just as it does for native engine options.
+		if dir := os.Getenv("SINAPIS_IOS_ENGINE_DIR"); dir != "" && spec.NativeGuestID() == vm.IOSARM64 && managedPhoneRuntime(root, spec.Runtime) {
 			if err := usePhoneEngine(ctx, spec, dir); err != nil {
 				return fmt.Errorf("REIMV_IOS_ENGINE_DIR 引擎校验失败，未切换或启动：%w", err)
 			}

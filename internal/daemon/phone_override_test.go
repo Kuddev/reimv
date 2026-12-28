@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/Kuddev/reimv/internal/brand"
 	"github.com/Kuddev/reimv/internal/vm"
 )
 
@@ -56,7 +58,20 @@ func TestManagedPhoneOverride(t *testing.T) {
 	if spec.Runtime != canonical || spec.RegisteredRuntime != old || !spec.LegacyPhoneLayout {
 		t.Fatalf("unexpected override: %+v", spec)
 	}
-	t.Setenv("REIMV_IOS_ENGINE_DIR", dir)
+	// Exercise the public alias through both entry points without normalizing
+	// unrelated environment variables in the parent test process.
+	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestPhoneOverrideStartup$")
+		cmd.Env = append(os.Environ(), "REIMV_TEST_OVERRIDE_ROOT="+root, "REIMV_IOS_ENGINE_DIR="+dir, "SINAPIS_IOS_ENGINE_DIR=stale")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("startup override: %v\n%s", err, output)
+		}
+	}
+	t.Setenv("SINAPIS_IOS_ENGINE_DIR", dir)
 	fromEnv := original
 	if err := resolvePhoneForStart(t.Context(), root, &fromEnv); err != nil {
 		t.Fatal(err)
@@ -74,7 +89,7 @@ func TestManagedPhoneOverride(t *testing.T) {
 			t.Fatalf("unrelated runtime affected: %+v %v", got, err)
 		}
 	}
-	t.Setenv("REIMV_IOS_ENGINE_DIR", "")
+	t.Setenv("SINAPIS_IOS_ENGINE_DIR", "")
 	restored := original
 	if err := resolvePhoneForStart(t.Context(), root, &restored); err != nil || !reflect.DeepEqual(restored, original) {
 		t.Fatalf("restore: %+v %v", restored, err)
@@ -102,6 +117,31 @@ func TestManagedPhoneOverride(t *testing.T) {
 	delete(files, "reims_vgpu_c.dll")
 	save()
 	reject(dir)
+}
+
+func TestPhoneOverrideStartup(t *testing.T) {
+	root := os.Getenv("REIMV_TEST_OVERRIDE_ROOT")
+	if root == "" {
+		t.Skip("run by TestManagedPhoneOverride")
+	}
+	want, err := filepath.EvalSymlinks(os.Getenv("REIMV_IOS_ENGINE_DIR"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both the launcher and the daemon call InitEnvironment on startup.
+	for range 2 {
+		if err := brand.InitEnvironment(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := filepath.Join(root, "engines", "components", "ios-engine", strings.Repeat("a", 64))
+	spec := vm.Spec{Engine: "sinapis-ios", Runtime: old}
+	if err := resolvePhoneForStart(t.Context(), root, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Runtime != want || spec.RegisteredRuntime != old {
+		t.Fatalf("override lost during startup: %+v", spec)
+	}
 }
 
 func TestFullWindowsReleaseOverride(t *testing.T) {
