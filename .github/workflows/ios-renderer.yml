@@ -109,6 +109,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python "$env:GITHUB_WORKSPACE/scripts/ios-engine/renderer/package-windows.py" "$env:RUNNER_TEMP/renderer" "$env:RUNNER_TEMP/renderer-target" "$env:RUNNER_TEMP/renderer-package"
           exit $LASTEXITCODE
+      - name: Build mapped-display regression probe after packaging sources
+        if: ${{ inputs.windows_only }}
+        shell: pwsh
+        run: |
+          $env:Path = "${env:RUNNER_TEMP}/msys64/clang64/bin;$env:Path"
+          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/renderer-target"
+          Set-Location "$env:RUNNER_TEMP/renderer/reims-vgpu"
+          $bin = 'crates/reims-vgpu-vulkan/src/bin'
+          New-Item -ItemType Directory -Force $bin | Out-Null
+          Copy-Item "$env:GITHUB_WORKSPACE/scripts/ios-engine/renderer/test-mapped-display.rs" "$bin/reimv_scanout.rs"
+          cargo +nightly-2026-11-03 build --release -p reims-vgpu-vulkan --bin reimv_scanout --target x86_64-pc-windows-msvc --config 'profile.release.rustflags=["-Zthreads=2"]'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/reimv_scanout.exe" "$env:RUNNER_TEMP/renderer-package/reimv_scanout.exe"
       - name: Record renderer digests for the engine build
         id: hashes
         shell: pwsh
@@ -127,6 +140,7 @@ jobs:
             ${{ runner.temp }}/renderer-package/*.zip
             ${{ runner.temp }}/renderer-package/*.tar.gz
             ${{ runner.temp }}/renderer-package/SHA256SUMS
+            ${{ runner.temp }}/renderer-package/reimv_scanout.exe
       - name: Save portability diagnostics
         if: always()
         uses: actions/upload-artifact@v4

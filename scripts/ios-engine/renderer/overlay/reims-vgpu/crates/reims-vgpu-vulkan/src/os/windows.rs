@@ -19,6 +19,21 @@ use ash::vk;
 use metal2vulkan_runtime as rt;
 
 pub use clock::WindowsClock;
+
+/// Explicit per-engine compatibility mode. Never change the import policy
+/// halfway through the lifetime of an alias or during a backing replacement.
+pub(crate) fn copy_guest_memory() -> bool {
+    static COPY: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let copy = std::env::var_os("SINAPIS_VULKAN_COPY_GUEST_MEMORY").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
+        if copy {
+            eprintln!("reims-vgpu: Windows Vulkan guest memory copy mode enabled");
+        }
+        copy
+    });
+    *COPY
+}
+
 pub use lease::{GuestMemoryLease, lease_guest_memory};
 pub use threads::WindowsThreads;
 pub use vm::{RegionMemory, WindowsVm};

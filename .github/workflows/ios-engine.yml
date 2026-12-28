@@ -124,6 +124,16 @@ jobs:
         timeout-minutes: 2
         shell: msys2 {0}
         run: python scripts/ios-engine/vulkan-probe.py --loader "$(cygpath -m "$MINGW_PREFIX/bin/vulkan-1.dll")" --out "$(cygpath -m "$RUNNER_TEMP/vulkan-smoke.json")"
+      - name: Check mapped scanout and backing replacement on pinned lavapipe
+        timeout-minutes: 5
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          for mode in 0 1; do
+            SINAPIS_VULKAN_COPY_GUEST_MEMORY="$mode" SINAPIS_PIPELINE_CACHE_DIR=off \
+              "$RUNNER_TEMP/renderer-artifact/reimv_scanout.exe" | tee "$RUNNER_TEMP/scanout-$mode.log"
+            grep -qi '^device=llvmpipe' "$RUNNER_TEMP/scanout-$mode.log"
+          done
       - name: Build and exercise native Apple-PV engine
         shell: msys2 {0}
         env:

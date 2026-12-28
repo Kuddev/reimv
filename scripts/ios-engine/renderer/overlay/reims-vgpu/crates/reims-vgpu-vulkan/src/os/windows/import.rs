@@ -7,8 +7,8 @@
 //! read-only pages. So, as on Linux, the runtime imports no read-only memory: the views' gate
 //! refuses pages the backing table shows read-only ([`import_gate`]), and the runtime makes the
 //! buffer or heap over a copy of them whose GPU writes it drops, as Metal's GPU drops them
-//! ([`ImportView::read_only`]; `COPIES_READ_ONLY`). Nothing else is gated: Windows counts no
-//! mappings against a limit, and its views are never mapped through dma-bufs.
+//! ([`ImportView::read_only`]; `COPIES_READ_ONLY`). In compatibility mode the same gate
+//! selects the runtime's synchronized copy path for writable views and rebinds too.
 
 use std::ptr::NonNull;
 use std::sync::Arc;
@@ -95,7 +95,7 @@ impl ImportMade {
 /// pages the table shows read-only, so the runtime copies them, dropping the GPU's writes (module
 /// docs).
 fn import_gate(request: rt::ImportRequest) -> bool {
-    gate(request.start.as_ptr().addr().to_u64(), request.length)
+    !super::copy_guest_memory() && gate(request.start.as_ptr().addr().to_u64(), request.length)
 }
 
 /// [`import_gate`]'s answer for the `length` bytes of pages from `first`.

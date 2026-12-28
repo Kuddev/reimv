@@ -1,0 +1,94 @@
+diff --git a/crates/metal2vulkan-runtime/src/host_memory.rs b/crates/metal2vulkan-runtime/src/host_memory.rs
+--- a/crates/metal2vulkan-runtime/src/host_memory.rs
++++ b/crates/metal2vulkan-runtime/src/host_memory.rs
+@@ -1165,4 +1165,39 @@
+ impl Importer {
++    /// Windows ICDs such as SwiftShader may advertise external host memory
++    /// but refuse the buffer usage requested by this device. For buffers and
++    /// rebinds only, keep the page geometry needed by the synchronized copy
++    /// path. Do not advertise import support to any other caller or load an
++    /// unavailable extension. An unknown host page size remains an error.
++    pub(super) fn for_buffer<'a>(available: &'a Result<Self, Unsupported>, _memory: &HostMemory) -> Result<&'a Self, Error> {
++        match available {
++            Ok(importer) => Ok(importer),
++            Err(unsupported) => {
++                // Only the renderer's gated guest ranges opt in. In particular,
++                // the runtime's asynchronous pointer-capability check must not
++                // make a copy: it measures real imports and cannot emit notices.
++                #[cfg(windows)]
++                if _memory.gate.is_some() {
++                    static COPY: std::sync::OnceLock<Option<Importer>> = std::sync::OnceLock::new();
++                    let copy = COPY.get_or_init(|| {
++                        let page = host_page()?;
++                        Some(Importer {
++                            functions: None,
++                            page,
++                            alignment: page,
++                            dma_buf: None,
++                            dma_buf_images: false,
++                            sparse_granule: std::sync::OnceLock::new(),
++                        })
++                    });
++                    if let Some(importer) = copy {
++                        return Ok(importer);
++                    }
++                }
++                Err(Error::Unsupported(unsupported.clone()))
++            }
++        }
++    }
++
+     /// The importer of a device, or the refusal every no-copy buffer on it gets: the device
+     /// enabled neither `VK_EXT_external_memory_host` nor the dma-buf route, the runtime does not
+     /// know the host's page size, or the device cannot bind a buffer of `usage` to imported host
+diff --git a/crates/metal2vulkan-runtime/src/buffer_descriptor.rs b/crates/metal2vulkan-runtime/src/buffer_descriptor.rs
+--- a/crates/metal2vulkan-runtime/src/buffer_descriptor.rs
++++ b/crates/metal2vulkan-runtime/src/buffer_descriptor.rs
+@@ -484,10 +484,7 @@
+             return Err(Error::DeviceLost);
+         }
+         let shared = self.shared();
+-        let importer = shared
+-            .host_import
+-            .as_ref()
+-            .map_err(|unsupported| Error::Unsupported(unsupported.clone()))?;
++        let importer = Importer::for_buffer(&shared.host_import, &memory)?;
+         let HostParts {
+             pointer,
+             source,
+@@ -777,10 +774,7 @@
+             return Err(encoded());
+         }
+         let shared = self.shared();
+-        let importer = shared
+-            .host_import
+-            .as_ref()
+-            .map_err(|unsupported| Error::Unsupported(unsupported.clone()))?;
++        let importer = Importer::for_buffer(&shared.host_import, &memory)?;
+         let HostParts {
+             pointer,
+             source,
+@@ -2062,7 +2056,11 @@
+ /// breaks its later allocations ([`unpinnable`]), which no dma-buf of them served. A lost device
+ /// does not, nor does misuse.
+ fn copies_after(error: &Error) -> bool {
+-    matches!(error, Error::OutOfMemory(_) | Error::Vulkan(_)) || *error == unpinnable()
++    // A missing import route or a driver refusal is not a lost device.
++    // CopiedBuffers still checks readability and drops writes to read-only pages.
++    matches!(error, Error::OutOfMemory(_) | Error::Vulkan(_))
++        || *error == unpinnable()
++        || (cfg!(windows) && crate::exit_guard::in_program_call() && *error == not_importable())
+ }
+ 
+ /// What an import of the caller's dma-bufs (`dma_buf.rs`) that `failed` answers, made where the
+@@ -2098,7 +2096,9 @@
+         .map_err(|_| nil(call, Problem::BufferLength { length }))?;
+     let by_pointer = importer.imports_pointers()
+         && import_window(at, length, importer.page, importer.alignment).is_ok();
+-    if !by_pointer && source.is_none() {
++    // On Windows keep the checked page window. Without a route, import_by_pointer
++    // returns not_importable without calling Vulkan; copies_after can recover.
++    if !cfg!(windows) && !by_pointer && source.is_none() {
+         return Err(not_importable());
+     }
+     Ok(HostWindow {
