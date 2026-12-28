@@ -44,6 +44,31 @@ continues to require the pinned software CI driver. Add `--log FILE` to
 `smoke.py --graphics` to retain the renderer's actual device selection; neither
 enumeration nor a successful initialization is a real iOS-frame measurement.
 
+## Windows sparse root images
+
+For an active raw root, ReimV asks the Windows file backend to pass through
+TRIM and detect all-zero writes. On an already sparse file, the worker zeros
+only the requested range with `FSCTL_SET_ZERO_DATA`; NTFS can free complete
+allocation units. The virtual capacity is unchanged. The driver never enables
+sparse mode on existing non-sparse images or submits these controls to physical
+disks. Unsupported zero writes fall back to regular writes. This is not a
+scan of old images: only new discard or zero requests reclaim space.
+
+For `qemu-img map` and conversion, `FSCTL_QUERY_ALLOCATED_RANGES` identifies
+holes on local files. Unknown ranges are read rather than guessed to be zero.
+Patch `0089` uses the pinned backend's synchronous `aio=threads` handles;
+standalone FastQVM uses overlapped requests, including on its thread pool.
+Set `SINAPIS_TEST_QEMU_IMG` and `SINAPIS_TEST_QEMU_IO` to absolute paths to
+the rebuilt tools and run the following on a sparse-capable Windows volume:
+
+```sh
+go test -mod=vendor -v ./internal/engine -run 'WindowsSparseRootReclaim|QEMUReclaimPreservesBackingAndSnapshot'
+```
+
+The tests create temporary images only. They check physical bytes, extent
+maps, retained content, conversion and restoration of a qcow2 snapshot over a
+nonzero backing file. Results depend on workload and filesystem.
+
 ## Build
 
 Run `.github/workflows/ios-engine.yml` to build the Windows renderer and engine

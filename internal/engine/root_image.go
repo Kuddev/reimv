@@ -84,6 +84,12 @@ func checkInstallLayout(dir string, diskBytes int64) (bool, error) {
 // rootImageOptions applies to the active disk only. Firmware and raw recovery
 // media must retain their own cache and discard policies.
 func rootImageOptions(format, goos string, memoryGiB int) string {
+	// Windows raw root images are sparse from creation. Let the file backend
+	// return whole allocation units for guest TRIM and detected zero writes.
+	// The separate pflash, SEP storage and read-only backing nodes never opt in.
+	if format == "raw" && goos == "windows" {
+		return ",discard=unmap,detect-zeroes=unmap"
+	}
 	if format != "qcow2" || (goos != "linux" && goos != "windows") {
 		return ""
 	}

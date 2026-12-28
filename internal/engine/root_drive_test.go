@@ -30,7 +30,7 @@ func TestNativeCommandLowMemory(t *testing.T) {
 		}
 		for host, interval := range map[string]int{"linux": 60, "windows": 0} {
 			want := fmt.Sprintf(",l2-cache-size=%dM,cache-clean-interval=%d", l2, interval)
-			if !strings.HasSuffix(rootImageOptions("qcow2", host, memory), want) || rootImageOptions("raw", host, memory) != "" {
+			if !strings.HasSuffix(rootImageOptions("qcow2", host, memory), want) {
 				t.Errorf("%s guest=%d GiB: wrong cache policy", host, memory)
 			}
 		}
@@ -41,6 +41,9 @@ func TestNativeRootDriveCachePolicy(t *testing.T) {
 	for _, host := range []string{"windows", "linux", "darwin"} {
 		for _, format := range []string{"raw", "qcow2"} {
 			want := "file=disk,if=none,id=root-pci,format=" + format + ",file.locking=off,cache=writeback,aio=threads"
+			if format == "raw" && host == "windows" {
+				want += ",discard=unmap,detect-zeroes=unmap"
+			}
 			if format == "qcow2" {
 				switch host {
 				case "windows":
