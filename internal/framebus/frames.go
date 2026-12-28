@@ -20,6 +20,7 @@ const PackedVersion = 2
 const BGRA8 = 1
 const magic uint64 = 0x31304d5246504e53
 const writing uint32 = 1 << 31
+const maxDirtyRects = 16
 
 var ErrNoFrame = errors.New("no complete frame available")
 var ErrBusy = errors.New("frame mapping has active readers")
@@ -44,12 +45,12 @@ type Frame struct {
 	Width, Height, Stride int
 	ABIVersion            uint32
 	Dirty                 []Rect
-	firstDirty            [1]Rect
 	Pixels                []byte
 	buffer                *Buffer
 	slot                  int
 	released              atomic.Bool
 	hasTexture            bool
+	dirtyRects            [maxDirtyRects]Rect
 }
 
 // Frame leases are short-lived window-thread objects. Pooling the small lease
@@ -194,7 +195,7 @@ func (b *Buffer) Acquire(after uint64) (*Frame, error) {
 func (b *Buffer) leaseSlot(slot int, seq uint64, consecutive bool) (*Frame, error) {
 	offset := 128 + 320*slot
 	count := binary.LittleEndian.Uint32(b.data[offset+24:])
-	if count > 16 {
+	if count > maxDirtyRects {
 		atomic.AddUint32(b.u32(offset), ^uint32(0))
 		return nil, errors.New("too many dirty rectangles")
 	}
@@ -210,11 +211,12 @@ func (b *Buffer) leaseSlot(slot int, seq uint64, consecutive bool) (*Frame, erro
 	frame.released.Store(false)
 	// F7 v1 reserved2 is tagged only after a successful GPU upload.
 	frame.hasTexture = binary.LittleEndian.Uint32(b.data[offset+28:]) == 0x31443344 // D3D1
-	// Validate even discarded rectangles without allocating a list for a gap.
-	if !consecutive || count == 1 {
-		frame.Dirty = frame.firstDirty[:]
-	} else if count > 1 {
-		frame.Dirty = make([]Rect, count)
+	// Cap the view at the current damage so a shorter lease cannot expose
+	// previous rectangles. A gap still validates every producer rectangle.
+	if !consecutive {
+		frame.Dirty = frame.dirtyRects[:1:1]
+	} else if count != 0 {
+		frame.Dirty = frame.dirtyRects[:count:count]
 	}
 	for i := range int(count) {
 		p := b.data[offset+32+i*16:]
@@ -231,7 +233,7 @@ func (b *Buffer) leaseSlot(slot int, seq uint64, consecutive bool) (*Frame, erro
 		}
 	}
 	if !consecutive {
-		frame.firstDirty[0] = Rect{Width: uint32(b.width), Height: uint32(b.height)}
+		frame.Dirty[0] = Rect{Width: uint32(b.width), Height: uint32(b.height)}
 	}
 	begin := HeaderBytes + slot*b.slotBytes
 	frame.Pixels = b.data[begin : begin+b.slotBytes : begin+b.slotBytes]
@@ -239,7 +241,8 @@ func (b *Buffer) leaseSlot(slot int, seq uint64, consecutive bool) (*Frame, erro
 	return frame, nil
 }
 
-// Release ends the zero-copy lease. Pixels must not be used afterwards.
+// Release ends the zero-copy lease. Do not use the Frame, Dirty or Pixels
+// afterwards; a later acquisition may reuse the same Frame.
 func (f *Frame) Release() {
 	if f == nil || f.released.Swap(true) {
 		return

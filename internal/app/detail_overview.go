@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/Kuddev/mujica-ui/icons/lucide"
@@ -139,27 +140,41 @@ func (m *Model) overviewPhone(c ui.C, d *uiapi.Device, compact bool) {
 	})
 }
 
+// The stage reuses its bitmap ID across reconnects and reopened popouts. Give
+// each published preview a distinct renderer version, independent of the stream.
+var overviewRevision atomic.Uint64
+
 // Window callbacks share the native event loop. Keep a small owned copy only:
 // the renderer may cache a draw past the lifetime of the popout's frame lease.
 func (pw *popoutDeviceWindow) overviewFrame() *uiapi.Frame {
+	if pw.view.frame == nil {
+		return nil
+	}
 	f := pw.view.frame.Frame
 	if !validDisplayFrame(f) {
 		return nil
 	}
-	if pw.preview != nil && (pw.preview.Revision == f.Revision || time.Since(pw.previewAt) < design.DetailPreviewInterval) {
+	// syncStream clears preview when the producer's revision sequence restarts.
+	if pw.preview != nil && (pw.sourceRev == f.Revision || time.Since(pw.previewAt) < design.DetailPreviewInterval) {
 		return pw.preview
 	}
 	scale := max(1, (max(f.Width, f.Height)+design.DetailPreviewHeight-1)/design.DetailPreviewHeight)
 	w, h := max(1, f.Width/scale), max(1, f.Height/scale)
-	pixels := make([]byte, w*h*4)
+	stride, step := w*4, scale*4
+	pixels := make([]byte, stride*h)
 	for y := range h {
 		src := f.BGRA[y*scale*f.Stride:]
-		for x := range w {
-			off := x * scale * 4
-			copy(pixels[(y*w+x)*4:][:4], src[off:off+4])
+		dst := pixels[y*stride : (y+1)*stride]
+		if scale == 1 {
+			copy(dst, src)
+			continue
+		}
+		for i, j := 0, 0; i < stride; i, j = i+4, j+step {
+			copy(dst[i:i+4], src[j:j+4])
 		}
 	}
-	pw.preview = &uiapi.Frame{Revision: f.Revision, Width: w, Height: h, Stride: w * 4, BGRA: pixels, Captured: f.Captured}
+	pw.sourceRev = f.Revision
+	pw.preview = &uiapi.Frame{Revision: overviewRevision.Add(1), Width: w, Height: h, Stride: stride, BGRA: pixels, Captured: f.Captured}
 	pw.previewAt = time.Now()
 	return pw.preview
 }

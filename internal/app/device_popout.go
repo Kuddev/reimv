@@ -36,6 +36,7 @@ type popoutDeviceWindow struct {
 	invalid   native.Invalidator
 	view      deviceView
 	preview   *uiapi.Frame
+	sourceRev uint64
 	previewAt time.Time
 	theme     gfx.Theme
 	now       time.Duration

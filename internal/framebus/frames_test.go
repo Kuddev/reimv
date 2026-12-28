@@ -111,6 +111,84 @@ func TestDamageRequiresPreviousPublication(t *testing.T) {
 	}
 }
 
+func TestDirtyRectsBoundedAndPrivatePerLease(t *testing.T) {
+	for _, version := range []uint32{Version, PackedVersion} {
+		stride, size, err := layout(7, 5, version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := make([]byte, size)
+		initializeHeader(data, 7, 5, stride, version)
+		b, err := attach(data, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binary.LittleEndian.PutUint64(data[16:], 4)
+		binary.LittleEndian.PutUint64(data[136:], 4)
+		var want [16]Rect
+		for i := range want {
+			r := Rect{X: uint32(i % 7), Y: uint32(i / 7), Width: 1, Height: 1}
+			want[i] = r
+			p := data[160+16*i:]
+			binary.LittleEndian.PutUint32(p, r.X)
+			binary.LittleEndian.PutUint32(p[4:], r.Y)
+			binary.LittleEndian.PutUint32(p[8:], r.Width)
+			binary.LittleEndian.PutUint32(p[12:], r.Height)
+		}
+		for n := len(want); n >= 0; n-- {
+			binary.LittleEndian.PutUint32(data[152:], uint32(n))
+			f, err := b.Acquire(3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := b.AcquireSequence(4)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, lease := range []*Frame{f, other} {
+				if !slices.Equal(lease.Dirty, want[:n]) || cap(lease.Dirty) != n || (n == 0 && lease.Dirty != nil) {
+					t.Fatalf("v%d count %d: damage %v, cap %d", version, n, lease.Dirty, cap(lease.Dirty))
+				}
+			}
+			if n != 0 {
+				f.Dirty[n-1] = Rect{}
+				if other.Dirty[n-1] != want[n-1] {
+					t.Fatalf("v%d count %d: readers shared dirty storage", version, n)
+				}
+			}
+			other.Release()
+			f.Release()
+			gap, err := b.Acquire(2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(gap.Dirty) != 1 || cap(gap.Dirty) != 1 || gap.Dirty[0] != (Rect{Width: 7, Height: 5}) {
+				t.Fatalf("v%d count %d: gap damage %v, cap %d", version, n, gap.Dirty, cap(gap.Dirty))
+			}
+			gap.Release()
+		}
+		if err := b.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestInvalidLastDirtyRectUnpinsSlot(t *testing.T) {
+	_, b := mapping(t)
+	binary.LittleEndian.PutUint64(b.data[16:], 4)
+	binary.LittleEndian.PutUint64(b.data[136:], 4)
+	binary.LittleEndian.PutUint32(b.data[152:], 16)
+	binary.LittleEndian.PutUint32(b.data[160+15*16+8:], ^uint32(0))
+	for _, after := range []uint64{3, 2} {
+		if f, err := b.Acquire(after); err == nil || f != nil {
+			t.Fatalf("after %d: accepted invalid final rectangle", after)
+		}
+		if b.leases.Load() != 0 || atomic.LoadUint32(b.u32(128)) != 0 {
+			t.Fatalf("after %d: leaked reader pin", after)
+		}
+	}
+}
+
 func TestSubscriptionDemandIsBoundedAndStopsAtZero(t *testing.T) {
 	var last []Demand
 	s := NewSubscriptions(func(d []Demand) { last = d })

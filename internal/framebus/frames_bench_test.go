@@ -18,7 +18,10 @@ func BenchmarkFrameAcquire(b *testing.B) {
 		name  string
 		after uint64
 		count uint32
-	}{{"Static", 3, 1}, {"Dirty", 2, 1}, {"Dirty8", 2, 8}, {"Gap8", 1, 8}} {
+	}{
+		{"Static", 3, 1}, {"Dirty", 2, 1}, {"Dirty2", 2, 2},
+		{"Dirty8", 2, 8}, {"Dirty16", 2, 16}, {"Gap8", 1, 8},
+	} {
 		b.Run(tc.name, func(b *testing.B) {
 			binary.LittleEndian.PutUint32(buf.data[152:], tc.count)
 			for i := range tc.count {
