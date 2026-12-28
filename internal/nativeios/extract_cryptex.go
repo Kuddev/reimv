@@ -228,10 +228,11 @@ func (v cryptexVolume) extract(ctx context.Context, img cryptexReader, stage str
 			return nil, err
 		}
 	}
+	h := sha256.New()
 	for i := first; i < len(p.Files); i++ {
 		f := &p.Files[i]
 		member := strings.TrimPrefix(f.Target, v.target)
-		h := sha256.New()
+		h.Reset()
 		var dest io.Writer = h
 		var out *os.File
 		compress := o.Zstd && f.Bytes >= 64<<10

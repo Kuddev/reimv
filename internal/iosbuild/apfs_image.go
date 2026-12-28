@@ -32,6 +32,7 @@ type APFSImage struct {
 	closed   bool
 	failure  error
 	closeErr error
+	readBuf  []byte // reused for file bodies under mu; never shared between sessions
 }
 
 func OpenAPFSImage(ctx context.Context, helper, image string, writable bool) (*APFSImage, error) {
@@ -109,7 +110,12 @@ func (s *APFSImage) request(ctx context.Context, op uint32, name string, mode ui
 	var consume func(io.Reader) error
 	if out != nil {
 		consume = func(r io.Reader) error {
-			_, err := io.Copy(out, r)
+			// exchange serializes consumers. Reuse one buffer for the entire
+			// Cryptex walk, rather than a fresh io.Copy scratch per member.
+			if op == 2 && s.readBuf == nil {
+				s.readBuf = make([]byte, 32<<10)
+			}
+			_, err := io.CopyBuffer(out, r, s.readBuf)
 			return err
 		}
 	}

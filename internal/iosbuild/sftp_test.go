@@ -177,6 +177,37 @@ func TestSFTPWriteUsesExclusiveCreateAndExactPayload(t *testing.T) {
 	}
 }
 
+func TestSFTPWriteRejectsShortSourceAfterFrameReuse(t *testing.T) {
+	const chunks = 6
+	const offset = 123
+	data := bytes.Repeat([]byte("abcdefg"), chunks*sftpWriteChunk/7+2)[:chunks*sftpWriteChunk+1]
+	done := make(chan struct{})
+	s := sftpFixture(t, func(c net.Conn) {
+		defer close(done)
+		defer c.Close()
+		for i := range chunks {
+			kind, _, body := readSFTP(t, c)
+			p := packetReader{data: body}
+			start := i * sftpWriteChunk
+			if kind != sftpWrite || p.text() != "h" || p.u64() != uint64(offset+start) ||
+				!bytes.Equal(p.bytes(), data[start:start+sftpWriteChunk]) || p.err != nil || len(p.data) != 0 {
+				t.Error("incorrect resumed WRITE frame")
+				return
+			}
+		}
+		// No ACKs: a short final read must close the stream, not send stale bytes.
+		var extra [1]byte
+		if n, err := c.Read(extra[:]); n != 0 || !errors.Is(err, io.EOF) {
+			t.Errorf("unexpected final frame: n=%d err=%v", n, err)
+		}
+	})
+	err := s.writeStreamAt(t.Context(), []byte("h"), offset, bytes.NewReader(data), int64(len(data)+1), nil, nil)
+	<-done
+	if !errors.Is(err, errSourceSizeMismatch) {
+		t.Fatalf("expected a short source error, got %v", err)
+	}
+}
+
 func TestSFTPWriteBatchRejectsFailedAndDuplicateReplies(t *testing.T) {
 	for _, duplicate := range []bool{false, true} {
 		t.Run(map[bool]string{false: "guest error", true: "duplicate ID"}[duplicate], func(t *testing.T) {

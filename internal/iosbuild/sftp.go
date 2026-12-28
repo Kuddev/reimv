@@ -300,10 +300,22 @@ func (s *SFTP) writeStreamAt(ctx context.Context, handle []byte, startOffset int
 	}()
 
 	type sourceChunk struct {
-		data []byte
-		err  error
+		packet []byte
+		err    error
 	}
 	readCh := make(chan sourceChunk, 2)
+	// Read directly into WRITE frames: one being filled, two queued and one
+	// being sent. Only the ID and length stay pending after sendPacket drains
+	// a frame, so buffer reuse does not have to wait for the guest's ACK.
+	const fixed = 5 + 4 // packet header and request ID
+	offsetPos := fixed + 4 + len(handle)
+	dataPos := offsetPos + 8 + 4
+	free := make(chan []byte, cap(readCh)+2)
+	for left := length; left > 0 && len(free) < cap(free); left -= sftpWriteChunk {
+		packet := make([]byte, dataPos+int(min(left, sftpWriteChunk)))
+		putString(packet[:fixed], handle)
+		free <- packet
+	}
 	stopRead := make(chan struct{})
 	readDone := make(chan struct{})
 	var stopReadOnce sync.Once
@@ -322,9 +334,15 @@ func (s *SFTP) writeStreamAt(ctx context.Context, handle []byte, startOffset int
 		defer close(readCh)
 		remain := length
 		for remain > 0 {
+			var packet []byte
+			select {
+			case packet = <-free:
+			case <-stopRead:
+				return
+			}
 			want := int(min(int64(sftpWriteChunk), remain))
-			buf := make([]byte, want)
-			if _, rErr := io.ReadFull(source, buf); rErr != nil {
+			packet = packet[:dataPos+want]
+			if _, rErr := io.ReadFull(source, packet[dataPos:]); rErr != nil {
 				if errors.Is(rErr, io.EOF) || errors.Is(rErr, io.ErrUnexpectedEOF) {
 					rErr = fmt.Errorf("%w: %v", errSourceSizeMismatch, rErr)
 				}
@@ -336,7 +354,7 @@ func (s *SFTP) writeStreamAt(ctx context.Context, handle []byte, startOffset int
 			}
 			remain -= int64(want)
 			select {
-			case readCh <- sourceChunk{data: buf}:
+			case readCh <- sourceChunk{packet: packet}:
 			case <-stopRead:
 				return
 			}
@@ -344,9 +362,6 @@ func (s *SFTP) writeStreamAt(ctx context.Context, handle []byte, startOffset int
 	}()
 
 	var sendErr error
-	const fixed = 5 + 4 // packet header and request ID
-	capacity := fixed + 4 + len(handle) + 8 + 4 + int(min(length, sftpWriteChunk))
-	prefix := putString(make([]byte, fixed, capacity), handle)
 	sourceTimer := time.NewTimer(sftpIdleTimeout)
 	defer sourceTimer.Stop()
 	var written int64
@@ -375,7 +390,7 @@ func (s *SFTP) writeStreamAt(ctx context.Context, handle []byte, startOffset int
 		}
 		sourceTimer.Reset(sftpIdleTimeout)
 
-		var chunkData []byte
+		var packet []byte
 		select {
 		case item, ok := <-readCh:
 			if !ok {
@@ -383,7 +398,7 @@ func (s *SFTP) writeStreamAt(ctx context.Context, handle []byte, startOffset int
 			} else if item.err != nil {
 				sendErr = item.err
 			} else {
-				chunkData = item.data
+				packet = item.packet
 			}
 		case e := <-recvErr:
 			if e == nil {
@@ -404,10 +419,9 @@ func (s *SFTP) writeStreamAt(ctx context.Context, handle []byte, startOffset int
 			break
 		}
 
-		chunk := len(chunkData)
-		header := put32(put64(prefix, uint64(startOffset+written)), uint32(chunk))
-		packet := header[:len(header)+chunk]
-		copy(packet[len(header):], chunkData)
+		chunk := len(packet) - dataPos
+		binary.BigEndian.PutUint64(packet[offsetPos:], uint64(startOffset+written))
+		binary.BigEndian.PutUint32(packet[dataPos-4:], uint32(chunk))
 
 		s.next++
 		id := s.next
@@ -420,6 +434,7 @@ func (s *SFTP) writeStreamAt(ctx context.Context, handle []byte, startOffset int
 			sendErr = e
 			break
 		}
+		free <- packet
 		written += int64(chunk)
 	}
 

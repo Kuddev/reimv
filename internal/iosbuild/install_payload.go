@@ -177,12 +177,13 @@ func (s *GuestSources) Check(ctx context.Context, files []GuestFile) error {
 	}
 	targets := make(map[string]bool, len(files))
 	buf := make([]byte, 64<<10)
+	h := sha256.New()
 	for _, file := range files {
 		if !ValidGuestTarget(file.Target) || safeArchiveName(file.Source) != nil || file.Bytes < 0 || file.Bytes > 8<<30 || file.Mode&^uint32(07777) != 0 || file.Mode == 0 || !validHash(file.SHA256) || (file.PreviousSHA256 != "" && !validHash(file.PreviousSHA256)) || targets[file.Target] {
 			return fmt.Errorf("invalid CFW payload file: %s", file.Target)
 		}
 		targets[file.Target] = true
-		h := sha256.New()
+		h.Reset()
 		var n int64
 		err := s.Read(ctx, file, func(r io.Reader) error {
 			var err error
