@@ -1,10 +1,25 @@
 package uiapi
 
+import "runtime"
+
 const NativeIOSEngine = "sinapis-ios"
 
 // DoctorEnvironmentOnly in Request.Name requests just the checked environment
 // and its data directory. Consumers must not replace their device inventory.
 const DoctorEnvironmentOnly = "environment-only"
+
+// HostPlatform prefers the provisioning daemon's platform. Older snapshots
+// may omit one or both fields; only then use the local launcher as a fallback.
+func (e Environment) HostPlatform() (osName, arch string) {
+	osName, arch = e.OS, e.Arch
+	if osName == "" {
+		osName = runtime.GOOS
+	}
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	return osName, arch
+}
 
 func (c Check) Clone() Check {
 	c.Engines = append([]string(nil), c.Engines...)

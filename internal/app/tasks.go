@@ -9,7 +9,6 @@ import (
 	"github.com/Kuddev/mujica-ui/ui"
 	"github.com/Kuddev/reimv/internal/design"
 	"github.com/Kuddev/reimv/internal/uiapi"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -495,13 +494,7 @@ func (m *Model) engineCard(c ui.C, system string) {
 // Download recipes describe archives, not installations. Never offer an
 // unrelated platform's recipe just because its title happens to contain iOS.
 func (m *Model) iosRuntime() uiapi.Runtime {
-	osName, arch := m.state.Environment.OS, m.state.Environment.Arch
-	if osName == "" {
-		osName = runtime.GOOS
-	}
-	if arch == "" {
-		arch = runtime.GOARCH
-	}
+	osName, arch := m.state.Environment.HostPlatform()
 	platform := osName + "-" + arch
 	id := "ios-native-" + platform
 	if osName == "darwin" {

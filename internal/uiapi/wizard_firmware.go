@@ -1,7 +1,6 @@
 package uiapi
 
 import (
-	"runtime"
 	"strings"
 
 	"github.com/Kuddev/reimv/internal/catalog"
@@ -10,10 +9,11 @@ import (
 // WizardFirmware keeps raw IPSWs out of provision requests and metadata probes.
 // Only links from the launcher's pinned catalog may be opened in the browser;
 // a daemon (including an older one) cannot supply a download-only URL.
-func WizardFirmware(versions []Version) (recipes []Version, images []catalog.RestoreImage) {
+func (e Environment) WizardFirmware(versions []Version) (recipes []Version, images []catalog.RestoreImage) {
+	osName, arch := e.HostPlatform()
 	for _, v := range versions {
 		if strings.HasPrefix(v.ID, "ios-iphone17-3-") {
-			if _, err := catalog.ResolveInstall("ios", runtime.GOOS, runtime.GOARCH, v.Model, v.ID); err != nil {
+			if _, err := catalog.ResolveInstall("ios", osName, arch, v.Model, v.ID); err != nil {
 				continue
 			}
 		}

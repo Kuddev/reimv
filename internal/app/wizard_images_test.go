@@ -65,6 +65,39 @@ func TestReleaseNotesOncePerVersionAndLanguage(t *testing.T) {
 	}
 }
 
+func TestWizardUsesProvisioningHostCatalog(t *testing.T) {
+	const (
+		ios27 = "ios-iphone17-3-24a446-cloud-23e5207q"
+		ios26 = "ios-iphone17-3-23g90-cloud-23e5207q"
+	)
+	for _, tc := range []struct {
+		os, arch, first string
+		count           int
+	}{
+		{"windows", "amd64", ios26, 1},
+		{"linux", "amd64", ios26, 1},
+		{"darwin", "arm64", ios27, 2},
+	} {
+		t.Run(tc.os, func(t *testing.T) {
+			m := configured(0)
+			m.state.Environment.OS, m.state.Environment.Arch = tc.os, tc.arch
+			m.form = wizard{Open: true, System: "ios", Step: 1}
+			m.lastRequest = uiapi.Request{Action: "catalog", System: "ios"}
+			m.accept(message{event: uiapi.Event{Versions: []uiapi.Version{
+				{ID: "ios-iphone17-3-24b119-cloud-23e5207q", Model: "iPhone17,3"},
+				{ID: ios27, Model: "iPhone17,3"},
+				{ID: ios26, Model: "iPhone17,3"},
+			}}})
+			if m.form.Version != tc.first || len(m.form.Versions) != tc.count {
+				t.Fatalf("selected %q, recipes: %+v", m.form.Version, m.form.Versions)
+			}
+			if m.form.restoreImage("ipsw:24B119") == nil {
+				t.Fatal("missing pinned download-only image")
+			}
+		})
+	}
+}
+
 func TestWizardStockImageSelection(t *testing.T) {
 	for _, width := range []int{design.MinWidth, 1280} {
 		m := configured(1)

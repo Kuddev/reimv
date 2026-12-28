@@ -606,7 +606,7 @@ func (m *Model) accept(msg message) {
 	}
 	if e.Versions != nil && m.form.Open && m.lastRequest.Action == "catalog" && m.lastRequest.System == m.form.System {
 		if m.form.System == "ios" {
-			m.form.Versions, m.form.images = uiapi.WizardFirmware(e.Versions)
+			m.form.Versions, m.form.images = m.state.Environment.WizardFirmware(e.Versions)
 		} else {
 			m.form.Versions = append([]uiapi.Version(nil), e.Versions...)
 		}
