@@ -36,7 +36,9 @@ func TestResumeRangeAfterDisconnect(t *testing.T) {
 			t.Fatal(err)
 		}
 		n := int64(f.CompressedSize64)
-		var failed, resumed atomic.Bool
+		var failed, resumed, offline atomic.Bool
+		offline.Store(true)
+		var attempts atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("ETag", `"mac"`)
 			if r.Method == "GET" {
@@ -55,6 +57,15 @@ func TestResumeRangeAfterDisconnect(t *testing.T) {
 					return
 				}
 				if rangeHeader == fmt.Sprintf("bytes=%d-%d", off+n/2, off+n-1) {
+					// Keep the connection down through the automatic range retries.
+					// A fresh IPSW handle must still resume from the saved prefix.
+					if offline.Load() {
+						attempts.Add(1)
+						w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", off+n/2, off+n-1, len(archive)))
+						w.Header().Set("Content-Length", fmt.Sprint(n-n/2))
+						w.WriteHeader(http.StatusPartialContent)
+						return
+					}
 					resumed.Store(true)
 				}
 			}
@@ -80,6 +91,10 @@ func TestResumeRangeAfterDisconnect(t *testing.T) {
 		if err != nil || need != want {
 			t.Fatal(need, want, err)
 		}
+		if attempts.Load() != 2 {
+			t.Fatalf("expected two suffix retries, got %d", attempts.Load())
+		}
+		offline.Store(false)
 		r, err = OpenRemoteIPSW(t.Context(), server.Client(), server.URL, macProduct, "Erase")
 		if err != nil {
 			t.Fatal(err)

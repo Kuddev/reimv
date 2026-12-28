@@ -16,6 +16,8 @@ type preparationRun struct {
 	driver              provision.Driver
 	mu                  sync.Mutex
 	cancel              context.CancelFunc
+	ready               chan struct{}
+	startErr            error
 	done                chan struct{}
 	requested, finished bool
 	request             string
@@ -48,6 +50,11 @@ func (b *Backend) runPreparation(ctx context.Context, store provision.Store, id 
 		}
 		// 刷新资料库读取同一份实时进度，避免窗口激活时回到磁盘上的阶段起点。
 		run.mu.Lock()
+		if run.latest.ID == "" {
+			// Store.Run owns the execution lock and saved the first running
+			// checkpoint. Acknowledge every caller before the driver runs.
+			close(run.ready)
+		}
 		run.latest = task.Clone()
 		run.mu.Unlock()
 		if emit != nil {
@@ -69,6 +76,12 @@ func (b *Backend) runPreparation(ctx context.Context, store provision.Store, id 
 		}
 	}
 	run.record, run.finished = record, true
+	if run.latest.ID == "" {
+		// No running checkpoint: completed no-op or startup failure (including
+		// a real inter-process lock conflict). Never acknowledge the latter.
+		run.startErr = err
+		close(run.ready)
+	}
 	run.mu.Unlock()
 	return record, err
 }
@@ -122,21 +135,22 @@ func (b *Backend) pausePreparation(ctx context.Context, store provision.Store, i
 	}
 }
 
-func (b *Backend) startPreparation(store provision.Store, id string, driver provision.Driver, emit func(uiapi.Event)) (provision.Record, error) {
+func (b *Backend) startPreparation(store provision.Store, record provision.Record, driver provision.Driver, emit func(uiapi.Event)) (provision.Record, error) {
 	if driver == nil {
-		return store.Read(id)
+		return record, nil
 	}
+	id := record.Task.ID
 	key := filepath.Join(store.Root, id)
 	b.mu.Lock()
 	if b.preparations == nil {
 		b.preparations = make(map[string]*preparationRun)
 	}
-	if b.preparations[key] != nil {
+	if run := b.preparations[key]; run != nil {
 		b.mu.Unlock()
-		return provision.Record{}, filelock.ErrBusy
+		return run.accept(record, emit)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &preparationRun{driver: driver, cancel: cancel, done: make(chan struct{})}
+	run := &preparationRun{driver: driver, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{})}
 	b.preparations[key] = run
 	b.mu.Unlock()
 	go func() {
@@ -160,13 +174,34 @@ func (b *Backend) startPreparation(store provision.Store, id string, driver prov
 			_, _ = nativeios.PrunePreparation(ctx, filepath.Dir(store.Root), id, true)
 		}
 	}()
-	record, err := store.Read(id)
-	if err != nil {
-		return record, err
+	return run.accept(record, emit)
+}
+
+func (run *preparationRun) accept(record provision.Record, emit func(uiapi.Event)) (provision.Record, error) {
+	<-run.ready
+	run.mu.Lock()
+	if run.requested {
+		// A pause/cancel must finish cleanup before another run can start.
+		run.mu.Unlock()
+		return provision.Record{}, filelock.ErrBusy
 	}
+	started := run.latest.ID != ""
+	if run.finished {
+		record = run.record
+		if !started {
+			err := run.startErr
+			run.mu.Unlock()
+			return record, err
+		}
+	} else {
+		record.Task = run.latest.Clone()
+	}
+	run.mu.Unlock()
 	if emit != nil {
+		// A fast failure can finish before this goroutine wakes. Send the
+		// current checkpoint once, not a stale running event after failure.
 		task := record.Task.Clone()
-		emit(uiapi.Event{Task: &task, Stage: "设备准备已接受，后台继续执行"})
+		emit(uiapi.Event{Task: &task, Stage: "设备准备已接受"})
 	}
 	return record, nil
 }
@@ -212,9 +247,11 @@ func (b *Backend) prepare(ctx context.Context, request uiapi.Request, emit func(
 				return uiapi.Event{}, err
 			}
 		}
-		record, err = b.startPreparation(store, record.Task.ID, driver, emit)
+		record, err = b.startPreparation(store, record, driver, emit)
+		if err != nil && !errors.Is(err, provision.ErrWaiting) {
+			return uiapi.Event{}, err
+		}
 	}
-	task := record.Task.Clone()
 	stage := "设备准备进度已保存"
 	if request.Action == "task.attach-install" {
 		stage = "安装输入已绑定，可恢复任务"
@@ -222,6 +259,31 @@ func (b *Backend) prepare(ctx context.Context, request uiapi.Request, emit func(
 		stage = "设备准备已暂停"
 	} else if start {
 		stage = "设备准备已接受，后台继续执行"
+	}
+	// Waiting is a persisted, actionable task state, not a completed recipe.
+	if errors.Is(err, provision.ErrWaiting) {
+		err = nil
+		stage = "设备准备暂停，需要补齐组件"
+	}
+	task := record.Task.Clone()
+	event := uiapi.Event{Task: &task}
+	if ctx.Err() == nil {
+		snapshot, loadErr := b.Load(ctx)
+		if loadErr == nil {
+			event.Snapshot = &snapshot
+			// A short step may already have finished since acceptance. Don't
+			// overwrite the newer snapshot with a stale running event in the UI.
+			if start && task.State == "running" {
+				for _, current := range snapshot.Tasks {
+					if current.ID == task.ID {
+						task = current.Clone()
+						break
+					}
+				}
+			}
+		} else {
+			err = errors.Join(err, loadErr)
+		}
 	}
 	if task.State == "completed" {
 		stage = "设备已准备完成"
@@ -231,19 +293,6 @@ func (b *Backend) prepare(ctx context.Context, request uiapi.Request, emit func(
 			stage = "空白设备已登记，待安装 macOS"
 		}
 	}
-	// Waiting is a persisted, actionable task state, not a completed recipe.
-	if errors.Is(err, provision.ErrWaiting) {
-		err = nil
-		stage = "设备准备暂停，需要补齐组件"
-	}
-	event := uiapi.Event{Task: &task, Stage: stage, Detail: task.Error}
-	if ctx.Err() == nil {
-		snapshot, loadErr := b.Load(ctx)
-		if loadErr == nil {
-			event.Snapshot = &snapshot
-		} else {
-			err = errors.Join(err, loadErr)
-		}
-	}
+	event.Stage, event.Detail = stage, task.Error
 	return event, err
 }

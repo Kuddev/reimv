@@ -195,6 +195,42 @@ func TestTaskDeckActionsTargetOnlyTheVisibleTask(t *testing.T) {
 	request("Cancel", "task.cancel", "second")
 }
 
+func TestTaskRestartGuardsOnlyPendingTask(t *testing.T) {
+	m := configured(1)
+	defer m.Close()
+	m.loadStarted, m.page = true, "tasks"
+	m.state.Tasks = []uiapi.Task{{ID: "a", Name: "iPhone", State: "failed", CanRetry: true, CanCancel: true}}
+	m.bgOps[1] = &bgOperation{action: "task.resume", taskID: "a"}
+	m.backgroundID = 1
+	d := driver(t, m, design.MinWidth, design.MinHeight)
+	creationSettle(t, d)
+	for label, disabled := range map[string]bool{"重试": true, "取消": false} {
+		if h, ok := a11yHighestHit(d.Snapshot(), label); !ok || h.Disabled != disabled {
+			t.Fatalf("%s missing or disabled != %t", label, disabled)
+		}
+	}
+	m.backend = &concurrentTestBackend{}
+	m.run(uiapi.Request{Action: "task.retry", ID: "a"})
+	m.run(uiapi.Request{Action: "task.resume", ID: "a"})
+	if m.backgroundID != 1 {
+		t.Fatal("duplicate task control dispatched")
+	}
+	m.run(uiapi.Request{Action: "task.retry", ID: "b"})
+	if !m.taskRestartBlocked("b") {
+		t.Fatal("restart of another task was blocked")
+	}
+	m.accept(message{background: true, operation: 1, event: uiapi.Event{Finished: true, Task: &uiapi.Task{ID: "a", State: "running"}}})
+	m.run(uiapi.Request{Action: "task.retry", ID: "a"})
+	if m.backgroundID != 2 {
+		t.Fatal("queued retry dispatched after acceptance")
+	}
+	m.acceptTask(uiapi.Task{ID: "a", State: "failed", CanRetry: true})
+	m.run(uiapi.Request{Action: "task.retry", ID: "a"})
+	if m.backgroundID != 3 {
+		t.Fatal("a new retry after failure was blocked")
+	}
+}
+
 func TestTaskDeckMotionAndSnapshotOrder(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		var deck taskDeck

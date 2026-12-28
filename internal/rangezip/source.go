@@ -30,41 +30,50 @@ func Open(ctx context.Context, client *http.Client, rawURL string, pinned bool) 
 	if client == nil {
 		client = http.DefaultClient
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HEAD %s 返回 HTTP %d", rawURL, resp.StatusCode)
-	}
-	if resp.ContentLength <= 0 || pinned && resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity" {
-		return nil, ErrRangeUnsupported
-	}
-	if !strings.Contains(strings.ToLower(resp.Header.Get("Accept-Ranges")), "bytes") {
-		return nil, ErrRangeUnsupported
-	}
-	src := &Source{
-		ctx:      ctx,
-		client:   client,
-		url:      rawURL,
-		size:     resp.ContentLength,
-		etag:     resp.Header.Get("ETag"),
-		pinned:   pinned,
-		requests: new(atomic.Int64),
-	}
-	if pinned && !src.CanResume() {
-		return nil, errors.New("远端 ZIP 缺少强 ETag")
+	src := &Source{ctx: ctx, client: client, url: rawURL, pinned: pinned, requests: new(atomic.Int64)}
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		err := src.probe(ctx)
+		if err == nil {
+			break
+		}
+		if err := waitRetry(ctx, attempt, err); err != nil {
+			return nil, fmt.Errorf("HEAD %s 尝试 %d/%d：%w", safeURL(rawURL), attempt, maxAttempts, err)
+		}
 	}
 	if err := src.prefetchTail(ctx); err != nil {
 		return nil, err
 	}
 	return src, nil
+}
+
+func (r *Source) probe(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, r.url, nil)
+	if err != nil {
+		return errors.New("远端 ZIP URL 无效")
+	}
+	req.Header.Set("Accept-Encoding", "identity")
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return transportFailure(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("返回 HTTP %d", resp.StatusCode)
+	}
+	if resp.ContentLength <= 0 || r.pinned && resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity" {
+		return ErrRangeUnsupported
+	}
+	if !strings.Contains(strings.ToLower(resp.Header.Get("Accept-Ranges")), "bytes") {
+		return ErrRangeUnsupported
+	}
+	r.size, r.etag = resp.ContentLength, resp.Header.Get("ETag")
+	if len(resp.Header.Values("ETag")) > 1 || r.pinned && !r.CanResume() {
+		return errors.New("远端 ZIP 缺少唯一的强 ETag")
+	}
+	return nil
 }
 
 func (r *Source) Size() int64     { return r.size }
@@ -249,34 +258,43 @@ func (i *remoteInflater) Close() error {
 	return i.ReadCloser.Close()
 }
 
-func (r *Source) openRange(ctx context.Context, off, length int64) (io.ReadCloser, error) {
+func (r *Source) openRange(ctx context.Context, off, length int64) (*rangeStream, error) {
 	if off < 0 || length <= 0 || length > r.size-off {
 		return nil, zip.ErrFormat
 	}
+	return &rangeStream{source: r, ctx: ctx, start: off, length: length}, nil
+}
+
+func (r *Source) requestRange(ctx context.Context, off, length int64) (io.ReadCloser, error) {
 	end := off + length - 1
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.url, nil)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("远端 ZIP URL 无效")
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, end))
-	if strongETag(r.etag) {
+	if r.CanResume() {
 		req.Header.Set("If-Match", r.etag)
 	}
 	r.requests.Add(1)
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, transportFailure(err)
 	}
+	tag := resp.Header.Get("ETag")
 	switch {
-	case resp.StatusCode == http.StatusPreconditionFailed || r.etag != "" && (r.pinned || resp.Header.Get("ETag") != "") && resp.Header.Get("ETag") != r.etag:
-		err = errors.New("远端归档 ETag 已变化，中止分片读取")
-	case resp.StatusCode != http.StatusPartialContent:
+	case resp.StatusCode == http.StatusPreconditionFailed:
+		err = errors.New("远端归档 ETag 已变化 (HTTP 412)")
+	case resp.StatusCode == http.StatusOK:
 		err = ErrRangeUnsupported
-	case resp.Header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", off, end, r.size) ||
+	case resp.StatusCode != http.StatusPartialContent:
+		err = fmt.Errorf("远端归档返回 HTTP %d", resp.StatusCode)
+	case len(resp.Header.Values("ETag")) > 1 || r.etag != "" && (r.CanResume() || tag != "") && tag != r.etag:
+		err = errors.New("远端归档 ETag 缺失或已变化，中止分片读取")
+	case len(resp.Header.Values("Content-Range")) != 1 || resp.Header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", off, end, r.size) ||
 		(r.pinned || resp.ContentLength >= 0) && resp.ContentLength != length ||
-		resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity":
-		err = errors.New("远端归档返回的字节范围与请求不符")
+		len(resp.Header.Values("Content-Encoding")) > 1 || resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity":
+		err = errors.New("远端归档返回的 Content-Range、长度或编码与请求不符")
 	default:
 		return resp.Body, nil
 	}
@@ -305,31 +323,26 @@ func (r *Source) FetchToWriter(ctx context.Context, srcOff, length int64, dst io
 	defer body.Close()
 	buf := make([]byte, 128<<10)
 	var written int64
-	for written < length {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, rerr := body.Read(buf[:min(int64(len(buf)), length-written)])
+	for {
+		n, rerr := body.Read(buf)
 		if n > 0 {
-			if count, werr := dst.Write(buf[:n]); werr != nil {
-				return werr
-			} else if count != n {
-				return io.ErrShortWrite
+			count, werr := dst.Write(buf[:n])
+			written += int64(count)
+			if werr != nil {
+				return body.failure(written, werr)
 			}
-			written += int64(n)
+			if count != n {
+				return body.failure(written, io.ErrShortWrite)
+			}
 			if onChunk != nil {
 				onChunk(int64(n))
 			}
 		}
-		if errors.Is(rerr, io.EOF) {
-			break
+		if rerr == io.EOF {
+			return nil
 		}
 		if rerr != nil {
 			return rerr
 		}
 	}
-	if written != length {
-		return fmt.Errorf("远端分片读取截断：%d != %d", written, length)
-	}
-	return nil
 }

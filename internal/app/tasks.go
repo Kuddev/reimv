@@ -215,6 +215,26 @@ func (m *Model) taskDeviceName(task *uiapi.Task) string {
 	return name
 }
 
+func isTaskRestart(action string) bool {
+	return action == "task.retry" || action == "task.resume"
+}
+
+func (m *Model) taskRestartBlocked(id string) bool {
+	for _, op := range m.bgOps {
+		if op.taskID == id && isTaskRestart(op.action) {
+			return true
+		}
+	}
+	// The short control RPC may have finished before a queued second click.
+	for i := range m.state.Tasks {
+		task := &m.state.Tasks[i]
+		if task.ID == id {
+			return taskComplete(task) || (task.State == "running" && task.ActionRequired == nil)
+		}
+	}
+	return false
+}
+
 func (m *Model) taskFeedback(c ui.C, task *uiapi.Task) {
 	if task.ActionRequired != nil {
 		guide := task.ActionRequired
@@ -223,7 +243,8 @@ func (m *Model) taskFeedback(c ui.C, task *uiapi.Task) {
 			for i, text := range guide.Steps {
 				ui.Wrap(c, fmt.Sprintf("%d. %s", i+1, m.tr(text))).FillWidth()
 			}
-			if ui.Button(c, m.tr("我已完成")).Solid().Clicked() {
+			pending := isTaskRestart(guide.Action) && m.taskRestartBlocked(task.ID)
+			if ui.Button(c, m.tr("我已完成")).Solid().Disabled(pending).Clicked() {
 				m.call(c, guide.Action, task.ID)
 			}
 		})
@@ -241,11 +262,11 @@ func (m *Model) taskActions(c ui.C, task *uiapi.Task) {
 		// An interrupted provision can advertise both resume and retry.
 		switch {
 		case task.CanResume && (task.State != "failed" || !task.CanRetry):
-			if ui.Button(c, m.tr("继续")).Outline().Small().Clicked() {
+			if ui.Button(c, m.tr("继续")).Outline().Small().Disabled(m.taskRestartBlocked(task.ID)).Clicked() {
 				m.call(c, "task.resume", task.ID)
 			}
 		case task.CanRetry:
-			if ui.Button(c, m.tr("重试")).Outline().Small().Clicked() {
+			if ui.Button(c, m.tr("重试")).Outline().Small().Disabled(m.taskRestartBlocked(task.ID)).Clicked() {
 				m.call(c, "task.retry", task.ID)
 			}
 		case task.CanPause:

@@ -158,6 +158,7 @@ type Model struct {
 	progress                                                atomic.Pointer[message]
 	wakeQueued                                              atomic.Bool
 	toasts                                                  ui.Toaster
+	taskErrors                                              map[string]ui.ToastID
 	deviceList, logList                                     ui.ListState
 	visibleDevices                                          []int
 	deviceRows                                              []string
@@ -215,6 +216,7 @@ func New(backend uiapi.Backend) *Model {
 	m.toasts.Duration = design.ToastLifetime
 	m.toasts.HoverOnly = true
 	m.toasts.PersistentErrors = true
+	m.taskErrors = make(map[string]ui.ToastID)
 	m.pageDraw = m.beginPage
 	m.endPageDraw = func(d *ui.DrawContext) { d.Canvas.EndVisualGroup(m.pageGroup) }
 	return m
@@ -344,7 +346,7 @@ func (m *Model) publish(e message, final bool) {
 }
 
 func isBackgroundAction(action string) bool {
-	return action == "provision" || action == "task.resume" || action == "task.retry" || action == "task.pause" || action == "task.cancel"
+	return action == "provision" || isTaskRestart(action) || action == "task.pause" || action == "task.cancel"
 }
 
 func (m *Model) run(request uiapi.Request) {
@@ -398,6 +400,9 @@ func (m *Model) run(request uiapi.Request) {
 // locking out short foreground actions (starting another VM, doctor, settings,
 // pause/cancel, or app installation).
 func (m *Model) runBackground(request uiapi.Request) {
+	if isTaskRestart(request.Action) && m.taskRestartBlocked(request.ID) {
+		return
+	}
 	m.sampleEventTime()
 	// Background messages are routed through bgOps. Keep the foreground
 	// request and its completion token intact while a task is controlled.
@@ -514,6 +519,7 @@ func (m *Model) accept(msg message) {
 			dirty := m.hasSettingsDraft()
 			environment := retainEnvironmentReport(m.state.Environment, e.Snapshot.Environment)
 			m.state = *e.Snapshot
+			m.clearRecoveredTaskErrors(m.state.Tasks)
 			m.state.Environment = environment
 			m.state.Settings = normalizeUISettings(m.state.Settings)
 			if !dirty {
@@ -532,7 +538,7 @@ func (m *Model) accept(msg message) {
 		if e.Finished {
 			delete(m.bgOps, msg.operation)
 			if e.Err != nil && !errors.Is(e.Err, context.Canceled) {
-				m.toasts.Show(m.tr("需要处理"), e.Err.Error(), ui.ToastError)
+				m.showTaskError(op.taskID, m.tr("需要处理"), e.Err.Error())
 			} else if e.Err == nil && (e.Task == nil || e.Task.State == "completed" || e.Task.State == "complete") {
 				title := m.tr(actionLabel(op.action))
 				if e.Stage != "" {
@@ -570,6 +576,7 @@ func (m *Model) accept(msg message) {
 		dirty := m.hasSettingsDraft()
 		environment := retainEnvironmentReport(m.state.Environment, e.Snapshot.Environment)
 		m.state = *e.Snapshot
+		m.clearRecoveredTaskErrors(m.state.Tasks)
 		m.state.Environment = environment
 		m.state.Settings = normalizeUISettings(m.state.Settings)
 		if (!msg.observation && msg.operation == 0) || !dirty || currentSave {
@@ -724,6 +731,9 @@ func (m *Model) accept(msg message) {
 }
 
 func (m *Model) acceptTask(task uiapi.Task) {
+	if task.State == "running" || taskComplete(&task) {
+		m.clearTaskError(task.ID)
+	}
 	for i := range m.state.Tasks {
 		if m.state.Tasks[i].ID == task.ID {
 			m.state.Tasks[i] = task

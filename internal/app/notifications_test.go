@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -42,6 +43,62 @@ func TestNotificationLifetimeContinuesAfterWindowLosesFocus(t *testing.T) {
 	d.Advance(10 * time.Second)
 	if m.toasts.Len() != 1 {
 		t.Fatal("error toast expired before dismissal")
+	}
+}
+
+func TestRecoveredTaskDismissesOnlyItsFailure(t *testing.T) {
+	m := configured(1)
+	defer m.Close()
+	m.toasts.Show("Unrelated", "", ui.ToastError)
+	m.state.Tasks = []uiapi.Task{{ID: "a", State: "running"}, {ID: "b", State: "running"}}
+	observe := func(task uiapi.Task) {
+		m.accept(message{observation: true, event: uiapi.Event{Task: &task}})
+	}
+	for _, id := range []string{"a", "b"} {
+		observe(uiapi.Task{ID: id, Name: "iPhone", State: "failed", Error: "timeout", ActionRequired: &uiapi.Guide{Action: "task.retry"}})
+	}
+	if m.toasts.Len() != 2 {
+		t.Fatal("expected one shared error toast in addition to the unrelated error")
+	}
+	observe(uiapi.Task{ID: "a", State: "running"})
+	if m.toasts.Len() != 2 || m.state.Tasks[0].ActionRequired != nil || m.state.Tasks[1].ActionRequired == nil {
+		t.Fatal("recovery cleared another task's failure or left stale guidance")
+	}
+	s := fixture(1)
+	s.Tasks = []uiapi.Task{{ID: "a", State: "running"}, {ID: "b", State: "completed"}}
+	m.accept(message{observation: true, event: uiapi.Event{Snapshot: &s}})
+	if m.toasts.Len() != 2 || len(m.taskErrors) != 0 {
+		t.Fatal("expected only the unrelated error and completion toast")
+	}
+	observe(uiapi.Task{ID: "a", State: "failed", Error: "another failure"})
+	observe(uiapi.Task{ID: "a", State: "running"})
+	if m.toasts.Len() != 2 {
+		t.Fatal("a later failure was not cleared on running")
+	}
+}
+
+func TestTaskRestartErrorsClearOnMatchingSnapshot(t *testing.T) {
+	m := configured(1)
+	defer m.Close()
+	for i, id := range []string{"a", "b"} {
+		op := uint64(i + 1)
+		m.bgOps[op] = &bgOperation{taskID: id, action: "task.retry"}
+		m.accept(message{background: true, operation: op, event: uiapi.Event{Finished: true, Err: errors.New("retry failed: " + id)}})
+	}
+	if m.toasts.Len() != 2 {
+		t.Fatal("missing background task failures")
+	}
+	s := fixture(1)
+	s.Tasks = []uiapi.Task{{ID: "a", State: "running"}, {ID: "b", State: "failed"}}
+	m.bgOps[3] = &bgOperation{taskID: "a", action: "task.resume"}
+	m.accept(message{background: true, operation: 3, event: uiapi.Event{Snapshot: &s}})
+	if m.toasts.Len() != 1 || m.taskErrors["b"] == 0 {
+		t.Fatal("background snapshot did not retire only task a's failure")
+	}
+	s.Tasks = []uiapi.Task{{ID: "b", State: "complete"}}
+	m.accept(message{event: uiapi.Event{Snapshot: &s}})
+	if m.toasts.Len() != 0 {
+		t.Fatal("refresh left a completed task's failure on screen")
 	}
 }
 

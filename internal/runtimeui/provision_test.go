@@ -88,8 +88,8 @@ func TestCancelRunningPreparationWaitsForCleanup(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("preparation did not start")
 			}
-			if _, err := b.Run(ctx, uiapi.Request{Action: "task.retry", ID: id}, nil); !errors.Is(err, filelock.ErrBusy) {
-				t.Fatalf("concurrent retry = %v", err)
+			if retry, err := b.Run(ctx, uiapi.Request{Action: "task.retry", ID: id}, nil); err != nil || retry.Task == nil || retry.Task.ID != id || retry.Task.State != "running" {
+				t.Fatalf("concurrent retry = %+v, %v", retry.Task, err)
 			}
 			cancelCtx, disconnectCaller := context.WithCancel(ctx)
 			defer disconnectCaller()
@@ -148,6 +148,82 @@ func TestCancelRunningPreparationWaitsForCleanup(t *testing.T) {
 				t.Fatalf("resume = %+v, %v, steps %v", saved.Task, err, resumed)
 			}
 		})
+	}
+}
+
+func TestPreparationRetryAndResumeJoinOnlyLocalWorker(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	b := testBackend(t)
+	defer stopPreparations(t, b)
+	store := b.taskStore()
+	record, err := store.Create(ctx, uiapi.Request{System: "ios", Name: "iPhone", Version: "26.6.2", Resources: uiapi.Resources{CPUs: 4, MemoryGiB: 4, DiskGiB: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := record.Task.ID
+	timeout := errors.New("i/o timeout")
+	if _, err := store.Run(ctx, id, preparationDriverFunc(func(context.Context, provision.Record, string, func(uiapi.Step)) error {
+		return timeout
+	}), nil); !errors.Is(err, timeout) {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	var starts, completions int
+	b.OnTask = func(task uiapi.Task) {
+		if task.State == "completed" {
+			completions++
+		}
+	}
+	b.Provisioner = preparationDriverFunc(func(ctx context.Context, _ provision.Record, step string, emit func(uiapi.Step)) error {
+		if step == "engine" {
+			starts++
+			emit(uiapi.Step{ID: step, Bytes: 64, Total: 100})
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	})
+	retry := uiapi.Request{Action: "task.retry", ID: id}
+	first, err := b.Run(ctx, retry, nil)
+	if err != nil || first.Task == nil || first.Task.State != "running" || first.Task.Error != "" || first.Task.CanRetry {
+		t.Fatalf("retry acknowledged stale failure: %+v, %v", first.Task, err)
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("retry did not reach driver")
+	}
+	runs := activePreparations(b)
+	for _, action := range []string{"task.retry", "task.resume"} {
+		event, err := b.Run(ctx, uiapi.Request{Action: action, ID: id}, nil)
+		if err != nil || event.Task == nil || event.Task.ID != id || event.Task.State != "running" || event.Task.Steps[0].Bytes != 64 {
+			t.Fatalf("%s did not join live worker: %+v, %v", action, event.Task, err)
+		}
+		event.Task.Steps[0].Bytes = 0 // each caller owns its result
+	}
+	other := New(b.Options, b.CacheDir, b.Proxy)
+	other.Provisioner = b.Provisioner
+	if _, err := other.Run(ctx, retry, nil); !errors.Is(err, filelock.ErrBusy) {
+		t.Fatalf("independent backend bypassed task lock: %v", err)
+	}
+	joined, err := b.Run(ctx, retry, func(event uiapi.Event) {
+		if event.Task == nil || event.Task.State != "running" {
+			t.Fatalf("duplicate acceptance = %+v", event.Task)
+		}
+		close(release)
+		waitForPreparations(t, runs)
+	})
+	if err != nil || joined.Task == nil || joined.Task.State != "completed" {
+		t.Fatalf("late acceptance overwrote completion: %+v, %v", joined.Task, err)
+	}
+	completed, err := b.Run(ctx, retry, nil)
+	if err != nil || completed.Task == nil || completed.Task.State != "completed" || starts != 1 || completions != 1 {
+		t.Fatalf("completed retry: %+v, %v; starts=%d completions=%d", completed.Task, err, starts, completions)
 	}
 }
 

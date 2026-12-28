@@ -31,6 +31,41 @@ func (m *Model) notifyCompletion() bool {
 	return !m.operationVisible() || m.now-m.operationStarted > time.Second
 }
 
+func (m *Model) showTaskError(taskID, title, detail string) {
+	m.clearTaskError(taskID)
+	id := m.toasts.Show(title, detail, ui.ToastError)
+	if taskID != "" {
+		m.taskErrors[taskID] = id
+	}
+}
+
+func (m *Model) clearTaskError(taskID string) {
+	id, ok := m.taskErrors[taskID]
+	if !ok {
+		return
+	}
+	delete(m.taskErrors, taskID)
+	// The toaster shares an ID for identical titles and descriptions, even
+	// when two different devices happen to have the same name and failure.
+	for _, other := range m.taskErrors {
+		if other == id {
+			return
+		}
+	}
+	m.toasts.Close(id)
+}
+
+func (m *Model) clearRecoveredTaskErrors(tasks []uiapi.Task) {
+	for i := range tasks {
+		if len(m.taskErrors) == 0 {
+			return
+		}
+		if tasks[i].State == "running" || taskComplete(&tasks[i]) {
+			m.clearTaskError(tasks[i].ID)
+		}
+	}
+}
+
 func (m *Model) notifyTask(task uiapi.Task) {
 	if task.State != "completed" && task.State != "complete" && task.State != "failed" {
 		return
@@ -42,11 +77,12 @@ func (m *Model) notifyTask(task uiapi.Task) {
 		if previous.State == task.State {
 			return
 		}
-		kind := ui.ToastSuccess
+		title := task.Name + " · " + m.tr(stateLabel(task.State))
 		if task.State == "failed" {
-			kind = ui.ToastError
+			m.showTaskError(task.ID, title, task.Error)
+		} else {
+			m.toasts.Show(title, task.Error, ui.ToastSuccess)
 		}
-		m.toasts.Show(task.Name+" · "+m.tr(stateLabel(task.State)), task.Error, kind)
 		return
 	}
 }
