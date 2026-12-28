@@ -51,6 +51,22 @@ static void check(uint64_t a, uint64_t b)
                      : "=r"(f) : "r"(a), "r"(b) : "cc");
     errors |= f ^ ((flags(a, b, 0, 0, &ignored) & (1u << 28)) ?
                    flags(a, b, 1, 0, &ignored) : UINT64_C(0x60000000));
+    /* The taken edge must reconstruct CMP/TST's flags; only the fall-through
+     * executes the second full writer. Distinct widths catch stale high bits. */
+    __asm__ volatile("cmp %1, %2; b.lt 1f; adds wzr, %w1, %w2; 1: mrs %0, nzcv"
+                     : "=r"(f) : "r"(a), "r"(b) : "cc");
+    errors |= f ^ ((int64_t)a < (int64_t)b ? flags(a, b, 1, 1, &ignored) :
+                   flags(a, b, 0, 0, &ignored));
+    __asm__ volatile("tst %w1, %w2; b.eq 1f; subs xzr, %1, %2; 1: mrs %0, nzcv"
+                     : "=r"(f) : "r"(a), "r"(b) : "cc");
+    errors |= f ^ ((uint32_t)(a & b) ? flags(a, b, 1, 1, &ignored) :
+                   UINT64_C(0x40000000));
+    /* ZR and +4 give known destinations. Skip a flag clobber and keep the
+     * original predicate over the branch chain until the MRS. */
+    __asm__ volatile("cmp %w1, %w2; cbnz xzr, 2f; tbnz wzr, #5, 2f; "
+                     "b.ne 1f; 1: cbz xzr, 3f; 2: cmp xzr, xzr; 3: mrs %0, nzcv"
+                     : "=r"(f) : "r"(a), "r"(b) : "cc");
+    errors |= f ^ flags(a, b, 0, 1, &ignored);
     /* A constant operation must retain the full-width zero extension. */
     uint64_t r;
     __asm__ volatile("mov %0, #-1; adds %w0, %w0, #1; mrs %1, nzcv"
