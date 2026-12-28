@@ -17,6 +17,18 @@ import (
 // not publisher authentication; this path never publishes a verified CAS object.
 // The caller restricts the source and redirects to its trusted firmware origin.
 func (c *Cache) DownloadSource(ctx context.Context, source, destination string, update func(Progress)) (Result, error) {
+	return c.DownloadSourceChecked(ctx, source, destination, 0, "", update)
+}
+
+// DownloadSourceChecked validates the advertised length and any digest before
+// publishing a resumable download. Zero/empty means the origin did not supply it.
+func (c *Cache) DownloadSourceChecked(ctx context.Context, source, destination string, size int64, digest string, update func(Progress)) (Result, error) {
+	if size < 0 || size > maxArtifactBytes {
+		return Result{}, errors.New("镜像大小超出允许范围")
+	}
+	matches := func(n int64, hash string) bool {
+		return (size == 0 || size == n) && (digest == "" || strings.EqualFold(digest, hash))
+	}
 	if err := validateURL(source); err != nil {
 		return Result{}, err
 	}
@@ -65,7 +77,7 @@ func (c *Cache) DownloadSource(ctx context.Context, source, destination string, 
 		if err != nil {
 			return Result{}, err
 		}
-		if n != meta.Total || hash != meta.ObservedSHA256 {
+		if n != meta.Total || hash != meta.ObservedSHA256 || !matches(n, hash) {
 			return Result{}, errors.New("已下载固件与保存的摘要不符，保留现场供检查")
 		}
 		notify("complete", n, n, 0)
@@ -92,7 +104,7 @@ func (c *Cache) DownloadSource(ctx context.Context, source, destination string, 
 	if initial > 0 && (meta.ETag == "" || strings.HasPrefix(meta.ETag, "W/")) && meta.LastModified == "" {
 		meta.Invalid = true
 	}
-	artifact := Artifact{ID: disk.name, URLs: []string{source}}
+	artifact := Artifact{ID: disk.name, URLs: []string{source}, Size: size}
 	if err = c.transfer(ctx, f, disk, artifact, source, time.Time{}, &meta, &initial, notify); err != nil {
 		return Result{}, err
 	}
@@ -102,6 +114,10 @@ func (c *Cache) DownloadSource(ctx context.Context, source, destination string, 
 	}
 	if n == 0 {
 		return Result{}, errors.New("下载源返回空文件")
+	}
+	if !matches(n, hash) {
+		meta.Invalid = true
+		return Result{}, errors.Join(errors.New("镜像长度或 SHA-256 与源信息不符，未发布文件"), disk.writeMetadata(meta))
 	}
 	meta.ObservedSHA256, meta.Total = hash, n
 	if err = disk.writeMetadata(meta); err != nil {

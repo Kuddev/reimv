@@ -132,6 +132,15 @@ macOS 使用 [vphone-cli](https://github.com/Lakr233/vphone-cli) 准备研究模
 
 ### 下载与缓存
 
+在「新建设备 → 配置 → 系统版本」选择「仅下载镜像」，可直接从 Apple 下载 iPhone 16 的 iOS 26.x 和 27.0、27.0.1、27.2 正式版 IPSW。可更改保存位置，默认在数据目录的 `IPSW` 子目录。暂停后选择同一版本与目录即可续传。网络代理在「设置 → 网络」中配置。**下载镜像不会创建设备，也不代表 Apple 仍在签名或该版本可以启动。** Windows 原生自动安装仍限 iOS 26.6.2（23G90）。
+
+```powershell
+.\reimvctl.exe ios images
+.\reimvctl.exe ios download --version 27.2 --directory D:\IPSW
+```
+
+每个新版本的更新日志在引导完成后显示一次，可在「设置 → 关于 → 更新日志」重新打开。请同时更新后台服务，避免旧版服务不识别新操作。
+
 ```sh
 reimv recipe list
 reimv runtime fetch --proxy http://127.0.0.1:7890 ios-vphone-macos

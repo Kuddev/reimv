@@ -17,7 +17,7 @@ type statsSession struct {
 }
 
 func (s *statsSession) OpenDisplay(_ context.Context, r uiapi.DisplayRequest) (uiapi.DisplaySession, error) {
-	if r != (uiapi.DisplayRequest{ID: "test-vm", Scale: 1}) {
+	if r != (uiapi.DisplayRequest{ID: "test-vm", Scale: 1, PackedBGRA: true}) {
 		return nil, errors.New("must use the device refresh rate and full scale")
 	}
 	return s, nil

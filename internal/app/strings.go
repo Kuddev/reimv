@@ -14,6 +14,7 @@ func (m *Model) tr(s string) string {
 const appleDistributionNotice = "ReimV 与 Apple 无隶属关系，不托管或分发 Apple 专有源码、系统镜像或固件。固件由本机直接从 Apple 下载。请遵守适用许可和硬件限制。"
 
 var english = map[string]string{
+	"操作未完成":                 "Operation did not finish",
 	"免责声明":                  "Disclaimer",
 	appleDistributionNotice: "ReimV is independent of Apple. It does not host or distribute Apple proprietary source code, OS images or firmware. Your computer downloads firmware directly from Apple. Follow applicable licenses and hardware restrictions.",
 	"启动失败":                  "Startup failed",
@@ -494,8 +495,18 @@ var english = map[string]string{
 	"从 Apple 下载 IPSW": "Download IPSW from Apple",
 	"复制下载链接":          "Copy download link",
 	"返回自动安装":          "Back to automatic setup",
-	"iPhone 16 可自动安装 iOS 26.6.2。其他版本可在系统版本中选择并下载镜像。":              "Automatic setup supports iOS 26.6.2 on iPhone 16. Select another version to download its image.",
-	"此版本暂不支持自动安装。下载只会在浏览器中打开 Apple 原版镜像，不会创建设备。镜像是否可用由 Apple 决定。": "Automatic setup is unavailable for this version. The download opens an original Apple image in your browser without creating a device. Availability depends on Apple.",
+	"iPhone 16 可自动安装 iOS 26.6.2。其他版本可在系统版本中选择并下载镜像。":    "Automatic setup supports iOS 26.6.2 on iPhone 16. Select another version to download its image.",
+	"直接从 Apple 下载原版 IPSW，暂不支持自动安装。关闭窗口会暂停下载，选回同一目录可继续。": "Download the original IPSW from Apple. Automatic setup is unavailable. Closing this dialog pauses the download. Choose the same folder to resume.",
+	"镜像已保存": "Image saved",
+	"暂停下载":  "Pause download",
+	"更新日志":  "Release notes",
+	"知道了":   "Got it",
+	"画面与滑动": "Display and swiping",
+	"滑动时优先显示最新画面。隐藏设备窗口后暂停画面传输，减少内存占用。": "Swipes prioritize the latest frame. Hidden device windows pause streaming to save memory.",
+	"iOS 27 镜像": "iOS 27 images",
+	"在新建向导中直接下载 27.0、27.0.1 和 27.2，支持暂停和续传。自动安装仍限 iOS 26.6.2。": "Download 27.0, 27.0.1 or 27.2 in the device wizard. Pause and resume as needed. Automatic setup still requires iOS 26.6.2.",
+	"安装与恢复": "Setup and recovery",
+	"固件分片中断后自动重试，重复点击不会启动多个任务。修复了读取密封系统卷时的安装错误。": "Interrupted firmware transfers retry automatically. Repeated clicks no longer start duplicate tasks. Fixed a setup error when reading sealed system volumes.",
 	"重新读取":     "Reload",
 	"系统版本":     "System version",
 	"自定义…":     "Customize…",

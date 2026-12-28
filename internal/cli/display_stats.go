@@ -82,7 +82,7 @@ func sampleDisplay(ctx context.Context, backend uiapi.DisplayBackend, id string,
 	defer cancel()
 	start := time.Now()
 	stopOpen := time.AfterFunc(startup, cancel)
-	session, err := backend.OpenDisplay(ctx, uiapi.DisplayRequest{ID: id, Scale: 1})
+	session, err := backend.OpenDisplay(ctx, uiapi.DisplayRequest{ID: id, Scale: 1, PackedBGRA: true})
 	stopOpen.Stop()
 	if err != nil {
 		return stats, err

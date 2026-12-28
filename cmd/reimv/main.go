@@ -14,6 +14,7 @@ import (
 	desktop "github.com/Kuddev/reimv/internal/app"
 	"github.com/Kuddev/reimv/internal/brand"
 	"github.com/Kuddev/reimv/internal/cli"
+	"github.com/Kuddev/reimv/internal/vm"
 )
 
 func main() {
@@ -41,6 +42,9 @@ func main() {
 	backend := apiv1.NewClient("")
 	defer backend.Close()
 	m := desktop.New(backend)
+	if root, err := vm.DefaultRoot(); err == nil {
+		m.EnableReleaseNotes(root)
+	}
 	defer m.Close()
 	var canvas gfx.Canvas
 	config := m.Config()

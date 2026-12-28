@@ -50,6 +50,8 @@ func route(action string) (policy, bool) {
 		return policy{"Tasks", "operate", true}, true
 	case "task.attach-install":
 		return policy{"Tasks", "install", true}, true
+	case "ios.download":
+		return policy{"Engines", "admin", true}, true
 	case "runtime", "runtime.fetch":
 		return policy{"Engines", "install", true}, true
 	case "recipe.list", "catalog", "notices", "update.check":

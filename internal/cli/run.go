@@ -50,6 +50,7 @@ const Help = `ReimV v0.1 开发预览
   reimv ipa prepare --output NEW.ipa [--signer RCODESIGN] [--strip-incompatible] [--strip-watch] [--require-bundle ID] [--ios-version V] [--capability NAME=true|false] FILE.ipa
   reimv ios fetch-cryptex --version 26.6.2 --directory DIR
   reimv ios images
+  reimv ios download --version 27.2 [--directory DIR] [--data-dir DIR]
   reimv ios capture-originals --vm DIR --apfs-helper EXE --directory DIR
   reimv ios stage-graphics --image APFS --resources ZIP --apfs-helper EXE --directory DIR [--signer EXE] [--payload BASE.json]
   reimv ios stage-agent --resources ZIP --originals DIR --output NEW.json [--payload BASE.json] [--apfs-helper EXE]
@@ -136,6 +137,39 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return errors.New("未知命令；运行 reimv help 查看用法")
 	}
 	command := args[1]
+	if command == "download" {
+		flags := flag.NewFlagSet("ios download", flag.ContinueOnError)
+		flags.SetOutput(errOut)
+		version := flags.String("version", "", "iOS 正式版，例如 27.2")
+		dir := flags.String("directory", "", "IPSW 保存目录，默认为数据目录下的 IPSW")
+		root := flags.String("data-dir", "", "资料库与 daemon 数据目录")
+		if err := flags.Parse(args[2:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return err
+		}
+		if *version == "" || flags.NArg() != 0 {
+			return errors.New("用法：reimv ios download --version 27.2 [--directory DIR]")
+		}
+		if *dir != "" {
+			abs, err := filepath.Abs(*dir)
+			if err != nil {
+				return err
+			}
+			*dir = abs
+		}
+		images, err := catalog.RestoreImages()
+		if err != nil {
+			return err
+		}
+		for _, img := range images {
+			if img.Version == *version {
+				return apiRun(ctx, *root, uiapi.Request{Action: "ios.download", System: "ios", ID: img.Build, Version: img.Version, Directory: *dir}, out, errOut)
+			}
+		}
+		return errors.New("未知的 iOS 版本，请用 reimv ios images 查看目录")
+	}
 	if command == "images" {
 		if len(args) != 2 {
 			return errors.New("用法：reimv ios images")

@@ -83,10 +83,11 @@ func (m *Model) view(c ui.C) {
 	m.engineDrawer(c)
 	m.doctorDrawer(c)
 	m.licenseDialog(c)
+	m.releaseNotesDialog(c)
 	m.forceStopDialog(c)
 	m.exitDialog(c)
 	ui.Toasts(c, &m.toasts)
-	if m.page != "device" && !m.exit.open {
+	if m.page != "device" && !m.exit.open && !m.releaseNotes.open {
 		if ui.Shortcut(c, ui.Primary, "n") {
 			c.After(func() { m.openWizard("") })
 		}

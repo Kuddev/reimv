@@ -358,7 +358,7 @@ func (m *Model) settingsAbout(c ui.C) {
 			ui.Slot(c).Size(design.Icon64, design.Icon64).Draw(drawReimVMark)
 			ui.Column(c).Fluid().Gap(design.S4).Children(func() {
 				ui.Text(c, "ReimV").FontSize(design.DetailTitleSize).Bold()
-				ui.Text(c, "v0.1.7").FontSize(design.FontSmall).Color(m.palette.Secondary).Mono()
+				ui.Text(c, "v"+ReleaseVersion).FontSize(design.FontSmall).Color(m.palette.Secondary).Mono()
 			})
 			if !compact && ui.Button(c, m.tr("检查更新")).Outline().Icon(lucide.ExternalLink).Clicked() {
 				c.After(func() { m.openURL(projectReleasesURL) })
@@ -380,6 +380,8 @@ func (m *Model) settingsAbout(c ui.C) {
 				c.After(action)
 			}
 		}
+		link("更新日志", lucide.FileText, lucide.ChevronRight, func() { m.releaseNotes.open = true })
+		ui.Divider(c)
 		link("常见问题", lucide.CircleQuestionMark, lucide.ChevronRight, func() { m.navigate("help") })
 		ui.Divider(c)
 		link("查看许可", lucide.FileText, lucide.ChevronRight, func() { m.run(uiapi.Request{Action: "notices"}) })

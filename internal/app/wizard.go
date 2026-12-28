@@ -24,6 +24,7 @@ func (m *Model) openWizard(system string) {
 	}
 	m.stopVersionSizes()
 	m.stopWizardSpace()
+	m.pauseImageDownload()
 	m.form = wizard{Open: true, System: system, Preset: "均衡", DisplayScale: 1}
 	m.wizardPaintStep = -1
 	for _, e := range m.tileEntrances {
@@ -95,7 +96,7 @@ func (m *Model) newDevice(c ui.C) {
 			c.After(m.closeWizard)
 		}
 		ui.Spacer(c)
-		if m.form.Step > 0 && ui.Button(c, m.tr("上一步")).Outline().Disabled(m.busy).Clicked() {
+		if m.form.Step > 0 && ui.Button(c, m.tr("上一步")).Outline().Disabled(m.busy || m.form.image.op != 0).Clicked() {
 			c.After(func() {
 				m.stopWizardSpace()
 				m.form.Step--
@@ -103,9 +104,7 @@ func (m *Model) newDevice(c ui.C) {
 			})
 		}
 		if img := m.form.restoreImage(m.form.Version); m.form.Step == 1 && img != nil {
-			if ui.Button(c, m.tr("从 Apple 下载 IPSW")).Icon(lucide.ExternalLink).Solid().Clicked() {
-				c.After(func() { m.openURL(img.URL) })
-			}
+			m.imageAction(c, *img)
 		} else if m.form.Step < 2 {
 			if ui.Button(c, m.tr("下一步")).Solid().Disabled(!m.canAdvance() || m.busy).Clicked() {
 				c.After(func() {
@@ -139,6 +138,7 @@ func (m *Model) newDevice(c ui.C) {
 }
 
 func (m *Model) closeWizard() {
+	m.pauseImageDownload()
 	m.stopVersionSizes()
 	m.stopWizardSpace()
 	m.form.Open = false
@@ -273,7 +273,8 @@ func (m *Model) versionPicker(c ui.C) {
 						}
 					}
 					return id
-				}).FillWidth().Height(design.PathHeight).Label(m.tr("系统版本")).Changed() {
+				}).FillWidth().Height(design.PathHeight).Label(m.tr("系统版本")).Disabled(m.form.image.op != 0).Changed() {
+					m.form.image = imageTransfer{dir: m.form.image.dir}
 					for _, v := range m.form.Versions {
 						if v.ID == m.form.Version {
 							m.form.Model = v.Model
@@ -340,8 +341,8 @@ func (w *wizard) restoreImage(id string) *uiapi.RestoreImage {
 func (m *Model) imageDetails(c ui.C, img uiapi.RestoreImage) {
 	ui.Divider(c)
 	ui.Text(c, "iPhone 16 · iOS "+img.Version+" ("+img.Build+")").FontSize(design.FontBody).Bold()
-	ui.Wrap(c, m.tr("此版本暂不支持自动安装。下载只会在浏览器中打开 Apple 原版镜像，不会创建设备。镜像是否可用由 Apple 决定。")).FillWidth().FontSize(design.FontSmall).Color(m.palette.Secondary)
-	ui.Text(c, filepath.Base(img.URL)).FontSize(design.FontCaption).Color(m.palette.Secondary).Ellipsis()
+	ui.Wrap(c, m.tr("直接从 Apple 下载原版 IPSW，暂不支持自动安装。关闭窗口会暂停下载，选回同一目录可继续。")).FillWidth().FontSize(design.FontSmall).Color(m.palette.Secondary)
+	m.imageDestination(c, img)
 	ui.Flow(c).Gap(design.S12).Children(func() {
 		if ui.Button(c, m.tr("复制下载链接")).Outline().Small().Clicked() {
 			c.After(func() {
@@ -352,7 +353,7 @@ func (m *Model) imageDetails(c ui.C, img uiapi.RestoreImage) {
 				}
 			})
 		}
-		if len(m.form.Versions) > 0 && ui.Button(c, m.tr("返回自动安装")).Link().Small().Clicked() {
+		if len(m.form.Versions) > 0 && ui.Button(c, m.tr("返回自动安装")).Link().Small().Disabled(m.form.image.op != 0).Clicked() {
 			c.After(func() {
 				v := m.form.Versions[0]
 				m.form.Version, m.form.Model = v.ID, v.Model

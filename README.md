@@ -132,6 +132,15 @@ On macOS, prepare research mode and a bundle with [vphone-cli](https://github.co
 
 ### Downloads and Cache
 
+In the new device wizard, select an **Image only** version to save a stock iPhone 16 IPSW from Apple (iOS 26.x, 27.0, 27.0.1 or 27.2). Browse for a folder or use `IPSW` under your data directory. Select the same version and destination to resume. Configure proxies in Settings → Network. Downloading does not create a VM or imply signing or boot support. Windows automatic setup still requires iOS 26.6.2 (23G90).
+
+```powershell
+.\reimvctl.exe ios images
+.\reimvctl.exe ios download --version 27.2 --directory D:\IPSW
+```
+
+Release notes appear once per version after onboarding and can be reopened from Settings → About. Update the daemon along with the launcher to use the new commands.
+
 ```sh
 reimv recipe list
 reimv runtime fetch --proxy http://127.0.0.1:7890 ios-vphone-macos

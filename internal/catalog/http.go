@@ -100,6 +100,11 @@ func validImageHeaders(h http.Header) bool {
 	return false
 }
 
+// ImageMetadata probes one Apple restore image, without requiring a cloudOS pairing.
+func (c *Client) ImageMetadata(ctx context.Context, address string) Image {
+	return c.head(ctx, address)
+}
+
 func (c *Client) head(ctx context.Context, address string) Image {
 	image := Image{URL: address, Bytes: -1, Checksum: ChecksumMissing}
 	response, err := c.metadataRequest(ctx, http.MethodHead, address)

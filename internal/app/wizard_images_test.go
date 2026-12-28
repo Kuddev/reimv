@@ -1,12 +1,69 @@
 package app
 
 import (
+	"github.com/Kuddev/mujica-ui/gfx"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Kuddev/reimv/internal/design"
 	"github.com/Kuddev/reimv/internal/uiapi"
 )
+
+func TestReleaseNotesOncePerVersionAndLanguage(t *testing.T) {
+	for _, lang := range []string{"zh-CN", "en"} {
+		t.Run(lang, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "release-notes"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "release-notes", "v0.1.7.seen"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			m := configured(0)
+			m.settings.Language = lang
+			m.EnableReleaseNotes(root)
+			d := driver(t, m, design.MinWidth, design.MinHeight)
+			creationSettle(t, d)
+			if !m.releaseNotes.open {
+				t.Fatal("new release not shown")
+			}
+			if lang == "en" {
+				creationRequireText(t, d, "Display and swiping")
+				if err := d.Key(gfx.KeyEscape, 0); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				creationRequireText(t, d, "画面与滑动")
+				click(t, d, "知道了")
+			}
+			creationSettle(t, d)
+			if m.releaseNotes.open {
+				t.Fatal("dismiss failed")
+			}
+			if _, err := os.Stat(m.releaseNotes.marker); err != nil {
+				t.Fatal(err)
+			}
+			m.EnableReleaseNotes(root)
+			if m.releaseNotes.pending || m.releaseNotes.open {
+				t.Fatal("same release rearmed")
+			}
+			m = configured(0)
+			m.settings.Language = lang
+			m.EnableReleaseNotes(root)
+			m.page = "settings"
+			m.settingsSection = "关于"
+			d = driver(t, m, design.MinWidth, design.MinHeight)
+			creationSettle(t, d)
+			click(t, d, m.tr("更新日志"))
+			creationSettle(t, d)
+			if !m.releaseNotes.open {
+				t.Fatal("manual reopen failed")
+			}
+		})
+	}
+}
 
 func TestWizardStockImageSelection(t *testing.T) {
 	for _, width := range []int{design.MinWidth, 1280} {
@@ -43,6 +100,31 @@ func TestWizardStockImageSelection(t *testing.T) {
 		if url := d.Clipboard(); !strings.HasPrefix(url, "https://updates.cdn-apple.com/") || !strings.HasSuffix(url, "/iPhone17,3_27.0.1_24A446_Restore.ipsw") {
 			t.Fatal(url)
 		}
+		click(t, d, "从 Apple 下载 IPSW")
+		first := backend.expect(t, "ios.download")
+		if first.ID != "24A446" || first.Version != "27.0.1" || first.Path != "" || first.Directory != "" {
+			t.Fatal(first.ID, first.Version)
+		}
+		creationSettle(t, d)
+		m.imageProgress(m.form.image.op, uiapi.Event{Stage: "下载中", Bytes: 500, Total: 1000})
+		creationSettle(t, d)
+		click(t, d, "暂停下载")
+		creationWait(t, d, func() bool { return m.form.image.op == 0 })
+		if first.ctx.Err() == nil || m.form.image.stage != "下载已暂停" {
+			t.Fatal("pause failed")
+		}
+		creationSettle(t, d)
+		click(t, d, "继续下载")
+		second := backend.expect(t, "ios.download")
+		if first.ID != second.ID || first.Directory != second.Directory {
+			t.Fatal("resume did not reuse the same image")
+		}
+		second.events <- uiapi.Event{Stage: "镜像已保存", Detail: "test.ipsw", Bytes: 1000, Total: 1000}
+		creationWait(t, d, func() bool { return m.form.image.op == 0 })
+		if m.form.image.path != "test.ipsw" || m.canAdvance() {
+			t.Fatal(m.form.image)
+		}
+		creationSettle(t, d)
 		click(t, d, "返回自动安装")
 		creationSettle(t, d)
 		if !m.canAdvance() || m.form.Version != good || len(backend) != 0 {

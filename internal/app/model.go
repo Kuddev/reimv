@@ -41,6 +41,7 @@ type wizard struct {
 	DiskText                     string
 	Versions                     []uiapi.Version
 	images                       []uiapi.RestoreImage
+	image                        imageTransfer
 	CPU, Memory, Disk            ui.SliderState
 	DisplayScale                 int
 	Accepted                     bool
@@ -135,6 +136,7 @@ type Model struct {
 	operation                                               uint64
 	cancelTask                                              context.CancelFunc
 	bgOps                                                   map[uint64]*bgOperation
+	releaseNotes                                            releaseNotesState
 	licenseOpen                                             bool
 	licenseTitle, licenseBody                               string
 	logErrorsOnly                                           bool
@@ -499,6 +501,13 @@ func (m *Model) accept(msg message) {
 				delete(m.bgOps, msg.operation)
 				m.finishWizardSpace(msg.operation, e)
 			}
+			return
+		}
+		if op.action == "ios.download" {
+			if e.Finished {
+				delete(m.bgOps, msg.operation)
+			}
+			m.imageProgress(msg.operation, e)
 			return
 		}
 		if op.action == "catalog" {

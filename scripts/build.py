@@ -12,7 +12,7 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.7"
+VERSION = "0.1.8-preview.3"
 
 
 def run(argv, env=None):
@@ -38,7 +38,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     ext = ".exe" if osname == "windows" else ""
     gui = output / ("reimv" + ext)
-    flags = "-s -w" + (" -H=windowsgui" if osname == "windows" else "")
+    flags = f"-s -w -X github.com/Kuddev/reimv/internal/app.ReleaseVersion={VERSION}" + (" -H=windowsgui" if osname == "windows" else "")
     run([go, "build", "-mod=vendor", "-trimpath", "-ldflags=" + flags,
          "-o", str(gui), "./cmd/reimv"], env)
     if osname == "windows":
