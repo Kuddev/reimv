@@ -271,7 +271,7 @@ func (b *Backend) Run(ctx context.Context, request uiapi.Request, emit func(uiap
 		request.ID = strings.TrimPrefix(request.ID, "runtime:")
 		event, err = b.download(ctx, request, emit)
 	case "catalog":
-		versions, listErr := catalog.Bundled(request.System, runtime.GOOS, runtime.GOARCH)
+		versions, listErr := catalog.Installable(request.System, runtime.GOOS, runtime.GOARCH)
 		if listErr == nil && request.ID == "refresh" {
 			_, cacheDir, _, _ := b.config()
 			cache, proxyErr := b.downloadCache(cacheDir, "")

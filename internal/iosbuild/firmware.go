@@ -184,7 +184,11 @@ func (w *firmwareOutput) flush() {
 	if len(w.line) > 0 {
 		line := strings.TrimSuffix(string(w.line), "\r")
 		if text := strings.TrimSpace(line); text != "" {
-			w.last = fmt.Sprintf("%.512s", text)
+			// Swift ArgumentParser prints usage after the actual diagnostic.
+			// Keep the error visible even without a progress listener.
+			if w.last == "" || !(strings.HasPrefix(text, "Usage:") || (strings.HasPrefix(text, "See '") && strings.Contains(text, "--help"))) {
+				w.last = fmt.Sprintf("%.512s", text)
+			}
 		}
 		if w.emit != nil {
 			w.emit(FirmwareProgress{Log: line})

@@ -187,7 +187,7 @@ func TestWizardCatalogIsOfflineAndMetadataRefreshUsesConfiguredProxy(t *testing.
 	}
 	b := New(control.Options{}, t.TempDir(), "invalid-proxy")
 	first, err := b.Run(context.Background(), uiapi.Request{Action: "catalog", System: "ios"}, nil)
-	if err != nil || len(first.Versions) != 2 {
+	if err != nil || len(first.Versions) != 1 || first.Versions[0].ID != "ios-iphone17-3-23g90-cloud-23e5207q" {
 		t.Fatal("offline catalog used the network", first, err)
 	}
 	var requests atomic.Int32
@@ -201,7 +201,7 @@ func TestWizardCatalogIsOfflineAndMetadataRefreshUsesConfiguredProxy(t *testing.
 	defer proxy.Close()
 	b.Proxy = proxy.URL
 	refreshed, err := b.Run(context.Background(), uiapi.Request{Action: "catalog", ID: "refresh", System: "ios"}, nil)
-	if err != nil || len(refreshed.Versions) != 2 || requests.Load() != 3 || refreshed.Detail == "" {
+	if err != nil || len(refreshed.Versions) != 1 || requests.Load() != 2 || refreshed.Detail == "" {
 		t.Fatal(refreshed, err, requests.Load())
 	}
 }

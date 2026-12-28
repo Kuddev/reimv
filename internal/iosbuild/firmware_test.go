@@ -31,6 +31,16 @@ func firmwareOptions(t *testing.T) FirmwareOptions {
 	return FirmwareOptions{Helper: helper, VMDirectory: vm, RecordsPath: filepath.Join(root, "patch records.json")}
 }
 
+func TestFirmwareDiagnosticSurvivesUsageFooter(t *testing.T) {
+	var output firmwareOutput
+	const reason = "Error: Unsupported iPhone/cloudOS build pairing"
+	_, err := output.Write([]byte(reason + "\r\nUsage: sinapis-firmware <subcommand>\n  See 'sinapis-firmware --help' for more information."))
+	output.flush()
+	if err != nil || output.last != reason {
+		t.Fatal(output.last, err)
+	}
+}
+
 func TestFirmwareCommandUsesPreparedTree(t *testing.T) {
 	o := firmwareOptions(t)
 	cmd, err := FirmwareCommand(context.Background(), o)

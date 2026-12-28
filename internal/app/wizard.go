@@ -44,6 +44,7 @@ func (m *Model) openWizard(system string) {
 func (m *Model) chooseSystem(system string) {
 	m.form.System = system
 	m.form.Versions = nil
+	m.form.images = nil
 	m.form.Version = ""
 	m.form.Model = ""
 	if system == "ios" {
@@ -80,7 +81,11 @@ func (m *Model) newDevice(c ui.C) {
 				m.systemGallery(c)
 			case 1:
 				m.versionPicker(c)
-				m.resourcePicker(c)
+				if img := m.form.restoreImage(m.form.Version); img != nil {
+					m.imageDetails(c, *img)
+				} else {
+					m.resourcePicker(c)
+				}
 			case 2:
 				m.confirmProvision(c)
 			}
@@ -97,7 +102,11 @@ func (m *Model) newDevice(c ui.C) {
 				m.form.Accepted = false
 			})
 		}
-		if m.form.Step < 2 {
+		if img := m.form.restoreImage(m.form.Version); m.form.Step == 1 && img != nil {
+			if ui.Button(c, m.tr("从 Apple 下载 IPSW")).Icon(lucide.ExternalLink).Solid().Clicked() {
+				c.After(func() { m.openURL(img.URL) })
+			}
+		} else if m.form.Step < 2 {
 			if ui.Button(c, m.tr("下一步")).Solid().Disabled(!m.canAdvance() || m.busy).Clicked() {
 				c.After(func() {
 					m.form.Step++
@@ -174,7 +183,7 @@ func (m *Model) canAdvance() bool {
 	if m.form.Step == 0 {
 		return releasedSystem(m.form.System)
 	}
-	return m.form.Version != "" && m.form.CPU.Value >= 1 && m.form.Memory.Value >= 1 && m.validDisk() && (m.form.System != "ios" || m.form.DisplayScale >= 1 && m.form.DisplayScale <= 3)
+	return m.form.Version != "" && !strings.HasPrefix(m.form.Version, "ipsw:") && m.form.CPU.Value >= 1 && m.form.Memory.Value >= 1 && m.validDisk() && (m.form.System != "ios" || m.form.DisplayScale >= 1 && m.form.DisplayScale <= 3)
 }
 
 func (m *Model) validDisk() bool {
@@ -244,11 +253,17 @@ func (m *Model) versionPicker(c ui.C) {
 					m.callCatalog(c)
 				}
 			} else {
-				choices := make([]string, 0, len(m.form.Versions))
+				choices := make([]string, 0, len(m.form.Versions)+len(m.form.images))
 				for _, v := range m.form.Versions {
 					choices = append(choices, v.ID)
 				}
+				for _, img := range m.form.images {
+					choices = append(choices, "ipsw:"+img.Build)
+				}
 				if ui.Select(c, &m.form.Version, choices, func(id string) string {
+					if img := m.form.restoreImage(id); img != nil {
+						return "iOS " + img.Version + " · " + m.tr("仅下载镜像")
+					}
 					for _, v := range m.form.Versions {
 						if v.ID == id {
 							if v.Bytes <= 0 {
@@ -268,6 +283,9 @@ func (m *Model) versionPicker(c ui.C) {
 			}
 		})
 	})
+	if m.form.restoreImage(m.form.Version) != nil {
+		return
+	}
 	if m.form.System == "ios" {
 		m.fieldLabel(c, "机型")
 		models := make([]string, 0, len(m.form.Versions))
@@ -281,7 +299,7 @@ func (m *Model) versionPicker(c ui.C) {
 		}
 		if len(models) > 0 {
 			ui.Select(c, &m.form.Model, models, modelName).FillWidth().Label(m.tr("机型"))
-			ui.Wrap(c, m.tr("当前原生准备支持 iPhone 16；这里只列出已核验的机型和系统组合。")).FillWidth().FontSize(design.FontCaption).Color(m.palette.Tertiary)
+			ui.Wrap(c, m.tr("iPhone 16 可自动安装 iOS 26.6.2。其他版本可在系统版本中选择并下载镜像。")).FillWidth().FontSize(design.FontCaption).Color(m.palette.Tertiary)
 		} else if m.busy {
 			ui.Text(c, m.tr("正在读取机型")).FontSize(design.FontSmall).Color(m.palette.Tertiary)
 		}
@@ -307,6 +325,42 @@ func (m *Model) versionPicker(c ui.C) {
 		ui.Wrap(c, m.detail).FillWidth().FontSize(design.FontCaption).Color(m.palette.Tertiary)
 	}
 }
+func (w *wizard) restoreImage(id string) *uiapi.RestoreImage {
+	build, ok := strings.CutPrefix(id, "ipsw:")
+	if ok {
+		for i := range w.images {
+			if w.images[i].Build == build {
+				return &w.images[i]
+			}
+		}
+	}
+	return nil
+}
+
+func (m *Model) imageDetails(c ui.C, img uiapi.RestoreImage) {
+	ui.Divider(c)
+	ui.Text(c, "iPhone 16 · iOS "+img.Version+" ("+img.Build+")").FontSize(design.FontBody).Bold()
+	ui.Wrap(c, m.tr("此版本暂不支持自动安装。下载只会在浏览器中打开 Apple 原版镜像，不会创建设备。镜像是否可用由 Apple 决定。")).FillWidth().FontSize(design.FontSmall).Color(m.palette.Secondary)
+	ui.Text(c, filepath.Base(img.URL)).FontSize(design.FontCaption).Color(m.palette.Secondary).Ellipsis()
+	ui.Flow(c).Gap(design.S12).Children(func() {
+		if ui.Button(c, m.tr("复制下载链接")).Outline().Small().Clicked() {
+			c.After(func() {
+				if err := native.SetClipboardText(img.URL); err != nil {
+					m.toasts.Show(m.tr("复制失败"), err.Error(), ui.ToastError)
+				} else {
+					m.toasts.Show(m.tr("已复制"), "iOS "+img.Version+" · "+img.Build, ui.ToastSuccess)
+				}
+			})
+		}
+		if len(m.form.Versions) > 0 && ui.Button(c, m.tr("返回自动安装")).Link().Small().Clicked() {
+			c.After(func() {
+				v := m.form.Versions[0]
+				m.form.Version, m.form.Model = v.ID, v.Model
+			})
+		}
+	})
+}
+
 func (m *Model) fieldLabel(c ui.C, label string) {
 	ui.Text(c, m.tr(label)).FontSize(design.FontSmall).Weight(gfx.WeightSemibold)
 }

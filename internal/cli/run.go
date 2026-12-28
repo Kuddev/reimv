@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Kuddev/reimv/internal/catalog"
 	"github.com/Kuddev/reimv/internal/guest"
 	"github.com/Kuddev/reimv/internal/ipa"
 	"github.com/Kuddev/reimv/internal/uiapi"
@@ -48,6 +49,7 @@ const Help = `ReimV v0.1 开发预览
   reimv ipa inspect [--plan] [--ios-version VERSION] [--device-family 1|2] [--capability NAME=true|false] FILE.ipa
   reimv ipa prepare --output NEW.ipa [--signer RCODESIGN] [--strip-incompatible] [--strip-watch] [--require-bundle ID] [--ios-version V] [--capability NAME=true|false] FILE.ipa
   reimv ios fetch-cryptex --version 26.6.2 --directory DIR
+  reimv ios images
   reimv ios capture-originals --vm DIR --apfs-helper EXE --directory DIR
   reimv ios stage-graphics --image APFS --resources ZIP --apfs-helper EXE --directory DIR [--signer EXE] [--payload BASE.json]
   reimv ios stage-agent --resources ZIP --originals DIR --output NEW.json [--payload BASE.json] [--apfs-helper EXE]
@@ -134,6 +136,16 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return errors.New("未知命令；运行 reimv help 查看用法")
 	}
 	command := args[1]
+	if command == "images" {
+		if len(args) != 2 {
+			return errors.New("用法：reimv ios images")
+		}
+		images, err := catalog.RestoreImages()
+		if err != nil {
+			return err
+		}
+		return encode(out, images)
+	}
 	if command == "verify-artifacts" {
 		return runVerifyArtifacts(ctx, args[2:], out, errOut)
 	}

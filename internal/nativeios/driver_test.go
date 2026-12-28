@@ -540,6 +540,37 @@ func (r firmwareTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return r.base.RoundTrip(copy)
 }
 
+func TestRejectUnsupportedNativePairBeforeDownloadAndOnRetry(t *testing.T) {
+	if runtime.GOARCH != "amd64" || (runtime.GOOS != "windows" && runtime.GOOS != "linux") {
+		t.Skip("native catalog host")
+	}
+	d, _, record, p := fixture(t)
+	record.Request.Path = ""
+	record.Request.Version = "ios-iphone17-3-24a446-cloud-23e5207q"
+	check := func(step string) {
+		t.Helper()
+		err := d.RunStep(t.Context(), record, step, nil)
+		if err == nil || !strings.Contains(err.Error(), "24A446") || !strings.Contains(err.Error(), "26.6.2") {
+			t.Fatalf("%s: got %v", step, err)
+		}
+	}
+	check("engine")
+	work := filepath.Join(d.Root, "preparation", record.Task.ID)
+	pin := filepath.Join(work, "inputs.json")
+	if _, err := os.Stat(pin); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unsupported request created pinned inputs")
+	}
+	p.CatalogID, p.Version = record.Request.Version, "27.0.1"
+	if err := writeJSON(pin, p); err != nil {
+		t.Fatal(err)
+	}
+	check("firmware")
+	check("firmware.build")
+	if _, err := os.Stat(p.IPhone.Path); err != nil {
+		t.Fatal("existing image was not preserved", err)
+	}
+}
+
 func TestWizardSelectionDownloadsBeforeMissingFirmwareTools(t *testing.T) {
 	if (runtime.GOOS != "windows" && runtime.GOOS != "linux") || runtime.GOARCH != "amd64" {
 		t.Skip("native catalog requires a Windows or Linux amd64 host")

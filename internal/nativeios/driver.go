@@ -96,6 +96,21 @@ func (d Driver) RunStep(ctx context.Context, r provision.Record, step string, em
 		if err != nil {
 			return err
 		}
+		// Pre-0.1.8 tasks may already have pinned an upstream-only recipe.
+		// Do not re-download or re-run a helper known to reject the build.
+		// Adopted restore trees and already-built devices do not need it.
+		if inputs.CatalogID != "" && inputs.PreparedRestore == "" {
+			switch step {
+			case "engine", "firmware", "components", "verify", "firmware.build":
+				v, err := catalog.ResolveInstall(r.Request.System, runtime.GOOS, runtime.GOARCH, inputs.Model, inputs.CatalogID)
+				if err != nil {
+					return err
+				}
+				if v.Version != inputs.Version {
+					return errors.New("固定固件配方与任务版本不一致")
+				}
+			}
+		}
 	}
 	var previousTime time.Time
 	var previousBytes int64

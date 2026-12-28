@@ -40,6 +40,7 @@ type wizard struct {
 	Directory                    string
 	DiskText                     string
 	Versions                     []uiapi.Version
+	images                       []uiapi.RestoreImage
 	CPU, Memory, Disk            ui.SliderState
 	DisplayScale                 int
 	Accepted                     bool
@@ -588,9 +589,13 @@ func (m *Model) accept(msg message) {
 		}
 	}
 	if e.Versions != nil && m.form.Open && m.lastRequest.Action == "catalog" && m.lastRequest.System == m.form.System {
-		m.form.Versions = append([]uiapi.Version(nil), e.Versions...)
-		if len(e.Versions) > 0 && m.form.Version == "" {
-			selected := e.Versions[0]
+		if m.form.System == "ios" {
+			m.form.Versions, m.form.images = uiapi.WizardFirmware(e.Versions)
+		} else {
+			m.form.Versions = append([]uiapi.Version(nil), e.Versions...)
+		}
+		if len(m.form.Versions) > 0 && m.form.Version == "" {
+			selected := m.form.Versions[0]
 			m.form.Version, m.form.Model = selected.ID, selected.Model
 			m.form.Name = m.uniqueName(modelName(selected.Model))
 			if m.form.Name == "" {

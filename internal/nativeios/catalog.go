@@ -17,7 +17,7 @@ import (
 // catalogInputs bridges the public wizard selection to the native task. Only
 // the shipped, pinned pairing can supply automatic firmware download addresses.
 func (d Driver) catalogInputs(r provision.Record) (Inputs, error) {
-	v, err := catalog.Resolve(r.Request.System, runtime.GOOS, runtime.GOARCH, r.Request.Model, r.Request.Version)
+	v, err := catalog.ResolveInstall(r.Request.System, runtime.GOOS, runtime.GOARCH, r.Request.Model, r.Request.Version)
 	if err != nil {
 		return Inputs{}, err
 	}

@@ -17,7 +17,7 @@ func checkWizardSpace(root string, request uiapi.Request) error {
 	if root == "" || request.Path != "" {
 		return ErrUnsupported
 	}
-	version, err := catalog.Resolve(request.System, runtime.GOOS, runtime.GOARCH, request.Model, request.Version)
+	version, err := catalog.ResolveInstall(request.System, runtime.GOOS, runtime.GOARCH, request.Model, request.Version)
 	if err != nil {
 		return err
 	}
