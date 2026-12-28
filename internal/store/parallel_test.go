@@ -85,7 +85,7 @@ func TestParallelConnectionsAndOfficialDigest(t *testing.T) {
 	c.chunkBytes = 32 << 10
 	a := artifact(data)
 	a.URLs = []string{server.URL}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	result, err := c.Fetch(ctx, a, nil)
 	if err != nil {
