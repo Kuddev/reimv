@@ -26,6 +26,31 @@ and hashes in `../windows-graphics.json`. Changing the patches alone does not
 update that binary. Verify both archives before advancing the pin. Retain
 upstream licensing and keep guest images, firmware and GPU captures out of Git.
 
+## Reusable Vulkan readback
+
+Patch `0011` in the metal2vulkan series lends a completed host-visible staging
+buffer to the next image read on the same device. It is removed from the slot
+while in use. Only a successful wait and copy can put it back; concurrent reads
+use distinct leases. Neither the GPU wait nor the CPU consumer holds the slot
+lock. The slot retains at most one buffer of up to 32 MiB, not one per target.
+This removes repeated buffer creation and binding, not the GPU transfer or the
+copy into the destination. The Apple-PV C ABI and the released DLL pin do not
+change.
+
+To check pixels on a Vulkan host, after preparing `WORK`, run from the repo
+root (same Cargo toolchain and target as the renderer):
+
+```sh
+examples=WORK/reims-vgpu/crates/reims-vgpu-vulkan/examples
+mkdir -p "$examples"
+cp scripts/ios-engine/renderer/test-readback.rs "$examples/reimv_readback.rs"
+(cd WORK/reims-vgpu && cargo +nightly-2026-11-03 run --release -p reims-vgpu-vulkan --example reimv_readback)
+```
+
+Use a development tree, not a source-packaging tree. The probe checks BGRA
+pixels and padding over size changes and concurrent consumers, not iOS boot,
+presentation rate or application performance.
+
 ## AMD Vulkan compatibility (#1)
 
 Patch `0010` selects features by Vulkan `driverID`, not the PCI vendor or OS.

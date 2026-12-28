@@ -1,0 +1,174 @@
+diff --git a/crates/metal2vulkan-runtime/src/device/mod.rs b/crates/metal2vulkan-runtime/src/device/mod.rs
+index b0ff351..a5b4ce9 100644
+--- a/crates/metal2vulkan-runtime/src/device/mod.rs
++++ b/crates/metal2vulkan-runtime/src/device/mod.rs
+@@ -870,6 +870,7 @@ impl Drop for DeviceShared {
+         // No framebuffer is left to hold a placeholder (`storage_placeholder.rs`).
+         lock(&self.textures.storage_placeholders).destroy(self.vk(), &mut lock(&self.memory));
+         // The zeros new resources' first work copied from (`texture/first_move.rs`).
++        self.textures.readback.destroy(self.vk(), &mut lock(&self.memory));
+         (self.textures.first_moves).destroy(self.vk(), &mut lock(&self.memory));
+         lock(&self.heaps).destroy(self.vk(), &mut lock(&self.memory));
+         lock(&self.owned_kernels).destroy(self.vk());
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+index 6c30f5c..b832a71 100644
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -245,6 +245,8 @@ pub(super) struct TextureState {
+     /// The multisampled depth textures held in the attachment layout between passes
+     /// (`texture/held_depth.rs`).
+     pub(crate) held: held_depth::HeldImages,
++    // One completed transfer per device, not one allocation per image or frame.
++    pub(super) readback: staging_copy::ReadbackSlot,
+ }
+ 
+ impl TextureState {
+@@ -286,6 +288,7 @@ impl TextureState {
+             twin_decodes: twin_decode::TwinDecodes::default(),
+             second_decodes: Mutex::new(Vec::new()),
+             held: held_depth::HeldImages::default(),
++            readback: staging_copy::ReadbackSlot::default(),
+         }
+     }
+ 
+@@ -6062,8 +6065,8 @@ impl Texture {
+             return Ok(());
+         }
+         let device = self.device();
+-        let mut staging = Staging::new(device, host.packed_len())?;
+-        let (buffer, image) = (staging.raw, truth.raw.get());
++        let staging = staging_copy::Readback::acquire(device, host.packed_len())?;
++        let (buffer, image) = (staging.buffer(), truth.raw.get());
+         truth.submit_copy(|raw, command_buffer| {
+             transfer_barrier(raw, command_buffer, true);
+             // SAFETY: the internal command buffer is recording; the staging buffer and the image
+@@ -6079,7 +6082,7 @@ impl Texture {
+             }
+             transfer_barrier(raw, command_buffer, false);
+         })?;
+-        host.unpack(staging.bytes(), bytes);
++        staging.complete(|staged| host.unpack(staged, bytes));
+         Ok(())
+     }
+ 
+diff --git a/crates/metal2vulkan-runtime/src/texture/staging_copy.rs b/crates/metal2vulkan-runtime/src/texture/staging_copy.rs
+index 7e8bb2a..2330fd3 100644
+--- a/crates/metal2vulkan-runtime/src/texture/staging_copy.rs
++++ b/crates/metal2vulkan-runtime/src/texture/staging_copy.rs
+@@ -54,7 +54,7 @@
+ 
+ use super::first_move::{FirstMove, STAGED_BYTES, STAGED_COPIES};
+ use super::ZERO_BYTES;
+-use super::{image_aspects, staging_buffer, transfer_barrier, Image, ImagePlan, Staging};
++use super::{image_aspects, staging_buffer, transfer_barrier, Image, ImagePlan};
+ use crate::device::{lock, Device};
+ use crate::error::Error;
+ use crate::exit_guard::{self, Call};
+@@ -64,7 +64,7 @@ use ash::vk;
+ use metal2vulkan::metal::format::is_depth_stencil;
+ use metal2vulkan::metal::PixelFormat;
+ use metal2vulkan::vk::{ImageAspectFlags, ImageUsageFlags};
+-use std::sync::{Arc, Weak};
++use std::sync::{Arc, Mutex, Weak};
+ 
+ /// The work queued for the staging queue's next submission (the module docs), in the device's
+ /// first moves (`FirstMoves::staging`), and what bounds it.
+@@ -158,6 +158,78 @@ impl StagedBytes {
+     }
+ }
+ 
++// An idle transfer owns no Device reference. Using a device-local slot rather
++// than per-texture storage also allows ping-pong targets to share the buffer.
++// A 4K BGRA surface fits; larger transfers are never retained. Neither a Vulkan
++// operation nor a consumer runs with the slot locked.
++const MAX_IDLE_READBACK: u64 = 32 * 1024 * 1024;
++
++#[derive(Default)]
++pub(crate) struct ReadbackSlot(Mutex<Option<StagedBytes>>);
++
++impl ReadbackSlot {
++    pub(crate) fn destroy(&self, vk: &ash::Device, memory: &mut Memory) {
++        let idle = lock(&self.0).take();
++        if let Some(buffer) = idle {
++            buffer.destroy(vk, memory);
++        }
++    }
++}
++
++// Only complete() can return a buffer. Every submission error, failed wait or
++// unwind drops the private lease through the original one-shot release path.
++pub(super) struct Readback<'a> {
++    device: &'a Device,
++    buffer: Option<StagedBytes>,
++    len: usize,
++}
++
++impl<'a> Readback<'a> {
++    pub(super) fn acquire(device: &'a Device, len: u64) -> Result<Self, Error> {
++        let idle = if len <= MAX_IDLE_READBACK && !device.is_lost() {
++            lock(&device.shared().textures.readback.0).take()
++        } else {
++            None
++        };
++        let buffer = match idle {
++            Some(b) if b.len >= len => b,
++            other => {
++                if let Some(b) = other {
++                    b.free(device);
++                }
++                StagedBytes::new(device, len)?
++            }
++        };
++        // staging_buffer checked its capacity fits usize, including reuse.
++        Ok(Self { device, buffer: Some(buffer), len: len as usize })
++    }
++
++    pub(super) fn buffer(&self) -> vk::Buffer {
++        self.buffer.as_ref().expect("live readback").raw
++    }
++
++    pub(super) fn complete(mut self, take: impl FnOnce(&[u8])) {
++        let buffer = self.buffer.as_mut().expect("live readback");
++        // The caller has waited for the copy. Unpack only its initialized
++        // prefix, never bytes left over from a previous, larger transfer.
++        take(&buffer.bytes()[..self.len]);
++        if buffer.len <= MAX_IDLE_READBACK && !self.device.is_lost() {
++            let mut idle = lock(&self.device.shared().textures.readback.0);
++            if idle.as_ref().is_none_or(|old| old.len < buffer.len) {
++                std::mem::swap(&mut self.buffer, &mut *idle);
++            }
++        }
++    }
++}
++
++impl Drop for Readback<'_> {
++    fn drop(&mut self) {
++        if let Some(buffer) = self.buffer.take() {
++            buffer.free(self.device);
++        }
++    }
++}
++
+ impl Queued {
+     /// Queue `work`; whether the work queued now passed [`STAGED_COPIES`] pieces or
+     /// [`STAGED_BYTES`] bytes.
+@@ -556,8 +628,8 @@ impl Image {
+         if detached.is_some() || !self.nothing_staged() {
+             return Ok(false);
+         }
+-        let mut staging = Staging::new(&self.device, len)?;
+-        let (buffer, image) = (staging.raw, self.raw.get());
++        let staging = Readback::acquire(&self.device, len)?;
++        let (buffer, image) = (staging.buffer(), self.raw.get());
+         let read = |raw: &ash::Device, command_buffer: vk::CommandBuffer| {
+             transfer_barrier(raw, command_buffer, true);
+             // SAFETY: the staging command buffer is recording; the staging buffer and the image
+@@ -580,7 +652,7 @@ impl Image {
+         self.device.wait_staging(flushed.value)?;
+         drop(flushed);
+         drop(detached);
+-        take(staging.bytes());
++        staging.complete(take);
+         Ok(true)
+     }
+ }
