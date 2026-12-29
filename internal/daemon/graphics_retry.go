@@ -2,22 +2,30 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/Kuddev/reimv/internal/engine"
 	"github.com/Kuddev/reimv/internal/vm"
 )
 
-const vulkanCopyEnv = "SINAPIS_VULKAN_COPY_GUEST_MEMORY"
+const (
+	vulkanCopyEnv  = "SINAPIS_VULKAN_COPY_GUEST_MEMORY"
+	retrySelected  = "ReimV: selected verified Windows graphics retry engine fb2001c for this setup only"
+	retryRequested = "ReimV: requested Windows Vulkan guest memory copy mode for this setup retry"
+	spawnAborted   = "ReimV: launch cancelled before engine start"
+)
 
 // FirstBootGraphicsError classifies only known renderer fatals. Never expose
 // paths, guest output or other raw log text in a setup error.
 func FirstBootGraphicsError(tail []byte) error {
 	for line := range bytes.Lines(tail) {
-		_, detail, fatal := bytes.Cut(line, []byte("reims-vgpu: fatal:"))
+		detail, fatal := bytes.CutPrefix(line, []byte("reims-vgpu: fatal:"))
 		if !fatal {
 			continue
 		}
@@ -31,17 +39,77 @@ func FirstBootGraphicsError(tail []byte) error {
 	return nil
 }
 
-// Called only for a Windows x64 setup start, with both locks held and the
-// interrupted disk layout already checked. Never restart a child here or
-// change daemon-wide defaults. Older renderers may ignore the request.
-func requestGraphicsRetry(cmd *exec.Cmd, spec vm.Spec, root, dir string) bool {
+// Hash the actual release manifests, not just the version strings. Unknown
+// or newer runtimes must never be silently downgraded on a graphics error.
+const (
+	legacyGraphicsManifest = "efd1919dce8565431f01857d07ecec6171e1c9ec22a00df1b0cbdceac413a4a5" // native-components
+	v018GraphicsManifest   = "0723f83600b1b678d465fe9a752d5d8e94612fc0d2475f569062134d5b1f8d40"
+	retryGraphicsManifest  = "f3d91dd024901fac86b1b34e836256b2d167161aa09b5299efe75f15cf238939" // fb2001c
+)
+
+func phoneManifestHash(dir string) (string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	_, digest, err := phoneManifestBytes(root)
+	return digest, err
+}
+
+// Called only on a Windows x64 setup restart, after acquiring both locks and
+// checking the interrupted disk layout, before allocating VM memory. The
+// manager mutex is released, so Stop can still cancel a slow download.
+func (s *preparedStart) prepareGraphicsRetry(ctx context.Context, spec *vm.Spec, root, dir string) error {
+	setting, explicit := os.LookupEnv(vulkanCopyEnv)
+	if explicit && setting != "1" {
+		return nil
+	}
 	registered := spec.RegisteredRuntime
 	if registered == "" {
 		registered = spec.Runtime
 	}
-	if spec.NativeGuestID() != vm.IOSARM64 || !managedPhoneRuntime(root, registered) {
-		return false
+	if spec.NativeGuestID() != vm.IOSARM64 || !managedPhoneRuntime(root, registered) || !lastRunGraphicsFailure(filepath.Join(dir, "logs", "engine.log")) {
+		return nil
 	}
+	s.graphicsRetry = !explicit // An explicit 1 is already inherited.
+	// An explicit or portable runtime already won selection for this launch.
+	if spec.RegisteredRuntime != "" || s.installGraphics == nil {
+		return nil
+	}
+	current, err := phoneManifestHash(registered)
+	if err != nil {
+		return err
+	}
+	return s.selectGraphicsEngine(ctx, spec, current)
+}
+
+func (s *preparedStart) selectGraphicsEngine(ctx context.Context, spec *vm.Spec, current string) error {
+	if current != legacyGraphicsManifest && current != v018GraphicsManifest {
+		return nil
+	}
+	replacement, err := s.installGraphics(ctx)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Cached receipts are not a trust anchor. Require the exact release
+	// manifest, then verify all runtime files and the old board layout.
+	candidate := *spec
+	if err := usePhoneEngine(ctx, &candidate, replacement, retryGraphicsManifest); err != nil {
+		return fmt.Errorf("图形兼容引擎校验失败，未启动：%w", err)
+	}
+	if err := engine.Validate(candidate); err != nil {
+		return err
+	}
+	*spec = candidate
+	s.compatEngine = true
+	return nil
+}
+
+func requestGraphicsRetry(cmd *exec.Cmd) bool {
 	// Keep the prepared engine environment intact. Cmd.Environ also adds
 	// Windows defaults and folds duplicate keys, which is not our job here.
 	env := cmd.Env
@@ -53,9 +121,6 @@ func requestGraphicsRetry(cmd *exec.Cmd, spec vm.Spec, root, dir string) bool {
 		if strings.EqualFold(key, vulkanCopyEnv) {
 			return false // Includes an explicit opt-out (0).
 		}
-	}
-	if !lastRunGraphicsFailure(filepath.Join(dir, "logs", "engine.log")) {
-		return false
 	}
 	cmd.Env = append(env, vulkanCopyEnv+"=1")
 	return true
@@ -89,11 +154,24 @@ func lastRunGraphicsFailure(path string) bool {
 	// An entire short log must include the daemon's start header. On a long
 	// boot the header may be outside the window, but any newer one resets it.
 	inRun, failed := start != 0, false
+	// A start header must precede child output. Ignore aborted attempts only
+	// when the complete preamble contains no child output at all.
+	var preamble, previousFailed bool
 	for line := range bytes.Lines(tail) {
-		if bytes.HasPrefix(line, []byte("[")) && bytes.Contains(line, []byte("] start ")) {
+		line = bytes.TrimRight(line, "\r\n")
+		switch {
+		case bytes.HasPrefix(line, []byte("[")) && bytes.Contains(line, []byte("] start ")):
+			previousFailed, preamble = failed, true
 			inRun, failed = true, false
-		} else if inRun && bytes.HasPrefix(line, []byte("reims-vgpu: fatal:")) && FirstBootGraphicsError(line) != nil {
-			failed = true
+		case preamble && (string(line) == retrySelected || string(line) == retryRequested):
+			continue
+		case preamble && string(line) == spawnAborted:
+			failed, preamble = previousFailed, false
+		default:
+			preamble = false
+			if inRun && bytes.HasPrefix(line, []byte("reims-vgpu: fatal:")) && FirstBootGraphicsError(line) != nil {
+				failed = true
+			}
 		}
 	}
 	return failed

@@ -21,13 +21,15 @@ const panicContext = 128 << 10
 var migrationHang = regexp.MustCompile(`\buserspace panic: datamigrator plugin (SpringBoard\.migrator|MobileMailMigrator\.migrator) hang\b`)
 
 type firstBootManager interface {
-	FirstBoot(context.Context, string, bool) (daemon.BootWatch, error)
+	FirstBoot(context.Context, string, bool, daemon.GraphicsInstaller) (daemon.BootWatch, error)
 }
 
-func (d Driver) bootWatch(ctx context.Context, selected vm.Record) (daemon.BootWatch, error) {
+func (d Driver) bootWatch(ctx context.Context, selected vm.Record, progress func(string, int64, int64)) (daemon.BootWatch, error) {
 	start := selected.State == "stopped" || selected.State == "failed"
 	if c, ok := d.Controller.(firstBootManager); ok {
-		return c.FirstBoot(ctx, selected.ID, start)
+		return c.FirstBoot(ctx, selected.ID, start, func(ctx context.Context) (string, error) {
+			return d.installGraphicsRetry(ctx, progress)
+		})
 	}
 	if start {
 		r, err := d.Controller.Action(ctx, "start", selected.ID)
@@ -59,7 +61,7 @@ func (d Driver) watchFirstBoot(ctx context.Context, selected vm.Record, work str
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		w, err := d.bootWatch(ctx, selected)
+		w, err := d.bootWatch(ctx, selected, progress)
 		if err != nil {
 			return err
 		}
@@ -87,7 +89,7 @@ func (d Driver) watchFirstBoot(ctx context.Context, selected vm.Record, work str
 		}
 		trace.finish(excerpt != nil, err)
 		if err != nil || excerpt == nil {
-			return err
+			return trace.afterFailure(ctx, err)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -164,7 +166,7 @@ func monitorMigration(ctx context.Context, w daemon.BootWatch, trace *migrationT
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-w.Done:
+		case <-childExit(w):
 			if data, err := check(); data != nil || err != nil {
 				return data, err
 			}
@@ -205,6 +207,35 @@ func childExit(w daemon.BootWatch) <-chan struct{} {
 		return w.Exited
 	}
 	return w.Done
+}
+
+// Detect exit immediately to cancel in-flight RPCs. Before making the task
+// retryable, let the same daemon child release both locks and publish its
+// final state. Never wait on a live child or hide the original diagnosis.
+func (t *migrationTrace) afterFailure(ctx context.Context, err error) error {
+	w := t.watch
+	if err == nil || w.Done == nil || ctx.Err() != nil {
+		return err
+	}
+	select {
+	case <-w.Exited:
+	default:
+		return err
+	}
+	select {
+	case <-w.Done:
+		return err
+	default:
+	}
+	t.progress("引擎已退出，正在等待释放设备锁", 0, 0)
+	select {
+	case <-w.Done:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(5 * time.Second):
+		return fmt.Errorf("%w；引擎仍在清理，请在设备停止后重试", err)
+	}
+	return err
 }
 
 // The migration worker has joined. Only the original child's exit can
@@ -307,7 +338,8 @@ func (s *migrationScan) read(ctx context.Context, f *os.File, end int64) ([]byte
 			prev -= drop
 		}
 		// Count each match when its last byte arrives, including split tokens.
-		for _, name := range [...]string{"backboardd", "MTLCompilerService", "iconservicesagent", "datamigrator", "SpringBoard.migrator", "MobileMailMigrator.migrator"} {
+		for _, name := range [...]string{"backboardd", "MTLCompilerService", "iconservicesagent", "datamigrator", "SpringBoard.migrator", "MobileMailMigrator.migrator",
+			"reims-vgpu: Windows Vulkan guest memory copy mode enabled", "[metal2vulkan-degrade-copied-host-pages]"} {
 			if n := bytes.Count(s.tail[max(0, prev-len(name)+1):], []byte(name)); n > 0 {
 				if s.mentions == nil {
 					s.mentions = make(map[string]int)

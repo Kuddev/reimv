@@ -28,11 +28,15 @@ type BootWatch struct {
 	Stop     func(context.Context, string) error
 }
 
-func (m *Manager) FirstBoot(ctx context.Context, id string, start bool) (BootWatch, error) {
+// GraphicsInstaller is a daemon-local provisioning callback, never part of a
+// start RPC. It may download a pinned engine using the current task's cache.
+type GraphicsInstaller func(context.Context) (string, error)
+
+func (m *Manager) FirstBoot(ctx context.Context, id string, start bool, install GraphicsInstaller) (BootWatch, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if start {
-		r, err := m.startLocked(ctx, id, false, "", true, true)
+		r, err := m.startLocked(ctx, id, false, "", true, true, install)
 		if err != nil {
 			return BootWatch{}, err
 		}

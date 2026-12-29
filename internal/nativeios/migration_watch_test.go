@@ -20,7 +20,7 @@ type watchedBoot struct {
 	stopErr error
 }
 
-func (c *watchedBoot) FirstBoot(ctx context.Context, id string, start bool) (daemon.BootWatch, error) {
+func (c *watchedBoot) FirstBoot(ctx context.Context, id string, start bool, _ daemon.GraphicsInstaller) (daemon.BootWatch, error) {
 	if start {
 		if _, err := c.Action(ctx, "start", id); err != nil {
 			return daemon.BootWatch{}, err

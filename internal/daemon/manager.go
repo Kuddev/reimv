@@ -167,10 +167,10 @@ func (m *Manager) StartWarm(ctx context.Context, id, slot string) (vm.Record, er
 func (m *Manager) start(ctx context.Context, id string, force bool, warmTag string, cold bool) (vm.Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.startLocked(ctx, id, force, warmTag, false, cold)
+	return m.startLocked(ctx, id, force, warmTag, false, cold, nil)
 }
 
-func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTag string, first, cold bool) (_ vm.Record, resultErr error) {
+func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTag string, first, cold bool, install GraphicsInstaller) (_ vm.Record, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return vm.Record{}, err
 	}
@@ -205,7 +205,7 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 		pending.record.Endpoint = ""
 	}
 	m.active[id] = pending
-	start := preparedStart{threads: m.translationThreads, admission: m.Admission}
+	start := preparedStart{threads: m.translationThreads, admission: m.Admission, installGraphics: install}
 	launched, undoMarker := false, false
 	defer func() {
 		cancel()
@@ -275,9 +275,21 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 	if err != nil {
 		return vm.Record{}, err
 	}
+	// Keep the append-only log and its previous retry evidence intact on
+	// token, cancellation, or process-creation failures. Once a child exists
+	// its output owns this run even if binding the job subsequently fails.
+	defer func() {
+		if cmd.Process == nil {
+			fmt.Fprintln(log, spawnAborted)
+			log.Close()
+		}
+	}()
 	fmt.Fprintf(log, "\n[%s] start %s\n", time.Now().UTC().Format(time.RFC3339), spec.Name)
+	if start.compatEngine {
+		fmt.Fprintln(log, retrySelected)
+	}
 	if start.graphicsRetry {
-		fmt.Fprintln(log, "ReimV: requested Windows Vulkan guest memory copy mode for this setup retry")
+		fmt.Fprintln(log, retryRequested)
 	}
 	var bootLog, coldLog os.FileInfo
 	if first || (channels != nil && effectiveWarm == "" && spec.NativeGuestID() == vm.IOSARM64) {
@@ -288,14 +300,12 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 	if first {
 		bootLog = coldLog
 		if bootLog == nil {
-			log.Close()
 			return vm.Record{}, errors.New("无法定位首次启动的引擎日志")
 		}
 	}
 	cmd.Stdout, cmd.Stderr = log, log
 	releaseToken, err := restrictEngine(cmd)
 	if err != nil {
-		log.Close()
 		return vm.Record{}, err
 	}
 	defer releaseToken()
@@ -307,7 +317,6 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 		bootStart = time.Now()
 	}
 	if err := ctx.Err(); err != nil {
-		log.Close()
 		return vm.Record{}, err
 	}
 	bootTimingEnabled := !first && channels != nil && spec.NativeGuestID() == vm.IOSARM64 && os.Getenv("SINAPIS_BOOT_TIMING") == "1"
@@ -319,7 +328,6 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 		applyIOSLaunchAffinityEnv(cmd, affinityPlan)
 	}
 	if err := startOwned(cmd, lock, packageLock); err != nil {
-		log.Close()
 		return vm.Record{}, err
 	}
 	engineCreated := time.Now()
@@ -505,6 +513,8 @@ type preparedStart struct {
 	warmTag            string
 	quickBootSlot      string
 	interrupted        bool
+	installGraphics    GraphicsInstaller
+	compatEngine       bool
 	graphicsRetry      bool
 }
 
@@ -562,6 +572,11 @@ func (s *preparedStart) prepare(ctx context.Context, library vm.Library, spec *v
 			return errors.New("上次运行中断，请先冷启动以保留当前写层，暂不加载热快照")
 		}
 	}
+	if first && s.interrupted && runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		if err := s.prepareGraphicsRetry(ctx, spec, library.Root, dir); err != nil {
+			return err
+		}
+	}
 	if !s.interrupted && s.warmTag == "" && !cold && !first && !force {
 		s.warmTag, s.quickBootSlot = resolveQuickBootTag(*spec)
 	}
@@ -606,8 +621,8 @@ func (s *preparedStart) prepare(ctx context.Context, library vm.Library, spec *v
 	}
 	if spec.Engine == "sinapis-ios" {
 		s.command, s.channels, err = prepareNativeBoot(spec, s.qmp, s.threads, first, s.warmTag != "")
-		if err == nil && first && s.interrupted && runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
-			s.graphicsRetry = requestGraphicsRetry(s.command, *spec, library.Root, dir)
+		if err == nil && s.graphicsRetry {
+			s.graphicsRetry = requestGraphicsRetry(s.command)
 		}
 	} else {
 		s.command, err = engine.CommandWithOptions(*spec, s.qmp, s.threads)

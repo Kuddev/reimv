@@ -10,7 +10,7 @@ import (
 )
 
 // Packaged launchers use the same version as BUILD.json (scripts/build.py).
-var ReleaseVersion = "0.1.8"
+var ReleaseVersion = "0.1.9-rc.3"
 
 type releaseNotesState struct {
 	marker        string
@@ -60,9 +60,9 @@ func (m *Model) releaseNotesDialog(c ui.C) {
 	}
 	dismissed := ui.ModalWith(c, &n.open, m.tr("更新日志")+" · ReimV v"+ReleaseVersion, ui.ModalSpec{Width: design.CommandWidth}, func() {
 		for _, item := range []struct{ title, detail string }{
-			{"画面与滑动", "滑动时优先显示最新画面。隐藏设备窗口后暂停画面传输，减少内存占用。"},
-			{"iOS 27 镜像", "在新建向导中直接下载 27.0、27.0.1 和 27.2，支持暂停和续传。自动安装仍限 iOS 26.6.2。"},
-			{"安装与恢复", "固件分片中断后自动重试，重复点击不会启动多个任务。修复了读取密封系统卷时的安装错误。"},
+			{"Windows 图形兼容性复测", "若 iOS 设置因 Vulkan 设备丢失或纹理提交失败而中断，请重试原任务。识别到受影响的旧引擎时，启动器会下载约 31 MiB 的兼容引擎。"},
+			{"保留原设备", "兼容引擎仅用于本次重试。无需重建虚拟机或替换原引擎。"},
+			{"解锁确认", "引擎退出后，迟到的解锁回复不再被记为成功。重试时会保留已确认的迁移进度。"},
 		} {
 			ui.Column(c).FillWidth().Gap(design.S4).Children(func() {
 				ui.Text(c, m.tr(item.title)).FontSize(design.FontBody).Bold()

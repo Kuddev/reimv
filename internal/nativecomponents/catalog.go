@@ -68,6 +68,22 @@ func WindowsPackages() []Package {
 	return []Package{engine, restore, bootROMsPackage("windows-amd64")}
 }
 
+// WindowsGraphicsRetryPackage is installed side by side, only for a failed
+// setup on a known pre-copy renderer. Keep the normal engine and all saved
+// host-components.json plans pinned to their original releases.
+func WindowsGraphicsRetryPackage() Package {
+	const name = "reimv-engine-0.1.9-rc.1-windows-amd64.zip"
+	return Package{
+		ID: "ios-graphics-retry", Platform: "windows-amd64",
+		Required: []string{"manifest.json", "fastqvm.exe", "qemu-img.exe", "reims_vgpu_c.dll", "renderer-manifest.json", "vulkan-1.dll", "licenses/QEMU-COPYING"},
+		Sources: []Source{{Artifact: store.Artifact{
+			ID: "ios-graphics-retry", Name: "iOS 图形兼容引擎", Version: "fb2001c",
+			Size: 32675615, SHA256: "8797be492199511d1556bc6f926762908a798c8e5d0e6d08ed2d5a1fe062f41d",
+			URLs: []string{releaseURL(name, "https://github.com/Kuddev/reimv/releases/download/v0.1.9-rc.1/"+name)},
+		}}},
+	}
+}
+
 // LinuxPackages returns verified Linux amd64 native iOS components (engine and
 // boot ROMs). The release base URL can be overridden via SINAPIS_RELEASE_BASE_URL
 // while SHA-256 digests remain pinned to verified builds.

@@ -3,6 +3,7 @@ package nativeios
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,39 @@ import (
 	"github.com/Kuddev/reimv/internal/nativecomponents"
 	"github.com/Kuddev/reimv/internal/store"
 )
+
+// Use the task's network settings and content cache, but never change the
+// runtime stored in its inputs, component plan, or VM registration.
+func (d Driver) installGraphicsRetry(ctx context.Context, progress func(string, int64, int64)) (string, error) {
+	cache, err := d.downloadCache()
+	if err != nil {
+		return "", err
+	}
+	defer cache.Close()
+	installer := nativecomponents.Installer{Root: filepath.Join(d.Root, "engines", "components"), Cache: cache}
+	pkg := nativecomponents.WindowsGraphicsRetryPackage()
+	progress("上次图形引擎异常退出，正在检查兼容引擎", 0, 0)
+	installed, err := installer.Ensure(ctx, pkg, func(p store.Progress) {
+		label := "下载图形兼容引擎"
+		switch p.Stage {
+		case "verify":
+			label = "校验图形兼容引擎"
+		case "install", "installed":
+			label = "安装图形兼容引擎"
+		}
+		// This download is not the whole setup step: an installed engine
+		// must not advance the task to 100% before a live unlock response.
+		if p.Stage == "download" && p.Total > 0 {
+			label += fmt.Sprintf(" · %d%%", p.Bytes*100/p.Total)
+		}
+		progress(label, 0, 0)
+	})
+	if err != nil {
+		return "", fmt.Errorf("未能准备图形兼容引擎，请检查网络和下载缓存后重试，或通过 REIMV_IOS_ENGINE_DIR 指定完整引擎：%w", err)
+	}
+	progress("正在核对图形兼容引擎文件和设备布局", 0, 0)
+	return installed.Directory, nil
+}
 
 func (d Driver) installHostComponents(ctx context.Context, work string, p Inputs, progress func(string, int64, int64)) (Inputs, error) {
 	return d.installForPlatform(ctx, work, p, runtime.GOOS, runtime.GOARCH, progress)

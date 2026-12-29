@@ -18,7 +18,7 @@ func TestReleaseNotesOncePerVersionAndLanguage(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(root, "release-notes"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(root, "release-notes", "v0.1.7.seen"), nil, 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(root, "release-notes", "v0.1.8.seen"), nil, 0600); err != nil {
 				t.Fatal(err)
 			}
 			m := configured(0)
@@ -30,12 +30,14 @@ func TestReleaseNotesOncePerVersionAndLanguage(t *testing.T) {
 				t.Fatal("new release not shown")
 			}
 			if lang == "en" {
-				creationRequireText(t, d, "Display and swiping")
+				creationRequireText(t, d, "Windows graphics preview")
+				creationRequireText(t, d, "Unlock confirmation")
 				if err := d.Key(gfx.KeyEscape, 0); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				creationRequireText(t, d, "画面与滑动")
+				creationRequireText(t, d, "Windows 图形兼容性复测")
+				creationRequireText(t, d, "解锁确认")
 				click(t, d, "知道了")
 			}
 			creationSettle(t, d)

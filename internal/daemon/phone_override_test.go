@@ -48,7 +48,7 @@ func TestManagedPhoneOverride(t *testing.T) {
 	save()
 	original := vm.Spec{Name: "phone", Engine: "sinapis-ios", Directory: t.TempDir(), Runtime: old, CID: 3}
 	spec := original
-	if err := usePhoneEngine(t.Context(), &spec, dir); err != nil {
+	if err := usePhoneEngine(t.Context(), &spec, dir, ""); err != nil {
 		t.Fatal(err)
 	}
 	canonical, err := filepath.EvalSymlinks(dir)
@@ -57,6 +57,30 @@ func TestManagedPhoneOverride(t *testing.T) {
 	}
 	if spec.Runtime != canonical || spec.RegisteredRuntime != old || !spec.LegacyPhoneLayout {
 		t.Fatalf("unexpected override: %+v", spec)
+	}
+	// Automatic use pins the bytes actually decoded, not a self-reported
+	// version or the file list in the local component receipt.
+	pin, err := phoneManifestHash(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auto := original
+	if err := usePhoneEngine(t.Context(), &auto, dir, pin); err != nil || !reflect.DeepEqual(auto, spec) {
+		t.Fatalf("pinned engine: %v", err)
+	}
+	for _, extra := range []bool{false, true} {
+		attempt := original
+		want := retryGraphicsManifest
+		if extra {
+			put(dir, "unlisted.dll", []byte("unlisted"))
+			want = pin
+		}
+		if err := usePhoneEngine(t.Context(), &attempt, dir, want); err == nil || !reflect.DeepEqual(attempt, original) {
+			t.Fatal("automatic selection accepted wrong release or unlisted DLL")
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "unlisted.dll")); err != nil {
+		t.Fatal(err)
 	}
 	// Exercise the public alias through both entry points without normalizing
 	// unrelated environment variables in the parent test process.
@@ -96,13 +120,13 @@ func TestManagedPhoneOverride(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := usePhoneEngine(ctx, &restored, dir); !errors.Is(err, context.Canceled) {
+	if err := usePhoneEngine(ctx, &restored, dir, ""); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel: %v", err)
 	}
 	reject := func(dir string) {
 		t.Helper()
 		attempt := original
-		if err := usePhoneEngine(t.Context(), &attempt, dir); err == nil || !reflect.DeepEqual(attempt, original) {
+		if err := usePhoneEngine(t.Context(), &attempt, dir, ""); err == nil || !reflect.DeepEqual(attempt, original) {
 			t.Fatalf("accepted or partially applied %q: %+v %v", dir, attempt, err)
 		}
 	}
@@ -149,11 +173,11 @@ func TestFullWindowsReleaseOverride(t *testing.T) {
 	if dir == "" {
 		t.Skip("set REIMV_TEST_ENGINE_DIR to the separately verified extracted Windows release")
 	}
-	if err := verifyPhoneFiles(t.Context(), dir); err != nil {
+	if err := verifyPhoneFiles(t.Context(), dir, ""); err != nil {
 		t.Fatal(err)
 	}
 	spec := vm.Spec{Runtime: dir}
-	if err := usePhoneEngine(t.Context(), &spec, dir); err != nil {
+	if err := usePhoneEngine(t.Context(), &spec, dir, ""); err != nil {
 		t.Fatal(err)
 	}
 }

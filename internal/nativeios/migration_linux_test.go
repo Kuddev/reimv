@@ -20,8 +20,8 @@ type managedBoot struct {
 	manager *daemon.Manager
 }
 
-func (c *managedBoot) FirstBoot(ctx context.Context, id string, start bool) (daemon.BootWatch, error) {
-	return c.manager.FirstBoot(ctx, id, start)
+func (c *managedBoot) FirstBoot(ctx context.Context, id string, start bool, install daemon.GraphicsInstaller) (daemon.BootWatch, error) {
+	return c.manager.FirstBoot(ctx, id, start, install)
 }
 
 // Let a real daemon child exit immediately after writing the panic. This

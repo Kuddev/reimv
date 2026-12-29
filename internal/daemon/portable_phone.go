@@ -40,19 +40,17 @@ func managedPhoneRuntime(root, registered string) bool {
 	if !filepath.IsAbs(root) || len(key) != 64 || strings.Trim(key, "0123456789abcdef") != "" {
 		return false
 	}
-	expected := filepath.Join(root, "engines", "components", "ios-engine", key)
-	// Windows may hand the test process an 8.3 alias (for example
-	// C:\\Users\\RUNNER~1) while the package metadata contains the long form.
-	// Resolve both existing paths before comparing; the textual fallback keeps
-	// this predicate useful for callers validating an as-yet unmaterialized
-	// layout.
-	if canonical, err := filepath.EvalSymlinks(expected); err == nil {
-		expected = canonical
+	matches := func(base string) bool {
+		return strings.EqualFold(filepath.Clean(registered), filepath.Join(base, "engines", "components", "ios-engine", key))
 	}
-	if canonical, err := filepath.EvalSymlinks(registered); err == nil {
-		registered = canonical
+	if matches(root) {
+		return true
 	}
-	return strings.EqualFold(filepath.Clean(registered), filepath.Clean(expected))
+	// Library.Create canonicalizes the runtime, but the data root may still
+	// use an 8.3 alias. Resolve only the root: following links inside a
+	// component could mistake an unrelated custom installation for ours.
+	canonical, err := filepath.EvalSymlinks(root)
+	return err == nil && matches(canonical)
 }
 
 func portableForLegacy(root, registered, launcher string) string {

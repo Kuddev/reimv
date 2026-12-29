@@ -20,7 +20,7 @@ func TestFirstBootProcessOwnership(t *testing.T) {
 	p := &process{record: vm.Record{Spec: vm.Spec{ID: "vm", Engine: "sinapis-ios"}, State: "starting"}, done: make(chan struct{}), channels: &nativeChannels{}}
 	p.channels.probe = migrationProbe{done: p.done}
 	m.active["vm"] = p
-	manual, err := m.FirstBoot(t.Context(), "vm", false)
+	manual, err := m.FirstBoot(t.Context(), "vm", false, nil)
 	if err != nil || manual.Stop != nil {
 		t.Fatal("manual launch", err)
 	}
@@ -28,7 +28,7 @@ func TestFirstBootProcessOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := m.FirstBoot(t.Context(), "vm", false)
+	w, err := m.FirstBoot(t.Context(), "vm", false, nil)
 	if err != nil || w.Stop == nil {
 		t.Fatal(err)
 	}

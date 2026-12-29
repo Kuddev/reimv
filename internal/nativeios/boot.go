@@ -170,7 +170,7 @@ func (d Driver) setup(ctx context.Context, r provision.Record, work string, inpu
 		return finishSetup(ctx, endpoint, path, &boot, setupDone, progress)
 	})
 	if err != nil {
-		return err
+		return migration.afterFailure(ctx, err)
 	}
 	boot.Unlocked = true
 	if err := writeJSON(path, boot); err != nil {

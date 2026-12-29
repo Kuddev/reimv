@@ -1,6 +1,10 @@
 package daemon
 
 import (
+	"archive/zip"
+	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +35,9 @@ func TestGraphicsRetryLogScope(t *testing.T) {
 		{"texture", graphicsStart + "reims-vgpu: fatal: guest_display.present.texture_refused", true},
 		{"long current boot", graphicsStart + strings.Repeat("x", 256<<10) + "\n" + graphicsLost, true},
 		{"old failure", graphicsStart + graphicsLost + graphicsStart + "guest output", false},
+		{"cancel before launch", graphicsStart + graphicsLost + graphicsStart + spawnAborted, true},
+		{"repeat spawn failure", graphicsStart + graphicsLost + strings.Repeat(graphicsStart+retrySelected+"\n"+retryRequested+"\n"+spawnAborted+"\n", 2), true},
+		{"real child output", graphicsStart + graphicsLost + graphicsStart + "guest output\n" + spawnAborted, false},
 		{"warning", graphicsStart + "reims-vgpu: warning: the Vulkan device was lost", false},
 		{"guest quote", graphicsStart + "guest: " + graphicsLost, false},
 		{"ambiguous", graphicsLost, false},
@@ -50,6 +57,7 @@ func TestGraphicsRetryLogScope(t *testing.T) {
 }
 
 func TestGraphicsRetryChildEnvironment(t *testing.T) {
+	unsetGraphicsMode(t)
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "logs"), 0700); err != nil {
 		t.Fatal(err)
@@ -79,24 +87,69 @@ func TestGraphicsRetryChildEnvironment(t *testing.T) {
 				cmd.Env = append(cmd.Env, tc.setting)
 			}
 			before := slices.Clone(cmd.Env)
-			if got := requestGraphicsRetry(cmd, tc.spec, root, root); got != tc.want {
+			var start preparedStart
+			if err := start.prepareGraphicsRetry(t.Context(), &tc.spec, root, root); err != nil {
+				t.Fatal(err)
+			}
+			if got := start.graphicsRetry && requestGraphicsRetry(cmd); got != tc.want {
 				t.Fatalf("auto copy = %v, want %v", got, tc.want)
 			}
 			if tc.want {
 				before = append(before, vulkanCopyEnv+"=1")
 			}
-			if !slices.Equal(before, cmd.Env) || requestGraphicsRetry(cmd, tc.spec, root, root) {
+			if !slices.Equal(before, cmd.Env) || (start.graphicsRetry && requestGraphicsRetry(cmd)) {
 				t.Fatal("environment overwritten or applied twice")
 			}
 		})
 	}
 }
 
-func TestGraphicsRetryPreparedStart(t *testing.T) {
+func unsetGraphicsMode(t *testing.T) {
+	t.Helper()
 	t.Setenv(vulkanCopyEnv, "")
 	if err := os.Unsetenv(vulkanCopyEnv); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestGraphicsRetrySelection(t *testing.T) {
+	for _, tc := range []struct {
+		hash string
+		want bool
+	}{
+		{legacyGraphicsManifest, true}, {v018GraphicsManifest, true},
+		{retryGraphicsManifest, false}, {strings.Repeat("0", 64), false},
+	} {
+		called := false
+		start := preparedStart{installGraphics: func(context.Context) (string, error) {
+			called = true
+			return "", context.Canceled
+		}}
+		spec := vm.Spec{Runtime: "registered"}
+		err := start.selectGraphicsEngine(t.Context(), &spec, tc.hash)
+		if called != tc.want || errors.Is(err, context.Canceled) != tc.want || start.compatEngine || spec.Runtime != "registered" {
+			t.Fatal("unexpected runtime change or ignored cancellation", tc, err)
+		}
+	}
+}
+
+func TestGraphicsRetryPreparedStart(t *testing.T) {
+	testGraphicsRetryPreparedStart(t, "", "")
+}
+
+// Exercise actual release manifests and command construction without starting
+// the engine, requiring guest software, or reserving RAM on the host.
+func TestGraphicsRetryReleaseCommand(t *testing.T) {
+	old, replacement := os.Getenv("REIMV_TEST_OLD_ENGINE_ZIP"), os.Getenv("REIMV_TEST_RETRY_ENGINE_DIR")
+	if old == "" || replacement == "" || runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
+		t.Skip("requires old Windows release ZIP and extracted retry engine")
+	}
+	testGraphicsRetryPreparedStart(t, old, replacement)
+}
+
+func testGraphicsRetryPreparedStart(t *testing.T, old, replacement string) {
+	t.Helper()
+	unsetGraphicsMode(t)
 	t.Setenv("SINAPIS_IOS_ENGINE_DIR", "")
 	t.Setenv("SINAPIS_ACCELERATOR", "tcg")
 	root, bundle := t.TempDir(), t.TempDir()
@@ -115,6 +168,24 @@ func TestGraphicsRetryPreparedStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if old != "" {
+		z, err := zip.OpenReader(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer z.Close()
+		data, err := fs.ReadFile(z, "manifest.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(managed, "manifest.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		replacement, err = filepath.EvalSymlinks(replacement)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	m := NewManager(root)
 	spec, err := m.Create(vm.Spec{Name: "test phone", CID: 3, Engine: "sinapis-ios", Directory: bundle, Runtime: managed, MemoryGiB: 2, CPUs: 2, DiskGiB: 32})
 	if err != nil {
@@ -129,11 +200,16 @@ func TestGraphicsRetryPreparedStart(t *testing.T) {
 	}
 	check := func(first, interrupted bool) {
 		t.Helper()
-		var start preparedStart
+		calls := 0
+		start := preparedStart{installGraphics: func(context.Context) (string, error) {
+			calls++
+			return replacement, nil
+		}}
 		copy, err := m.library.Read(spec.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
+		setting, explicit := os.LookupEnv(vulkanCopyEnv)
 		err = start.prepare(t.Context(), m.library, &copy, dir, "", first, false, true)
 		defer start.packageLock.Close()
 		defer start.owner.Close()
@@ -141,12 +217,19 @@ func TestGraphicsRetryPreparedStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := first && interrupted && runtime.GOOS == "windows" && runtime.GOARCH == "amd64"
+		want := first && interrupted && !explicit && runtime.GOOS == "windows" && runtime.GOARCH == "amd64"
+		if (want || setting == "1" && first && interrupted) && old != "" {
+			if calls != 1 || !start.compatEngine || copy.RegisteredRuntime != spec.Runtime || !copy.LegacyPhoneLayout || start.command.Path != engine.NativeExecutable(replacement) {
+				t.Fatalf("wrong retry command: %s, installed=%d", start.command.Path, calls)
+			}
+		} else if calls != 0 || start.compatEngine || copy.Runtime != spec.Runtime {
+			t.Fatal("unexpected engine substitution")
+		}
 		envForced := slices.Contains(start.command.Env, vulkanCopyEnv+"=1")
-		if start.interrupted != interrupted || start.graphicsRetry != want || envForced != want {
+		if start.interrupted != interrupted || start.graphicsRetry != want || envForced != (want || setting == "1") {
 			t.Fatalf("first=%v interrupted=%v: unexpected retry=%v", first, interrupted, start.graphicsRetry)
 		}
-		if _, ok := os.LookupEnv(vulkanCopyEnv); ok {
+		if value, ok := os.LookupEnv(vulkanCopyEnv); ok != explicit || value != setting {
 			t.Fatal("changed daemon environment")
 		}
 	}
@@ -155,7 +238,24 @@ func TestGraphicsRetryPreparedStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false, true)
+	t.Setenv(vulkanCopyEnv, "0")
 	check(true, true)
+	t.Setenv(vulkanCopyEnv, "1")
+	check(true, true)
+	unsetGraphicsMode(t)
+	check(true, true)
+	if old == "" && runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		// The placeholder executable cannot spawn. A failed CreateProcess must
+		// release ownership without hiding the last real child's fatal.
+		if _, err := m.FirstBoot(t.Context(), spec.ID, true, nil); err == nil {
+			t.Fatal("started placeholder engine")
+		}
+		log, err := os.ReadFile(filepath.Join(dir, "logs", "engine.log"))
+		if err != nil || !strings.Contains(string(log), spawnAborted) {
+			t.Fatal("no pre-spawn failure recorded", err)
+		}
+		check(true, true)
+	}
 	if err := vm.FinishNativeRun(bundle); err != nil {
 		t.Fatal(err)
 	}

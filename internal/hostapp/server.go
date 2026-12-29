@@ -124,8 +124,8 @@ func (c controller) Snapshot(ctx context.Context, request uiapi.Request) (any, e
 	return c.manager.Snapshot(ctx, request)
 }
 
-func (c controller) FirstBoot(ctx context.Context, id string, start bool) (daemon.BootWatch, error) {
-	return c.manager.FirstBoot(ctx, id, start)
+func (c controller) FirstBoot(ctx context.Context, id string, start bool, install daemon.GraphicsInstaller) (daemon.BootWatch, error) {
+	return c.manager.FirstBoot(ctx, id, start, install)
 }
 
 func (c controller) WaitReady(ctx context.Context, id string) (vm.Record, error) {

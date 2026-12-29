@@ -15,6 +15,7 @@ import (
 
 	"github.com/Kuddev/reimv/internal/daemon"
 	"github.com/Kuddev/reimv/internal/iosbuild"
+	"github.com/Kuddev/reimv/internal/uiapi"
 	"github.com/Kuddev/reimv/internal/vm"
 )
 
@@ -23,6 +24,7 @@ func TestRendererExitDuringMigration(t *testing.T) {
 		{"device", "reims-vgpu: fatal: platform call commandBuffer: the Vulkan device was lost", "Vulkan"},
 		{"texture", "reims-vgpu: fatal: guest_display.present.texture_refused", "texture_refused"},
 		{"no evidence", "IOMFB: No Default FB Surface found", "引擎已退出"},
+		{"quoted fatal", "guest: reims-vgpu: fatal: the Vulkan device was lost", "首次启动期间引擎已退出"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, err := os.CreateTemp(t.TempDir(), "log")
@@ -37,14 +39,16 @@ func TestRendererExitDuringMigration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			done := make(chan struct{})
-			w := daemon.BootWatch{Record: vm.Record{Log: f.Name()}, LogStart: info, Done: done, Stop: func(context.Context, string) error { t.Fatal("unexpected retry"); return nil }}
+			exited := make(chan struct{})
+			w := daemon.BootWatch{Record: vm.Record{Log: f.Name()}, LogStart: info, Exited: exited, Done: make(chan struct{}), Stop: func(context.Context, string) error { t.Fatal("unexpected retry"); return nil }}
 			trace := traceMigration(t.TempDir(), 1, w, func(string, int64, int64) {})
-			data, err := monitorMigration(t.Context(), w, trace, func(ctx context.Context) error {
+			bounded, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			data, err := monitorMigration(bounded, w, trace, func(ctx context.Context) error {
 				if _, e := f.WriteString(tc.line + " private-path\n"); e != nil {
 					return e
 				}
-				close(done)
+				close(exited)
 				<-ctx.Done()
 				return ctx.Err()
 			})
@@ -57,13 +61,13 @@ func TestRendererExitDuringMigration(t *testing.T) {
 
 type setupExitController struct {
 	watchedBoot
-	done chan struct{}
+	done, cleaned chan struct{}
 }
 
-func (c *setupExitController) FirstBoot(ctx context.Context, id string, start bool) (daemon.BootWatch, error) {
-	w, err := c.watchedBoot.FirstBoot(ctx, id, start)
+func (c *setupExitController) FirstBoot(ctx context.Context, id string, start bool, install daemon.GraphicsInstaller) (daemon.BootWatch, error) {
+	w, err := c.watchedBoot.FirstBoot(ctx, id, start, install)
 	w.Exited = c.done
-	w.Done = make(chan struct{}) // daemon cleanup has not completed yet
+	w.Done = c.cleaned // daemon cleanup has not completed yet
 	return w, err
 }
 
@@ -87,7 +91,7 @@ func TestSetupExitDuringUnlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	c := &setupExitController{done: make(chan struct{})}
+	c := &setupExitController{done: make(chan struct{}), cleaned: make(chan struct{})}
 	c.ready, c.record.Log = true, log.Name()
 	d.Controller = c
 	if err := d.RunStep(t.Context(), r, "boot", nil); err != nil {
@@ -126,7 +130,16 @@ func TestSetupExitDuringUnlock(t *testing.T) {
 	c.record.Endpoint = server.URL
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	err = d.RunStep(ctx, r, "setup", nil)
+	err = d.RunStep(ctx, r, "setup", func(step uiapi.Step) {
+		if strings.Contains(step.Detail, "释放设备锁") {
+			close(c.cleaned)
+		}
+	})
+	select {
+	case <-c.cleaned:
+	default:
+		t.Fatal("published a retryable failure while the old child still owned the VM")
+	}
 	if err == nil || !strings.Contains(err.Error(), "texture_refused") || strings.Contains(err.Error(), "private-path") {
 		t.Fatalf("expected renderer failure during unlock, got %v", err)
 	}

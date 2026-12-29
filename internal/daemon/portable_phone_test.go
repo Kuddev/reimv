@@ -11,6 +11,36 @@ import (
 	"github.com/Kuddev/reimv/internal/engine"
 )
 
+func TestManagedPhoneRootAliasDoesNotAdoptCustomEngine(t *testing.T) {
+	root, custom := t.TempDir(), t.TempDir()
+	key := strings.Repeat("a", 64)
+	alias := filepath.Join(t.TempDir(), "library")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	canonical, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := filepath.Join(canonical, "engines", "components", "ios-engine", key)
+	if !managedPhoneRuntime(alias, registered) {
+		t.Fatal("canonical registration lost through data-root alias")
+	}
+	outside := filepath.Join(custom, key)
+	if err := os.Mkdir(outside, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(registered), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, registered); err != nil {
+		t.Fatal(err)
+	}
+	if managedPhoneRuntime(alias, outside) {
+		t.Fatal("adopted an unrelated runtime via a linked component")
+	}
+}
+
 func TestPortableForLegacyManagedPhoneOnly(t *testing.T) {
 	root, app := t.TempDir(), t.TempDir()
 	old := filepath.Join(root, "engines", "components", "ios-engine", strings.Repeat("a", 64))

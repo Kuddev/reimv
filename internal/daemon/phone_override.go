@@ -24,7 +24,7 @@ func resolvePhoneForStart(ctx context.Context, root string, spec *vm.Spec) error
 		// brand.InitEnvironment normalizes the public REIMV_ alias before
 		// starting the daemon, just as it does for native engine options.
 		if dir := os.Getenv("SINAPIS_IOS_ENGINE_DIR"); dir != "" && spec.NativeGuestID() == vm.IOSARM64 && managedPhoneRuntime(root, spec.Runtime) {
-			if err := usePhoneEngine(ctx, spec, dir); err != nil {
+			if err := usePhoneEngine(ctx, spec, dir, ""); err != nil {
 				return fmt.Errorf("REIMV_IOS_ENGINE_DIR 引擎校验失败，未切换或启动：%w", err)
 			}
 			return nil
@@ -34,9 +34,9 @@ func resolvePhoneForStart(ctx context.Context, root string, spec *vm.Spec) error
 	return nil
 }
 
-// The user supplies a trusted, separately extracted full release. Check its
-// manifest for completeness and integrity, not as proof of provenance.
-func usePhoneEngine(ctx context.Context, spec *vm.Spec, dir string) error {
+// Manual overrides are user-trusted. Automatic selection additionally pins
+// the exact manifest, independent of mutable installation receipts.
+func usePhoneEngine(ctx context.Context, spec *vm.Spec, dir, pin string) error {
 	if !filepath.IsAbs(dir) || strings.ContainsAny(dir, ",\r\n\x00") {
 		return errors.New("请指定完整引擎目录的绝对路径")
 	}
@@ -61,7 +61,7 @@ func usePhoneEngine(ctx context.Context, spec *vm.Spec, dir string) error {
 		(old.Capabilities.VirtIOSound && !c.VirtIOSound) {
 		return errors.New("新引擎平台、设备布局或显示能力不兼容")
 	}
-	if err := verifyPhoneFiles(ctx, dir); err != nil {
+	if err := verifyPhoneFiles(ctx, dir, pin); err != nil {
 		return err
 	}
 	spec.LegacyPhoneLayout = !old.Capabilities.VirtIOSound
@@ -69,22 +69,58 @@ func usePhoneEngine(ctx context.Context, spec *vm.Spec, dir string) error {
 	return nil
 }
 
-func verifyPhoneFiles(ctx context.Context, dir string) error {
+func phoneManifestBytes(root *os.Root) ([]byte, string, error) {
+	info, err := root.Lstat("manifest.json")
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return nil, "", errors.New("无效的图形引擎清单")
+	}
+	f, err := root.Open("manifest.json")
+	if err != nil {
+		return nil, "", err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, info.Size()+1))
+	if err != nil || int64(len(data)) != info.Size() {
+		return nil, "", errors.New("图形引擎清单读取失败")
+	}
+	return data, fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+func verifyPhoneFiles(ctx context.Context, dir, pin string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	f, err := root.Open("manifest.json")
+	data, digest, err := phoneManifestBytes(root)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	if pin != "" && digest != pin {
+		return errors.New("图形兼容引擎清单与发布版本不符")
+	}
 	var manifest struct {
 		Files map[string]string `json:"files"`
 	}
-	if err := json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&manifest); err != nil {
+	if err := json.Unmarshal(data, &manifest); err != nil {
 		return err
+	}
+	if pin != "" {
+		// The pinned release lists every file next to fastqvm.exe. A local
+		// receipt must not be able to authorize extra DLLs in this directory.
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if name == "licenses" && entry.IsDir() {
+				continue
+			}
+			if !entry.Type().IsRegular() || (name != "manifest.json" && name != ".sinapis-component.json" && manifest.Files[name] == "") {
+				return errors.New("图形兼容引擎目录包含未验证的文件")
+			}
+		}
 	}
 	for _, name := range []string{"fastqvm.exe", "qemu-img.exe", "reims_vgpu_c.dll", "renderer-manifest.json", "vulkan-1.dll"} {
 		if manifest.Files[name] == "" {
