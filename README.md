@@ -109,13 +109,17 @@ Extract the ReimV launcher to a writable directory and place the native FastQVM 
 
 Unlock the guest in the device viewport, install IPAs once the guest agent is ready, and use `.\reimvctl.exe vm stop VM_ID` for a graceful shutdown. The close dialog lets you choose whether to shut down active devices or leave them running. See [docs/windows-test.md](docs/windows-test.md) and [docs/windows-ios-devloop.md](docs/windows-ios-devloop.md).
 
+### Linux x64 preview
+
+[Installation, checks and release instructions](docs/linux.md) · Extract `reimv-*-linux-amd64.tar.gz` on an executable filesystem. Run `./reimv` for the desktop or `./reimv doctor` to check the host. The launcher contains no engine or guest images. Native restore requires the matching Linux FastQVM package. Linux iOS boot has not yet been verified for this release.
+
 ### Linux / WSL CLI
 
 Register and control an existing `vphone-linux` bundle:
 
 ```sh
 reimv doctor
-reimv vm create --name myphone --directory /absolute/path/to/vm --runtime /absolute/path/to/vphone-linux --cid 3 --endpoint vsock://3:1339
+reimv vm create --engine vphone-linux --name myphone --directory /absolute/path/to/vm --runtime /absolute/path/to/vphone-linux --cid 3 --endpoint vsock://3:1339
 reimv vm list
 reimv vm start VM_ID
 reimv ios health --endpoint vsock://3:1339
@@ -155,7 +159,7 @@ Rerun an interrupted download to resume automatically. Use `--cache DIR` to sele
 
 ## Build from Source
 
-Requires Go 1.26+ and Python 3 (for packaging). Linux native UI builds require X11/XCB, Vulkan, and Pango/Cairo development headers; macOS GUI builds require CGO and the Apple SDK on macOS.
+Requires Go 1.26+ and Python 3 (for packaging). The default Linux launcher cross-compiles with pure Go and loads X11/XCB, Vulkan and Pango/Cairo at runtime; macOS GUI builds require CGO and the Apple SDK on macOS.
 
 ```sh
 go test -mod=vendor ./...

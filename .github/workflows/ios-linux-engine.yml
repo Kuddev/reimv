@@ -1,94 +1,109 @@
-name: Native Linux iOS engine with graphics
+name: Linux x64 release candidate
 
 on:
-  push:
-    branches: [sinapis/native-renderer]
-    paths:
-      - .github/workflows/ios-linux-engine.yml
-      - scripts/ios-engine/build-linux.sh
-      - scripts/ios-engine/build-nettle.sh
-      - scripts/ios-engine/prepare.py
-      - scripts/ios-engine/display-test.py
-      - scripts/ios-engine/tests/d3d11-shared.c
-      - scripts/ios-engine/smoke.py
-      - scripts/ios-engine/test_smoke.py
-      - scripts/ios-engine/package-linux.py
-      - scripts/ios-engine/patches/**
-      - engine/qemu/**
-      - engine/include/sinapis_frames.h
-      - engine/framebus/display_probe.c
   workflow_dispatch:
-    inputs:
-      renderer_run:
-        description: Verified Linux renderer artifact run
-        required: true
-        default: '47329240581'
-      renderer_sha256:
-        description: Verified SHA256 of the renderer runtime archive
-        required: true
-        default: 0fdf65b92f5cd01c035302d24c45b765379126be6c9d27d001257a01d5a4d1cf
 
 permissions:
   contents: read
   actions: read
 
 jobs:
-  linux-graphics:
+  renderer:
+    uses: ./.github/workflows/ios-renderer.yml
+    with:
+      linux_only: true
+  restore:
+    uses: ./.github/workflows/ios-restore.yml
+    with:
+      linux_only: true
+  release:
+    needs: [renderer, restore]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 100
+    env:
+      GOWORK: 'off'
+      SINAPIS_BUILD_JOBS: '2'
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch verified renderer
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RENDERER_RUN: ${{ inputs.renderer_run || '47329240581' }}
-          RENDERER_SHA256: ${{ inputs.renderer_sha256 || '0fdf65b92f5cd01c035302d24c45b765379126be6c9d27d001257a01d5a4d1cf' }}
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      # Only use artifacts built at this revision in this workflow run.
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-ios-renderer-linux-amd64
+          path: ${{ runner.temp }}/renderer-artifact
+      - uses: actions/download-artifact@v4
+        with:
+          name: sinapis-native-restore-linux-amd64
+          path: ${{ runner.temp }}/restore-artifact
+      - name: Verify components and install dependencies
         run: |
-          gh run download "$RENDERER_RUN" --repo "$GITHUB_REPOSITORY" --name native-ios-renderer-linux-amd64 --dir "$RUNNER_TEMP/renderer-artifact"
-          cd "$RUNNER_TEMP/renderer-artifact"
-          sha256sum -c SHA256SUMS
-          printf '%s  sinapis-ios-renderer-linux-amd64.tar.gz\n' "$RENDERER_SHA256" | sha256sum -c -
+          (cd "$RUNNER_TEMP/renderer-artifact" && sha256sum -c SHA256SUMS)
+          (cd "$RUNNER_TEMP/restore-artifact" && sha256sum -c SHA256SUMS.txt)
           mkdir "$RUNNER_TEMP/renderer-runtime"
-          tar -xzf sinapis-ios-renderer-linux-amd64.tar.gz -C "$RUNNER_TEMP/renderer-runtime"
-      - name: Install build dependencies
-        run: |
+          tar -xzf "$RUNNER_TEMP/renderer-artifact/sinapis-ios-renderer-linux-amd64.tar.gz" -C "$RUNNER_TEMP/renderer-runtime"
           sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get update
-          sudo apt-get install -y ninja-build python3-venv cmake pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libpng-dev libtasn1-6-dev libgmp-dev libzstd-dev libvulkan1 mesa-vulkan-drivers patchelf
+          sudo apt-get install -y build-essential clang lld git curl m4 ninja-build python3-venv cmake pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libpng-dev libtasn1-6-dev libgmp-dev libzstd-dev libfdt-dev zlib1g-dev libvulkan1 mesa-vulkan-drivers patchelf xvfb xauth x11-utils libpangocairo-1.0-0 libxcb-cursor0 fonts-noto-cjk
           python3 -m venv "$RUNNER_TEMP/build-tools"
           "$RUNNER_TEMP/build-tools/bin/pip" install meson==1.9.1
           echo "$RUNNER_TEMP/build-tools/bin" >> "$GITHUB_PATH"
-      - name: Build and exercise Linux engine
+      - name: Build FastQVM and exercise the board and display
         env:
           SINAPIS_ENGINE_BUILD: ${{ runner.temp }}/linux-engine
           SINAPIS_RENDERER_PREFIX: ${{ runner.temp }}/renderer-runtime
-          SINAPIS_BUILD_JOBS: '2'
         run: |
           python3 scripts/ios-engine/test_smoke.py
           bash scripts/ios-engine/build-linux.sh
-      - name: Package engine and corresponding source
+      - name: Stage and test the relocated engine and restore tools
         run: |
-          mkdir -p "$RUNNER_TEMP/package/runtime/lib"
-          cp "$RUNNER_TEMP/linux-engine/build/qemu-system-aarch64" "$RUNNER_TEMP/linux-engine/build/qemu-img" "$RUNNER_TEMP/package/runtime/"
-          cp "$RUNNER_TEMP/renderer-runtime/lib/libreims_vgpu_c.so" "$RUNNER_TEMP/package/runtime/lib/"
-          cp "$RUNNER_TEMP/linux-engine/"*-smoke.json "$RUNNER_TEMP/linux-engine/smoke.json" "$RUNNER_TEMP/package/runtime/"
-          cp "$RUNNER_TEMP/renderer-runtime/NOTICE" "$RUNNER_TEMP/package/runtime/"
-          patchelf --set-rpath '$ORIGIN/lib' "$RUNNER_TEMP/package/runtime/qemu-system-aarch64"
-          cp "$RUNNER_TEMP/linux-engine/qemu/COPYING" "$RUNNER_TEMP/package/runtime/QEMU-COPYING"
-          python3 scripts/ios-engine/package-linux.py --runtime "$RUNNER_TEMP/package/runtime" --sources "$RUNNER_TEMP/system-library-sources"
-          python3 scripts/ios-engine/smoke.py --qemu "$RUNNER_TEMP/package/runtime/qemu-system-aarch64" --out "$RUNNER_TEMP/package/runtime/relocated-smoke.json"
-          python3 scripts/ios-engine/smoke.py --graphics --qemu "$RUNNER_TEMP/package/runtime/qemu-system-aarch64" --out "$RUNNER_TEMP/package/runtime/apple-pv-smoke.json"
-          tar -czf "$RUNNER_TEMP/package/sinapis-ios-engine-linux-amd64.tar.gz" -C "$RUNNER_TEMP/package/runtime" .
-          tar --exclude=.git -czf "$RUNNER_TEMP/package/sinapis-ios-engine-source.tar.gz" -C "$RUNNER_TEMP/linux-engine" qemu lzfse
-          tar -czf "$RUNNER_TEMP/package/sinapis-system-library-source.tar.gz" -C "$RUNNER_TEMP/system-library-sources" .
-          cp "$RUNNER_TEMP/linux-engine/"nettle-*.tar.gz "$RUNNER_TEMP/package/"
-          cp "$RUNNER_TEMP/renderer-artifact/sinapis-ios-renderer-source.tar.gz" "$RUNNER_TEMP/package/"
-          cd "$RUNNER_TEMP/package"
-          sha256sum *.tar.gz > SHA256SUMS
+          work="$RUNNER_TEMP/linux-engine"
+          renderer="$RUNNER_TEMP/renderer-runtime"
+          runtime="$RUNNER_TEMP/runtime"
+          mkdir -p "$runtime/lib" "$runtime/licenses" "$RUNNER_TEMP/release"
+          cp "$work/build/fastqvm" "$work/build/qemu-img" "$runtime/"
+          cp "$renderer/lib/libreims_vgpu_c.so" "$runtime/lib/"
+          cp "$renderer/NOTICE" "$runtime/"
+          cp "$renderer/manifest.json" "$runtime/renderer-manifest.json"
+          cp "$work/"*-smoke.json "$work/smoke.json" "$runtime/"
+          cp "$work/qemu/COPYING" "$runtime/QEMU-COPYING"
+          cp "$work/qemu/"{LICENSE,COPYING_GPL-3.0,COPYING_AGPL-3.0} "$runtime/licenses/"
+          unzip -q "$RUNNER_TEMP/restore-artifact/reimv-restore-linux-amd64.zip" -d "$runtime/restore-tools"
+          python3 scripts/ios-engine/package-linux.py --runtime "$runtime" --sources "$RUNNER_TEMP/system-library-sources"
+          mv "$renderer" "$renderer.hidden"
+          python3 scripts/ios-engine/smoke.py --graphics --qemu "$runtime/fastqvm" --out "$RUNNER_TEMP/apple-pv-smoke.json"
+          python3 scripts/ios-engine/vsock-smoke.py --qemu "$runtime/fastqvm" --out "$RUNNER_TEMP/vsock-relocated.json"
+          "$runtime/qemu-img" --version
+          python3 engine/restore/test_core.py "$runtime/restore-tools/sinapis-restore-core"
+      - name: Bind the exact engine archive to the launcher and test both packages
+        run: |
+          out="$RUNNER_TEMP/release"
+          version=$(python3 -c 'from scripts.build import VERSION; print(VERSION)')
+          engine="$out/reimv-engine-$version-linux-amd64.tar.gz"
+          tar -czf "$engine" -C "$RUNNER_TEMP/runtime" .
+          python3 scripts/build.py --target linux-amd64 --linux-engine "$engine"
+          cp "build/reimv-$version-linux-amd64.tar.gz" "$out/"
+          mkdir "$RUNNER_TEMP/launcher"
+          tar -xzf "$out/reimv-$version-linux-amd64.tar.gz" -C "$RUNNER_TEMP/launcher"
+          python3 scripts/smoke.py "$RUNNER_TEMP/launcher/reimv"
+          xvfb-run -a -s '-screen 0 1440x900x24' python3 scripts/smoke_linux.py "$RUNNER_TEMP/launcher/reimv"
+          pin="$version:$(stat -c %s "$engine"):$(sha256sum "$engine" | cut -d' ' -f1)"
+          REIMV_TEST_LINUX_ENGINE="$engine" go test -mod=vendor -count=1 -run '^TestLinuxReleaseArchive$' \
+            -ldflags "-X github.com/Kuddev/reimv/internal/nativecomponents.linuxEnginePin=$pin" ./internal/nativecomponents
+          go test -mod=vendor ./internal/nativecomponents ./internal/nativeios
+      - name: Include corresponding sources and checksums (no guest images)
+        run: |
+          out="$RUNNER_TEMP/release"
+          tar --exclude=.git -czf "$out/reimv-linux-engine-source.tar.gz" -C "$RUNNER_TEMP/linux-engine" qemu lzfse -C "$GITHUB_WORKSPACE" scripts/ios-engine engine/framebus engine/include
+          tar -czf "$out/reimv-linux-libraries-source.tar.gz" -C "$RUNNER_TEMP/system-library-sources" .
+          cp "$RUNNER_TEMP/linux-engine/"nettle-*.tar.gz "$out/"
+          cp "$RUNNER_TEMP/renderer-artifact/sinapis-ios-renderer-source.tar.gz" "$out/reimv-linux-renderer-source.tar.gz"
+          cp "$RUNNER_TEMP/restore-artifact/reimv-restore-source.zip" "$out/reimv-linux-restore-source.zip"
+          cd "$out"
+          sha256sum *.tar.gz *.zip > SHA256SUMS-linux-amd64.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: sinapis-ios-engine-linux-amd64-graphics
-          retention-days: 7
-          path: |
-            ${{ runner.temp }}/package/*.tar.gz
-            ${{ runner.temp }}/package/SHA256SUMS
+          name: reimv-linux-amd64-release
+          if-no-files-found: error
+          path: ${{ runner.temp }}/release/*

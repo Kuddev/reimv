@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,6 +48,21 @@ func tarGzData(t *testing.T, files map[string][]byte) []byte {
 }
 
 func TestLinuxPackagesAndReleaseBaseOverride(t *testing.T) {
+	old := linuxEnginePin
+	t.Cleanup(func() { linuxEnginePin = old })
+	for _, pin := range []string{"", "broken", "x:100:foo", "x:0:" + strings.Repeat("a", 64)} {
+		linuxEnginePin = pin
+		if packages := LinuxPackages(); len(packages) != 1 || packages[0].ID != "ios-boot-roms" {
+			t.Fatalf("unverified engine for %q: %+v", pin, packages)
+		}
+	}
+	linuxEnginePin = "0.1.9-rc.5:12345:" + strings.Repeat("a", 64)
+	t.Setenv("SINAPIS_RELEASE_BASE_URL", "")
+	engine := LinuxPackages()[0]
+	if !slices.Contains(engine.Required, "fastqvm") || !slices.Contains(engine.Required, "restore-tools/sinapis-restore-core") ||
+		engine.Sources[0].Artifact.URLs[0] != "https://github.com/Kuddev/reimv/releases/download/v0.1.9-rc.5/reimv-engine-0.1.9-rc.5-linux-amd64.tar.gz" {
+		t.Fatalf("wrong release layout: %+v", engine)
+	}
 	t.Setenv("SINAPIS_RELEASE_BASE_URL", "https://mirror.example.test/sinapis")
 	pkgs := PackagesFor("linux", "amd64")
 	if len(pkgs) != 2 {
@@ -66,6 +82,46 @@ func TestLinuxPackagesAndReleaseBaseOverride(t *testing.T) {
 	}
 }
 
+// Release CI exercises the exact launcher pin with the normal verified
+// download, extraction and reuse path. No GitHub upload is needed first.
+func TestLinuxReleaseArchive(t *testing.T) {
+	archive := os.Getenv("REIMV_TEST_LINUX_ENGINE")
+	if archive == "" {
+		t.Skip("set REIMV_TEST_LINUX_ENGINE and link the matching linuxEnginePin")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/"+filepath.Base(archive) {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, archive)
+	}))
+	defer srv.Close()
+	t.Setenv("SINAPIS_RELEASE_BASE_URL", srv.URL)
+	pkg := LinuxPackages()[0]
+	if pkg.ID != "ios-engine" {
+		t.Fatal("missing Linux release pin")
+	}
+	cache, err := store.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	installer := Installer{Root: t.TempDir(), Cache: cache}
+	for _, reuse := range []bool{false, true} {
+		result, err := installer.Ensure(t.Context(), pkg, nil)
+		if err != nil || result.Reused != reuse {
+			t.Fatalf("installation (reuse=%t): %+v %v", reuse, result, err)
+		}
+		for _, exe := range []string{"fastqvm", "qemu-img", "restore-tools/sinapis-restore-core"} {
+			info, err := os.Stat(filepath.Join(result.Directory, exe))
+			if err != nil || info.Mode()&0100 == 0 {
+				t.Fatalf("not executable after install: %s (%v)", exe, err)
+			}
+		}
+	}
+}
+
 func TestInstallerUnpacksTarGzPackage(t *testing.T) {
 	bin := []byte("#!/bin/sh\necho ok\n")
 	lib := []byte("ELF-fake-reims")
@@ -77,7 +133,7 @@ func TestInstallerUnpacksTarGzPackage(t *testing.T) {
 		"schema":   1,
 		"platform": "linux-amd64",
 		"files": map[string]string{
-			"qemu-system-aarch64":    hash(bin),
+			"fastqvm":                hash(bin),
 			"lib/libreims_vgpu_c.so": hash(lib),
 		},
 	})
@@ -85,7 +141,7 @@ func TestInstallerUnpacksTarGzPackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := tarGzData(t, map[string][]byte{
-		"./qemu-system-aarch64":    bin,
+		"./fastqvm":                bin,
 		"./lib/libreims_vgpu_c.so": lib,
 		"./manifest.json":          manifest,
 	})
@@ -103,7 +159,7 @@ func TestInstallerUnpacksTarGzPackage(t *testing.T) {
 	pkg := Package{
 		ID:       "ios-engine",
 		Platform: "linux-amd64",
-		Required: []string{"manifest.json", "qemu-system-aarch64", "lib/libreims_vgpu_c.so"},
+		Required: []string{"manifest.json", "fastqvm", "lib/libreims_vgpu_c.so"},
 		Sources: []Source{{
 			Artifact: store.Artifact{
 				ID:     "ios-engine-linux-test",

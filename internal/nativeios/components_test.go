@@ -11,6 +11,7 @@ import (
 
 	"github.com/Kuddev/reimv/internal/engine"
 	"github.com/Kuddev/reimv/internal/nativecomponents"
+	"github.com/Kuddev/reimv/internal/provision"
 	"github.com/Kuddev/reimv/internal/store"
 )
 
@@ -78,16 +79,15 @@ func TestLinuxComponentsPinBeforeDownloadAndReuseVerifiedCache(t *testing.T) {
 	p.RestoreHelper = filepath.Join(d.Root, "restore")
 	plan := filepath.Join(work, "host-components.json")
 	emit := func(string, int64, int64) {}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := d.installForPlatform(ctx, work, p, "linux", "amd64", emit); !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled install: %v", err)
+	// No published binary pin in source builds. Do not save a dead plan
+	// that blocks a subsequent release build from fetching its engine.
+	if _, err := d.installForPlatform(context.Background(), work, p, "linux", "amd64", emit); !errors.Is(err, provision.ErrWaiting) {
+		t.Fatalf("missing engine: %v", err)
 	}
-	var packages []nativecomponents.Package
-	if err := readJSON(plan, &packages); err != nil || len(packages) != 2 || packages[0].Platform != "linux-amd64" ||
-		packages[0].ID != "ios-engine" || packages[1].ID != "ios-boot-roms" {
-		t.Fatalf("wrong platform plan: %+v %v", packages, err)
+	if _, err := os.Stat(plan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pinned a dead plan: %v", err)
 	}
+	packages := []nativecomponents.Package{{ID: "ios-engine", Platform: "linux-amd64"}, {ID: "ios-boot-roms", Platform: "linux-amd64"}}
 	cache, err := d.downloadCache()
 	if err != nil {
 		t.Fatal(err)
@@ -118,10 +118,14 @@ func TestLinuxComponentsPinBeforeDownloadAndReuseVerifiedCache(t *testing.T) {
 	if err != nil || installed.Runtime == p.Runtime || installed.RestoreHelper != p.RestoreHelper || installed.FirmwareHelper != p.FirmwareHelper {
 		t.Fatalf("installed=%+v err=%v", installed, err)
 	}
+	write(t, filepath.Join(installed.Runtime, exe), []byte("damaged"))
 	write(t, installed.OpenAVB, []byte("changed"))
 	again, err := d.installForPlatform(context.Background(), work, installed, "linux", "amd64", emit)
 	if err != nil || again != installed {
 		t.Fatalf("did not reuse pinned components: %+v %v", again, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(again.Runtime, exe)); err != nil || string(data) != "engine" {
+		t.Fatalf("managed engine was not repaired: %q %v", data, err)
 	}
 	if data, err := os.ReadFile(again.OpenAVB); err != nil || string(data) != "avb" {
 		t.Fatalf("failed to repair from cache: %q %v", data, err)
@@ -130,7 +134,7 @@ func TestLinuxComponentsPinBeforeDownloadAndReuseVerifiedCache(t *testing.T) {
 		t.Fatal("accepted a Linux plan as Windows components")
 	}
 	// 旧计划仍可复用引导 ROM，但不能再取回旧引擎覆盖本机的 FastQVM。
-	packages[0] = nativecomponents.LinuxPackages()[0]
+	packages[0].Required = []string{"manifest.json", "qemu-system-aarch64"}
 	if err := writeJSON(plan, packages); err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +146,22 @@ func TestLinuxComponentsPinBeforeDownloadAndReuseVerifiedCache(t *testing.T) {
 	got, err := d.installForPlatform(context.Background(), work, p, "linux", "amd64", emit)
 	if err != nil || got.Runtime != p.Runtime || got.OpenAVB != installed.OpenAVB || got.OpenSEP != installed.OpenSEP {
 		t.Fatalf("lost portable FastQVM or verified ROMs: %+v %v", got, err)
+	}
+	// A manually extracted release still uses the independently verified
+	// ROMs, and discovers the Linux helper without looking on PATH.
+	p.CatalogID, p.RestoreHelper = "ios-iphone17-3-23g90-cloud-23e5207q", ""
+	if err := writeJSON(plan, packages[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.installForPlatform(context.Background(), work, p, "linux", "amd64", emit); !errors.Is(err, provision.ErrWaiting) {
+		t.Fatalf("missing restore helper: %v", err)
+	}
+	helper := filepath.Join(p.Runtime, "restore-tools", "sinapis-restore-core")
+	write(t, helper, []byte("restore"))
+	write(t, filepath.Join(filepath.Dir(helper), "manifest.json"), []byte(`{"schema":1}`))
+	got, err = d.installForPlatform(context.Background(), work, p, "linux", "amd64", emit)
+	if err != nil || got.Runtime != p.Runtime || got.RestoreHelper != helper || got.OpenSEP != installed.OpenSEP {
+		t.Fatalf("portable catalog: %+v %v", got, err)
 	}
 }
 

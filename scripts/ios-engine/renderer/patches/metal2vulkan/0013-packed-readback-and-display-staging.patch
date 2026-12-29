@@ -1,0 +1,135 @@
+diff --git a/crates/metal2vulkan-runtime/src/buffer_texture.rs b/crates/metal2vulkan-runtime/src/buffer_texture.rs
+--- a/crates/metal2vulkan-runtime/src/buffer_texture.rs
++++ b/crates/metal2vulkan-runtime/src/buffer_texture.rs
+@@ -2060,9 +2060,9 @@
+         host: &HostLayout,
+         bytes: &mut [u8],
+     ) -> Result<(), Error> {
+-        let mut packed = vec![0u8; host.packed_len() as usize];
+         let (start, inside) = self.region_layout(region, host);
+         if let Some(past) = self.past() {
++            let mut packed = vec![0u8; host.packed_len() as usize];
+             for (at, to) in inside.rows() {
+                 let row = start + at as u64;
+                 for (into, source, len) in self.past_runs(call, (row, host.row_bytes), past)? {
+@@ -2075,8 +2075,25 @@
+             host.unpack(&packed, bytes);
+             return Ok(());
+         }
+-        let (source, _) = self.bytes(call, start, inside.host_len())?;
++        let (source, end) = self.bytes(call, start, inside.host_len())?;
+         let n = host.row_bytes as usize;
++        let len = host.packed_len() as usize;
++        // getBytes into a tightly packed, separate destination needs no
++        // full-frame temporary. Keep the gather path for overlap, irregular
++        // destinations and split backing stores, including error semantics.
++        let target = bytes.as_mut_ptr().addr();
++        if host.is_packed() && len <= bytes.len()
++            && (target.saturating_add(len) <= source.addr()
++                || source.addr().saturating_add((end - start) as usize) <= target)
++        {
++            for (at, to) in inside.rows() {
++                // SAFETY: bytes() checked the mapped span. The packed rows
++                // are disjoint from it and contained in the output slice.
++                unsafe { std::ptr::copy_nonoverlapping(source.add(at), bytes[to..].as_mut_ptr(), n) };
++            }
++            return Ok(());
++        }
++        let mut packed = vec![0u8; len];
+         for (at, to) in inside.rows() {
+             // SAFETY: as in `write`.
+             unsafe { std::ptr::copy_nonoverlapping(source.add(at), packed[to..].as_mut_ptr(), n) };
+diff --git a/crates/metal2vulkan-runtime/src/copy_plan.rs b/crates/metal2vulkan-runtime/src/copy_plan.rs
+--- a/crates/metal2vulkan-runtime/src/copy_plan.rs
++++ b/crates/metal2vulkan-runtime/src/copy_plan.rs
+@@ -546,6 +546,13 @@
+     /// rows that overlap are written in order, image by image and row by row, so the later
+     /// row's bytes stay.
+     pub(super) fn unpack(&self, packed: &[u8], host: &mut [u8]) {
++        // Full-resolution F7 frames have tightly packed rows. A single copy
++        // avoids thousands of small transfers from the mapped staging area.
++        if self.is_packed() {
++            let len = self.packed_len() as usize;
++            host[..len].copy_from_slice(&packed[..len]);
++            return;
++        }
+         let n = self.row_bytes as usize;
+         for (h, p) in self.rows() {
+             host[h..h + n].copy_from_slice(&packed[p..p + n]);
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -5662,6 +5662,37 @@
+         self.replace(region, level, slice, upload, bytes_per_row, bytes_per_image)
+     }
+ 
++    /// Fill a freshly created display image directly in its upload buffer.
++    /// A false result means no copy was queued: the caller can use the
++    /// ordinary replace_region path. The loan ends before queue submission.
++    #[cfg(windows)]
++    pub fn try_stage_display(
++        &self,
++        row: u64,
++        fill: impl FnOnce(&mut [u8]) -> bool,
++    ) -> Result<bool, Error> {
++        let Storage::Image(image) = self.storage() else {
++            return Ok(false);
++        };
++        if !image.takes_staging_copies()
++            || !matches!(image.owner, Owner::Runtime { .. })
++            || self.0.parent.is_some()
++            || self.texture_type() != TextureType::Type2D
++            || !matches!(self.pixel_format(), PixelFormat::BGRA8Unorm | PixelFormat::RGBA8Unorm | PixelFormat::RGBA16Float)
++        {
++            return Ok(false);
++        }
++        let region = Region::new_2d(0, 0, self.width(), self.height());
++        let Some(copy) = self.host_copy("replace_region", &region, 0, 0, row, 0)? else {
++            return Ok(false);
++        };
++        if !copy.host.is_packed() || copy.host.row_bytes != row {
++            return Ok(false);
++        }
++        self.refuse_detached_texels()?;
++        image.try_staging_write(image, buffer_image_copy(&copy.region), copy.host.packed_len(), fill)
++    }
++
+     /// `replace_region` from `bytes`, whichever form (the two above).
+     fn replace(
+         &self,
+diff --git a/crates/metal2vulkan-runtime/src/texture/staging_copy.rs b/crates/metal2vulkan-runtime/src/texture/staging_copy.rs
+--- a/crates/metal2vulkan-runtime/src/texture/staging_copy.rs
++++ b/crates/metal2vulkan-runtime/src/texture/staging_copy.rs
+@@ -591,6 +591,20 @@
+         len: u64,
+         fill: impl FnOnce(&mut [u8]),
+     ) -> Result<bool, Error> {
++        self.try_staging_write(keeper, copy, len, |bytes| {
++            fill(bytes);
++            true
++        })
++    }
++
++    // A display loan can fail. Never queue a partially initialized upload.
++    pub(super) fn try_staging_write(
++        &self,
++        keeper: &Arc<Image>,
++        copy: vk::BufferImageCopy,
++        len: u64,
++        fill: impl FnOnce(&mut [u8]) -> bool,
++    ) -> Result<bool, Error> {
+         let raw = {
+             let detached = lock(&self.detached);
+             if detached.is_some() || !self.nothing_staged() {
+@@ -599,7 +613,10 @@
+             self.raw.get()
+         };
+         let mut bytes = StagedBytes::new(&self.device, len)?;
+-        fill(bytes.bytes());
++        if !fill(bytes.bytes()) {
++            bytes.free(&self.device);
++            return Ok(false);
++        }
+         let work = Work {
+             keeper: Arc::downgrade(keeper),
+             raw,

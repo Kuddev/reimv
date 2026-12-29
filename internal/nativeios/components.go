@@ -53,17 +53,24 @@ func (d Driver) installHostComponents(ctx context.Context, work string, p Inputs
 func (d Driver) installForPlatform(ctx context.Context, work string, p Inputs, goos, arch string, progress func(string, int64, int64)) (Inputs, error) {
 	var packages []nativecomponents.Package
 	plan := filepath.Join(work, "host-components.json")
+	linux := goos == "linux" && arch == "amd64" && d.InstallComponents == nil
+	defaultRuntime := filepath.Join(d.Root, "engines", "sinapis-ios")
+	if linux && p.Runtime == defaultRuntime && p.CatalogID != "" {
+		// A waiting task may now have a portable engine beside the launcher.
+		p.Runtime = d.catalogRuntime()
+	}
 	if err := readJSON(plan, &packages); errors.Is(err, os.ErrNotExist) {
-		// Linux portable packages already supply their own runtime. Only
-		// bootstrap a missing default runtime, never replace explicit inputs.
-		if goos == "linux" && d.InstallComponents == nil {
-			if p.Runtime != filepath.Join(d.Root, "engines", "sinapis-ios") || checkEngine(p.Runtime) == nil {
-				return p, nil
-			}
+		// Leave explicitly supplied provisioning inputs alone. A catalog
+		// install still needs boot ROMs and firmware tools with a local engine.
+		if linux && p.CatalogID == "" && (p.Runtime != defaultRuntime || checkEngine(p.Runtime) == nil) {
+			return p, nil
 		}
 		packages = nativecomponents.PackagesFor(goos, arch)
 		if len(packages) == 0 {
 			return p, nil
+		}
+		if linux && len(packages) == 1 && checkEngine(p.Runtime) != nil {
+			return p, waiting("此启动器未绑定 Linux 引擎，请将 Linux x64 完整引擎解压到启动器旁的 engine/ 目录后重试，或改用配套发布版启动器。")
 		}
 		if err = writeJSON(plan, packages); err != nil {
 			return p, err
@@ -79,6 +86,13 @@ func (d Driver) installForPlatform(ctx context.Context, work string, p Inputs, g
 		// 已固定的旧组件只包含 QEMU。不能下载后覆盖现有 FastQVM，或把旧程序改名使用。
 		// 新版组件包已直接提供 FastQVM；如果用户本地已放置完整引擎或恢复工具，也优先复用。
 		var local nativecomponents.Base
+		managed := filepath.Join(d.Root, "engines", "components", "ios-engine")
+		if linux && len(packages) == 1 {
+			if err := checkEngine(p.Runtime); err != nil {
+				return p, err
+			}
+			local.Runtime = p.Runtime
+		}
 		for _, pkg := range packages {
 			if pkg.ID != "ios-engine" {
 				continue
@@ -89,7 +103,8 @@ func (d Driver) installForPlatform(ctx context.Context, work string, p Inputs, g
 					return p, waiting("当前下载包不包含 FastQVM，请将完整引擎放入 %s 后重试（%v）", p.Runtime, err)
 				}
 				local.Runtime = p.Runtime
-			} else if checkEngine(p.Runtime) == nil {
+			} else if (!linux || !containsPath(managed, p.Runtime)) && checkEngine(p.Runtime) == nil {
+				// Re-verify managed Linux libraries and restore tools on retry.
 				local.Runtime = p.Runtime
 			}
 		}
@@ -131,6 +146,14 @@ func (d Driver) installForPlatform(ctx context.Context, work string, p Inputs, g
 	p.Runtime, p.OpenAVB, p.OpenSEP = paths.Runtime, paths.OpenAVB, paths.OpenSEP
 	if paths.RestoreHelper != "" {
 		p.RestoreHelper = paths.RestoreHelper
+	}
+	if linux && p.CatalogID != "" {
+		if p.RestoreHelper == "" || containsPath(filepath.Join(d.Root, "engines", "components", "ios-engine"), p.RestoreHelper) {
+			p.RestoreHelper = findLocalRestoreHelper(d.Root, p.Runtime, "")
+		}
+		if !isRegularNonEmpty(p.RestoreHelper) {
+			return p, waiting("Linux 恢复工具缺失，请将 sinapis-restore-core 和配套 manifest.json 放入 %s 后重试。", filepath.Join(p.Runtime, "restore-tools"))
+		}
 	}
 	// A managed executable may still exist after a DLL was removed or
 	// damaged. Recheck the whole package on retry; leave manual tools alone.

@@ -28,6 +28,11 @@ func (i Installer) EnsureBaseWithLocal(ctx context.Context, platform string, loc
 	case "windows-amd64":
 		needed["ios-restore"] = true
 	case "linux-amd64":
+		// Standalone builds can pin the ROMs alongside a local FastQVM.
+		if len(packages) == 1 && local.Runtime != "" {
+			delete(needed, "ios-engine")
+			result.Runtime = local.Runtime
+		}
 	default:
 		return result, errors.New("unsupported native component platform")
 	}

@@ -21,16 +21,7 @@ func (d Driver) catalogInputs(r provision.Record) (Inputs, error) {
 	if err != nil {
 		return Inputs{}, err
 	}
-	directory := filepath.Join(d.Root, "engines", "sinapis-ios")
-	if exe, err := os.Executable(); err == nil {
-		// 便携包已经包含 engine/；不能要求用户再复制到配置目录。
-		beside := filepath.Join(filepath.Dir(exe), "engine")
-		if _, err := os.Stat(engine.NativeExecutable(directory)); errors.Is(err, os.ErrNotExist) {
-			if _, err := os.Stat(engine.NativeExecutable(beside)); err == nil {
-				directory = beside
-			}
-		}
-	}
+	directory := d.catalogRuntime()
 	suffix := ""
 	if runtime.GOOS == "windows" {
 		suffix = ".exe"
@@ -43,6 +34,19 @@ func (d Driver) catalogInputs(r provision.Record) (Inputs, error) {
 		FirmwareHelper: findFirmwareHelper(d.Root, directory, suffix),
 		OpenAVB:        filepath.Join(directory, "OpenAVB.bin"), OpenSEP: filepath.Join(directory, "OpenSEP.bin"),
 		IPhone: Image{URL: v.URL}, CloudOS: Image{URL: v.PCC.URL}, Scale: scale, DisplayHz: engine.DefaultDisplayHz}, nil
+}
+
+func (d Driver) catalogRuntime() string {
+	directory := filepath.Join(d.Root, "engines", "sinapis-ios")
+	if _, err := os.Stat(engine.NativeExecutable(directory)); errors.Is(err, os.ErrNotExist) {
+		if exe, err := os.Executable(); err == nil {
+			beside := filepath.Join(filepath.Dir(exe), "engine")
+			if _, err := os.Stat(engine.NativeExecutable(beside)); err == nil {
+				return beside
+			}
+		}
+	}
+	return directory
 }
 
 // A portable FastQVM installation and the Swift firmware helper may come

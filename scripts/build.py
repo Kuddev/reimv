@@ -2,17 +2,84 @@
 """Build native launchers and a portable archive; never download guest OS assets."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import plistlib
 import shutil
+import stat
 import subprocess
 import sys
+import tarfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.9-rc.4"
+VERSION = "0.1.9-rc.5"
+
+
+def linux_engine_pin(path):
+    expected = f"reimv-engine-{VERSION}-linux-amd64.tar.gz"
+    if path.name != expected:
+        raise ValueError(f"expected filename {expected}")
+    executables = {"fastqvm", "qemu-img", "restore-tools/sinapis-restore-core"}
+    required = executables | {"manifest.json", "lib/libreims_vgpu_c.so", "NOTICE",
+                              "QEMU-COPYING", "restore-tools/manifest.json"}
+    if not 0 < path.stat().st_size <= 1 << 30:
+        raise ValueError("engine archive must be non-empty and at most 1 GiB")
+    seen = set()
+    with path.open("rb") as source:
+        with tarfile.open(fileobj=source, mode="r:gz") as engine:
+            for member in engine:
+                name = member.name.removeprefix("./")
+                if name not in required:
+                    continue
+                if name in seen or not member.isfile():
+                    raise ValueError(f"expected a single regular file: {name}")
+                seen.add(name)
+                if name in executables and not member.mode & 0o111:
+                    raise ValueError(f"not executable: {name}")
+                if name == "manifest.json":
+                    manifest = json.load(engine.extractfile(member))
+                    if (not isinstance(manifest, dict) or type(manifest.get("schema")) is not int
+                            or manifest["schema"] != 1 or manifest.get("platform") != "linux-amd64"):
+                        raise ValueError("expected manifest.json schema 1, platform linux-amd64")
+        if required - seen:
+            raise ValueError("missing files: " + ", ".join(sorted(required - seen)))
+        source.seek(0)
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+        return {"version": VERSION, "bytes": source.tell(), "sha256": digest.hexdigest()}
+
+
+def write_linux_archives(archive, files, extra):
+    # Host permissions (especially on Windows) do not describe the Linux package.
+    with zipfile.ZipFile(archive, "w") as z, tarfile.open(archive.with_suffix(".tar.gz"), "w:gz") as tar:
+        def add(name, data):
+            mode = 0o755 if name in ("reimv", "reimv-frame-capture") else 0o644
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3  # Unix
+            entry.external_attr = (stat.S_IFREG | mode) << 16
+            z.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+            info = tarfile.TarInfo(name)
+            info.mode = mode
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+        for source, name in files:
+            add(name, source.read_bytes())
+        for name, data in extra:
+            add(name, data)
+
+
+def checksum(archive):
+    size = archive.stat().st_size
+    if size > 40_000_000:
+        raise SystemExit(f"Portable archive exceeds the 40 MB acceptance target: {archive.name}")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    archive.with_name(archive.name + ".sha256").write_bytes(f"{digest}  {archive.name}\n".encode())
+    return {"archive": str(archive), "bytes": size, "sha256": digest}
 
 
 def run(argv, env=None):
@@ -25,6 +92,8 @@ def main():
     parser.add_argument("--target", choices=[f"{osname}-{arch}" for osname in
                         ("windows", "linux", "darwin") for arch in ("amd64", "arm64")])
     parser.add_argument("--acceptance-tools", action="store_true", help="Include native acceptance scripts and frame capture")
+    parser.add_argument("--linux-engine", type=Path, metavar="PATH",
+                        help="Pin a separate Linux amd64 engine tarball without bundling it")
     args = parser.parse_args()
     if not args.go:
         parser.error("Go is required; use --go /path/to/go")
@@ -32,6 +101,14 @@ def main():
     target = args.target or subprocess.check_output(
         [go, "env", "GOOS", "GOARCH"], cwd=ROOT, text=True).strip().replace("\n", "-")
     osname, arch = target.split("-")
+    pin = None
+    if args.linux_engine:
+        if target != "linux-amd64":
+            parser.error("--linux-engine requires target linux-amd64")
+        try:
+            pin = linux_engine_pin(args.linux_engine)
+        except (OSError, EOFError, tarfile.TarError, ValueError) as exc:
+            parser.error(f"--linux-engine: {exc}")
     env = dict(os.environ, GOOS=osname, GOARCH=arch, GOWORK="off",
                CGO_ENABLED="1" if osname == "darwin" else "0")
     output = ROOT / "build" / target
@@ -39,6 +116,9 @@ def main():
     ext = ".exe" if osname == "windows" else ""
     gui = output / ("reimv" + ext)
     flags = f"-s -w -X github.com/Kuddev/reimv/internal/app.ReleaseVersion={VERSION}" + (" -H=windowsgui" if osname == "windows" else "")
+    if pin:
+        flags += (" -X github.com/Kuddev/reimv/internal/nativecomponents.linuxEnginePin="
+                  f"{pin['version']}:{pin['bytes']}:{pin['sha256']}")
     run([go, "build", "-mod=vendor", "-trimpath", "-ldflags=" + flags,
          "-o", str(gui), "./cmd/reimv"], env)
     if osname == "windows":
@@ -62,6 +142,7 @@ def main():
     else:
         files.append((gui, gui.name))
     if osname == "linux":
+        files.append((ROOT / "docs/linux.md", "docs/linux.md"))
         files.append((ROOT / "assets/icons/icon.png", "icons/reimv.png"))
     if osname == "windows":
         helper = output / "reimvctl.exe"
@@ -105,20 +186,23 @@ def main():
                 "files": {name: {"bytes": source.stat().st_size,
                                    "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
                           for source, name in files}}
+    if osname == "linux":
+        manifest["linux_engine"] = pin
     extra.append(("BUILD.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode()))
     suffix = f"-acceptance-{commit[:8]}" if args.acceptance_tools else ""
     archive = ROOT / "build" / f"reimv-{VERSION}-{target}{suffix}.zip"
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for source, name in files:
-            z.write(source, name)
-        for name, data in extra:
-            z.writestr(name, data)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    archive.with_suffix(".zip.sha256").write_text(f"{digest}  {archive.name}\n")
-    print(json.dumps({"archive": str(archive), "bytes": archive.stat().st_size,
-                      "sha256": digest}, ensure_ascii=False))
-    if archive.stat().st_size > 40_000_000:
-        raise SystemExit("Portable archive exceeds the 40 MB acceptance target")
+    if osname == "linux":
+        write_linux_archives(archive, files, extra)
+    else:
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for source, name in files:
+                z.write(source, name)
+            for name, data in extra:
+                z.writestr(name, data)
+    result = checksum(archive)
+    if osname == "linux":
+        result["tar_gz"] = checksum(archive.with_suffix(".tar.gz"))
+    print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":

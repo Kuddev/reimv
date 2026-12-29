@@ -3,6 +3,9 @@ name: Native iOS renderer portability
 on:
   workflow_call:
     inputs:
+      linux_only:
+        type: boolean
+        default: false
       windows_only:
         type: boolean
         default: false
@@ -60,6 +63,7 @@ jobs:
           name: native-ios-renderer-linux-diagnostics
           path: ${{ runner.temp }}/renderer-build.log
   windows-renderer:
+    if: ${{ !inputs.linux_only }}
     runs-on: windows-latest
     timeout-minutes: 75
     outputs:

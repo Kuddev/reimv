@@ -53,3 +53,5 @@ jobs:
           path: |
             build/*.zip
             build/*.zip.sha256
+            build/*.tar.gz
+            build/*.tar.gz.sha256

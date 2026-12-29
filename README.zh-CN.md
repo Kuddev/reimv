@@ -109,13 +109,17 @@ Windows x64 正式版 · [下载 ReimV v0.1.8](https://github.com/Kuddev/reimv/r
 
 在设备视图中解锁客体，待代理就绪后即可安装 IPA；使用 `.\reimvctl.exe vm stop VM_ID` 正常关机。关闭主窗口时，可选择关闭设备或让它继续在后台运行。详见 [Windows 安装与验收](docs/windows-test.md) 与 [Windows iOS 开发循环](docs/windows-ios-devloop.md)。
 
+### Linux x64 预览版
+
+[安装、验证和发布步骤](docs/linux.md) · 将 `reimv-*-linux-amd64.tar.gz` 解压到可执行的目录，运行 `./reimv` 打开图形界面，或用 `./reimv doctor` 检查环境。启动器不含引擎和系统镜像；原生恢复需要配套的 Linux FastQVM 完整引擎。尚未完成本版本 Linux iOS 开机验收。
+
 ### Linux / WSL CLI
 
 登记并操作已置备的 `vphone-linux` bundle：
 
 ```sh
 reimv doctor
-reimv vm create --name myphone --directory /absolute/path/to/vm --runtime /absolute/path/to/vphone-linux --cid 3 --endpoint vsock://3:1339
+reimv vm create --engine vphone-linux --name myphone --directory /absolute/path/to/vm --runtime /absolute/path/to/vphone-linux --cid 3 --endpoint vsock://3:1339
 reimv vm list
 reimv vm start VM_ID
 reimv ios health --endpoint vsock://3:1339
@@ -155,7 +159,7 @@ reimv cache prune-ios --data-dir DIR TASK_ID
 
 ## 从源码构建
 
-需要 Go 1.26+，打包另需 Python 3。Linux 原生 UI 需要 X11/XCB、Vulkan、Pango/Cairo 开发包；macOS GUI 需在 Mac 上使用 Apple SDK 与 CGO 构建。
+需要 Go 1.26+，打包另需 Python 3。Linux 默认启动器可用纯 Go 交叉编译，图形界面运行时需要 X11/XCB、Vulkan、Pango/Cairo；macOS GUI 需在 Mac 上使用 Apple SDK 与 CGO 构建。
 
 ```sh
 go test -mod=vendor ./...

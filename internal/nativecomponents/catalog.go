@@ -2,6 +2,7 @@ package nativecomponents
 
 import (
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Kuddev/reimv/internal/store"
@@ -74,28 +75,34 @@ func WindowsEnginePackage() Package {
 	}
 }
 
-// LinuxPackages returns verified Linux amd64 native iOS components (engine and
-// boot ROMs). The release base URL can be overridden via SINAPIS_RELEASE_BASE_URL
-// while SHA-256 digests remain pinned to verified builds.
+// The Linux release job builds the launcher after packaging FastQVM and its
+// restore helper. Pin the exact archive in the binary, never in a downloaded
+// manifest. A standalone launcher can use a local engine but has no engine URL.
+var linuxEnginePin string // version:size:sha256, supplied by scripts/build.py
+
 func LinuxPackages() []Package {
-	engine := Package{
-		ID:       "ios-engine",
-		Platform: "linux-amd64",
-		Required: []string{"manifest.json", "qemu-system-aarch64", "qemu-img", "lib/libreims_vgpu_c.so", "QEMU-COPYING", "NOTICE"},
-		Sources: []Source{{
-			Artifact: store.Artifact{
-				ID:      "ios-engine-linux",
-				Name:    "原生 iOS 引擎（Linux x64）",
-				Version: "b766c36",
-				Size:    111089394,
-				SHA256:  "78d2ae78ff286cefc0d537a92d86d5d296495cc4e03d351e45bcbdbc767da9b0",
-				URLs: []string{
-					releaseURL("sinapis-ios-engine-linux-amd64.tar.gz", defaultReleaseBaseURL+"/sinapis-ios-engine-linux-amd64.tar.gz"),
-				},
-			},
-		}},
+	roms := bootROMsPackage("linux-amd64")
+	version, rest, ok := strings.Cut(linuxEnginePin, ":")
+	sizeText, digest, hasDigest := strings.Cut(rest, ":")
+	size, err := strconv.ParseInt(sizeText, 10, 64)
+	if !ok || !hasDigest || err != nil || version == "" || strings.Trim(version, "0123456789.-abcdefghijklmnopqrstuvwxyz") != "" {
+		return []Package{roms}
 	}
-	return []Package{engine, bootROMsPackage("linux-amd64")}
+	name := "reimv-engine-" + version + "-linux-amd64.tar.gz"
+	engine := Package{
+		ID: "ios-engine", Platform: "linux-amd64",
+		Required: []string{"manifest.json", "fastqvm", "qemu-img", "lib/libreims_vgpu_c.so", "QEMU-COPYING", "NOTICE",
+			"restore-tools/manifest.json", "restore-tools/sinapis-restore-core"},
+		Sources: []Source{{Artifact: store.Artifact{
+			ID: "ios-engine-linux", Name: "FastQVM (Linux x64)", Version: version,
+			Size: size, SHA256: digest,
+			URLs: []string{releaseURL(name, "https://github.com/Kuddev/reimv/releases/download/v"+version+"/"+name)},
+		}}},
+	}
+	if _, err := engine.key(); err != nil {
+		return []Package{roms}
+	}
+	return []Package{engine, roms}
 }
 
 // PackagesFor returns the verified native component catalog for the requested

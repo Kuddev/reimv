@@ -721,7 +721,7 @@ func (m *Model) deviceOverlay(c ui.C, d *uiapi.Device) {
 	})
 }
 
-var deviceButtons = []struct {
+var deviceButtons = [...]struct {
 	name, label, tooltip, capKey string
 	icon                         gfx.Icon
 	group                        int

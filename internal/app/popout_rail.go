@@ -123,6 +123,27 @@ type popoutTool struct {
 	run                func()
 }
 
+// Reuse control groups while new guest pixels arrive. Compare the effective
+// reasons, not the device pointer: its capabilities can change in place.
+type railKey struct {
+	language                                                string
+	landscape, frozen, pinned, ready, hasManager, hasWindow bool
+	buttons                                                 [len(deviceButtons)]string
+	guest, install, snapshot, stop                          string
+}
+
+func (pw *popoutDeviceWindow) railKey(d *uiapi.Device) railKey {
+	k := railKey{language: pw.model.settings.Language, landscape: pw.landscape, frozen: pw.frozen,
+		pinned: pw.pinned, ready: d != nil && d.State == "running" && pw.view.readyToPresent(pw.deviceID),
+		hasManager: pw.model.mainWindow != nil, hasWindow: pw.window != nil,
+		guest: pw.railReason(d, uiapi.GuestReady), install: pw.railReason(d, "app.install"),
+		snapshot: pw.railReason(d, "snapshot"), stop: pw.railReason(d, "stop")}
+	for i, b := range deviceButtons {
+		k.buttons[i] = pw.railReason(d, b.capKey)
+	}
+	return k
+}
+
 func (pw *popoutDeviceWindow) renderRightRail(c ui.C, d *uiapi.Device, railH float32) {
 	m, pal := pw.model, pw.model.palette
 	// 14 tools, three fixed navigation keys, two dividers and vertical padding.
@@ -160,65 +181,79 @@ func (pw *popoutDeviceWindow) renderRightRail(c ui.C, d *uiapi.Device, railH flo
 			color = pal.Error
 		}
 		b.Children(func() { ui.Icon(c, t.icon).Size(iconSize, iconSize).Color(color) })
-		if b.Clicked() {
+		if t.run != nil && b.Clicked() {
 			c.After(t.run)
 		}
 		return b
 	}
+	key := pw.railKey(d)
 	var overflow []popoutTool
 	secondary := func(t popoutTool) {
-		if compact {
-			overflow = append(overflow, t)
-		} else {
+		if !compact {
 			button(t)
+		} else if pw.menuOpen {
+			overflow = append(overflow, t)
 		}
 	}
 	reason := func(capability string) string { return pw.railReason(d, capability) }
 	divider := func() { ui.Slot(c).Width(design.Icon20).Height(design.Hairline).Background(pal.Strong) }
 	ui.Column(c.Part("popout-rail")).Width(design.PopoutRailWidth).FillHeight().PadY(design.S6).Gap(design.S4).Items(ui.Center).Background(pal.Sidebar).Children(func() {
-		// Reuse the button names, keyboard hints and capability keys of the embedded view.
-		for _, b := range deviceButtons {
-			if b.group == 0 && b.name != "lock" {
-				button(popoutTool{label: b.label, tip: b.tooltip, icon: b.icon, active: b.name == "rotate_right" && pw.landscape, reason: reason(b.capKey), run: func() { pw.sendButton(b.name) }})
-			}
+		managerReason := ""
+		if !key.hasManager {
+			managerReason = m.tr("主窗口不可用")
 		}
-		button(popoutTool{label: "截图", tip: "截图  Ctrl+S", icon: design.CameraIcon, reason: reason(uiapi.GuestReady), run: func() { m.captureScreenshotFor(d) }})
-		button(popoutTool{label: "安装 IPA", icon: lucide.Download, reason: reason("app.install"), run: func() { m.chooseDeviceIPA(d) }})
-		frame := popoutTool{label: "定格实机帧", icon: design.FrameIcon, active: pw.frozen, run: pw.toggleFrame}
-		if pw.frozen {
-			frame.label = "切回实时画面"
-		} else if d == nil || d.State != "running" || !pw.view.readyToPresent(pw.deviceID) {
-			frame.reason = m.tr("等待实时画面")
+		tools := func() {
+			ui.Column(c).Gap(design.S4).Items(ui.Center).Children(func() {
+				for i, b := range deviceButtons {
+					if b.group == 0 && b.name != "lock" {
+						button(popoutTool{label: b.label, tip: b.tooltip, icon: b.icon, active: b.name == "rotate_right" && key.landscape, reason: key.buttons[i], run: func() { pw.sendButton(b.name) }})
+					}
+				}
+				button(popoutTool{label: "截图", tip: "截图  Ctrl+S", icon: design.CameraIcon, reason: key.guest, run: func() { m.captureScreenshotFor(d) }})
+				button(popoutTool{label: "安装 IPA", icon: lucide.Download, reason: key.install, run: func() { m.chooseDeviceIPA(d) }})
+				frame := popoutTool{label: "定格实机帧", icon: design.FrameIcon, active: key.frozen, run: pw.toggleFrame}
+				if key.frozen {
+					frame.label = "切回实时画面"
+				} else if !key.ready {
+					frame.reason = m.tr("等待实时画面")
+				}
+				secondary(frame)
+				secondary(popoutTool{label: "快捷快照", icon: design.QuickSnapshotIcon, reason: key.snapshot, run: func() {
+					m.quickSnapshot(d.ID)
+				}})
+				button(popoutTool{label: "控制中心", icon: design.ControlCenterIcon, reason: reason(uiapi.InputTouch), run: pw.pullControlCenter})
+				divider()
+				button(popoutTool{label: "主窗口", tip: "唤起 ReimV 主窗口", icon: lucide.LayoutGrid, reason: managerReason, run: func() { m.mainWindow.Show() }})
+				secondary(popoutTool{label: "锁定或唤醒", tip: "锁定或唤醒  Ctrl+L", icon: lucide.Lock, reason: reason("button.lock"), run: func() { pw.sendButton("lock") }})
+				secondary(popoutTool{label: "重启设备", icon: lucide.RefreshCw, reason: key.stop, run: pw.requestPower})
+				secondary(popoutTool{label: "关机并关闭窗口", icon: lucide.Power, reason: key.stop, danger: true, run: pw.requestPower})
+				pin := popoutTool{label: "窗口置顶", icon: design.PinIcon, active: pw.pinned, run: func() {
+					if err := pw.window.SetAlwaysOnTop(!pw.pinned); err == nil {
+						pw.pinned = !pw.pinned
+					} else {
+						m.toasts.Show(m.tr("无法设置窗口置顶"), err.Error(), ui.ToastError)
+					}
+				}}
+				if key.pinned {
+					pin.label = "取消置顶"
+				}
+				if !key.hasWindow {
+					pin.reason = m.tr("无法设置窗口置顶")
+				}
+				secondary(pin)
+			})
 		}
-		secondary(frame)
-		secondary(popoutTool{label: "快捷快照", icon: design.QuickSnapshotIcon, reason: reason("snapshot"), run: func() {
-			m.quickSnapshot(d.ID)
-		}})
-		button(popoutTool{label: "控制中心", icon: design.ControlCenterIcon, reason: reason(uiapi.InputTouch), run: pw.pullControlCenter})
-		divider()
-		manager := popoutTool{label: "主窗口", tip: "唤起 ReimV 主窗口", icon: lucide.LayoutGrid, run: func() { m.mainWindow.Show() }}
-		if m.mainWindow == nil {
-			manager.reason = m.tr("主窗口不可用")
+		// Overflow actions must be live while the compact menu is open.
+		// Keep its anchor and the menu itself outside the retained controls.
+		if compact && pw.menuOpen {
+			tools()
+		} else {
+			ui.Memo(c.Part("tools"), key, tools)
 		}
-		button(manager)
-		secondary(popoutTool{label: "锁定或唤醒", tip: "锁定或唤醒  Ctrl+L", icon: lucide.Lock, reason: reason("button.lock"), run: func() { pw.sendButton("lock") }})
-		secondary(popoutTool{label: "重启设备", icon: lucide.RefreshCw, reason: reason("stop"), run: pw.requestPower})
-		secondary(popoutTool{label: "关机并关闭窗口", icon: lucide.Power, reason: reason("stop"), danger: true, run: pw.requestPower})
-		pin := popoutTool{label: "窗口置顶", icon: design.PinIcon, active: pw.pinned, run: func() {
-			if err := pw.window.SetAlwaysOnTop(!pw.pinned); err == nil {
-				pw.pinned = !pw.pinned
-			} else {
-				m.toasts.Show(m.tr("无法设置窗口置顶"), err.Error(), ui.ToastError)
-			}
-		}}
-		if pw.pinned {
-			pin.label = "取消置顶"
+		more := button(popoutTool{label: "更多", tip: "更多工具", icon: lucide.Ellipsis, active: pw.menuOpen})
+		if more.Clicked() {
+			c.After(func() { pw.menuOpen = true; pw.view.releaseFocus() })
 		}
-		if pw.window == nil {
-			pin.reason = m.tr("无法设置窗口置顶")
-		}
-		secondary(pin)
-		more := button(popoutTool{label: "更多", tip: "更多工具", icon: lucide.Ellipsis, active: pw.menuOpen, run: func() { pw.menuOpen = true; pw.view.releaseFocus() }})
 		ui.Menu(c, more, &pw.menuOpen, func(menu *ui.MenuItems) {
 			for _, t := range overflow {
 				item := menu.Item(m.tr(t.label)).Icon(t.icon).Disabled(t.reason != "").Description(t.reason)
@@ -246,7 +281,7 @@ func (pw *popoutDeviceWindow) renderRightRail(c ui.C, d *uiapi.Device, railH flo
 			if menu.Item(m.tr(label)).Disabled(why != "").Description(why).Clicked() {
 				m.call(c, action, d.ID)
 			}
-			if d.System == "ios" && menu.Item(m.tr("显示设置")).Icon(lucide.Monitor).Disabled(manager.reason != "").Clicked() {
+			if d.System == "ios" && menu.Item(m.tr("显示设置")).Icon(lucide.Monitor).Disabled(managerReason != "").Clicked() {
 				c.After(func() {
 					m.showOverview(d.ID)
 					m.detailTab = "hardware"
@@ -254,16 +289,20 @@ func (pw *popoutDeviceWindow) renderRightRail(c ui.C, d *uiapi.Device, railH flo
 					m.invalidator.Invalidate()
 				})
 			}
-			if menu.Item(m.tr("查看设备详情")).Disabled(manager.reason != "").Description(manager.reason).Clicked() {
+			if menu.Item(m.tr("查看设备详情")).Disabled(managerReason != "").Description(managerReason).Clicked() {
 				c.After(func() { m.showOverview(d.ID); m.mainWindow.Show() })
 			}
 		})
 		ui.Spacer(c)
 		divider()
-		for _, b := range deviceButtons {
-			if b.group == 1 {
-				button(popoutTool{label: b.label, tip: b.tooltip, icon: b.icon, reason: reason(b.capKey), run: func() { pw.sendButton(b.name) }})
-			}
-		}
+		ui.Memo(c.Part("navigation"), key, func() {
+			ui.Column(c).Gap(design.S4).Items(ui.Center).Children(func() {
+				for i, b := range deviceButtons {
+					if b.group == 1 {
+						button(popoutTool{label: b.label, tip: b.tooltip, icon: b.icon, reason: key.buttons[i], run: func() { pw.sendButton(b.name) }})
+					}
+				}
+			})
+		})
 	})
 }

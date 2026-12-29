@@ -30,14 +30,14 @@ func TestReleaseNotesOncePerVersionAndLanguage(t *testing.T) {
 				t.Fatal("new release not shown")
 			}
 			if lang == "en" {
-				creationRequireText(t, d, "Windows graphics preview")
-				creationRequireText(t, d, "Unlock confirmation")
+				creationRequireText(t, d, "Linux x64 preview")
+				creationRequireText(t, d, "Popout window")
 				if err := d.Key(gfx.KeyEscape, 0); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				creationRequireText(t, d, "Windows 图形兼容性复测")
-				creationRequireText(t, d, "解锁确认")
+				creationRequireText(t, d, "Linux x64 预览版")
+				creationRequireText(t, d, "独立窗口")
 				click(t, d, "知道了")
 			}
 			creationSettle(t, d)

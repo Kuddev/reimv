@@ -52,6 +52,8 @@ type popoutDeviceWindow struct {
 	closed    bool
 
 	cursorPending bool // window thread, cleared by OnWake
+	badgeHz       int
+	badgeText     string
 }
 
 func targetPopoutWindowSize(frameW, frameH int, scale float32) (int, int) {
@@ -631,7 +633,11 @@ func (pw *popoutDeviceWindow) statusBadge(d *uiapi.Device, pal design.Palette) (
 	}
 	if d.State == "running" {
 		if d.DisplayHz > 0 {
-			return fmt.Sprintf("%d Hz", d.DisplayHz), pal.RunningText, "running"
+			if pw.badgeHz != d.DisplayHz {
+				pw.badgeText = fmt.Sprintf("%d Hz", d.DisplayHz)
+				pw.badgeHz = d.DisplayHz
+			}
+			return pw.badgeText, pal.RunningText, "running"
 		}
 		return pw.model.tr("运行中"), pal.RunningText, "running"
 	}

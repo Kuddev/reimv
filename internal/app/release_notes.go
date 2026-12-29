@@ -10,7 +10,7 @@ import (
 )
 
 // Packaged launchers use the same version as BUILD.json (scripts/build.py).
-var ReleaseVersion = "0.1.9-rc.4"
+var ReleaseVersion = "0.1.9-rc.5"
 
 type releaseNotesState struct {
 	marker        string
@@ -60,9 +60,9 @@ func (m *Model) releaseNotesDialog(c ui.C) {
 	}
 	dismissed := ui.ModalWith(c, &n.open, m.tr("更新日志")+" · ReimV v"+ReleaseVersion, ui.ModalSpec{Width: design.CommandWidth}, func() {
 		for _, item := range []struct{ title, detail string }{
-			{"Windows 图形兼容性复测", "如果驱动拒绝共享显示纹理，渲染器会尝试将画面复制到独立纹理。正常显示时仍优先共享。"},
-			{"重试原任务", "请直接重试「完成设置」。启动器会按需下载新版引擎。迁移超时触发自动重启时，兼容模式也会保留。"},
-			{"解锁确认", "请检查解锁后画面能否持续响应滑动。Intel Iris Xe 仍需实机复测。"},
+			{"Linux x64 预览版", "解压后运行 ./reimv 打开窗口，或运行 ./reimv doctor 检查环境。图形界面需要 X11 或 XWayland 和 Vulkan。"},
+			{"原生引擎", "Linux 启动器与引擎分开提供。新建设备请使用配套发布包；已有设备继续使用原先登记的引擎。"},
+			{"独立窗口", "滑动时复用未变化的工具栏，减少每帧的内存分配。"},
 		} {
 			ui.Column(c).FillWidth().Gap(design.S4).Children(func() {
 				ui.Text(c, m.tr(item.title)).FontSize(design.FontBody).Bold()
