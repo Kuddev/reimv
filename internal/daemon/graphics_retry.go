@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	vulkanCopyEnv  = "SINAPIS_VULKAN_COPY_GUEST_MEMORY"
-	retrySelected  = "ReimV: selected verified Windows graphics retry engine fb2001c for this setup only"
-	retryRequested = "ReimV: requested Windows Vulkan guest memory copy mode for this setup retry"
-	spawnAborted   = "ReimV: launch cancelled before engine start"
+	vulkanCopyEnv       = "SINAPIS_VULKAN_COPY_GUEST_MEMORY"
+	retrySelected       = "ReimV: selected verified Windows graphics retry engine fb2001c with mapped display upload for this setup only"
+	legacyRetrySelected = "ReimV: selected verified Windows graphics retry engine fb2001c for this setup only"
+	retryRequested      = "ReimV: requested Windows Vulkan guest memory copy mode for this setup retry"
+	spawnAborted        = "ReimV: launch cancelled before engine start"
 )
 
 // FirstBootGraphicsError classifies only known renderer fatals. Never expose
@@ -44,7 +45,8 @@ func FirstBootGraphicsError(tail []byte) error {
 const (
 	legacyGraphicsManifest = "efd1919dce8565431f01857d07ecec6171e1c9ec22a00df1b0cbdceac413a4a5" // native-components
 	v018GraphicsManifest   = "0723f83600b1b678d465fe9a752d5d8e94612fc0d2475f569062134d5b1f8d40"
-	retryGraphicsManifest  = "f3d91dd024901fac86b1b34e836256b2d167161aa09b5299efe75f15cf238939" // fb2001c
+	rc1GraphicsManifest    = "f3d91dd024901fac86b1b34e836256b2d167161aa09b5299efe75f15cf238939" // RC1–3, before mapped uploads
+	retryGraphicsManifest  = "17b936507964851d86e8da5e63752e53f7705d8dc6e77f78d0ba77fb56813588"
 )
 
 func phoneManifestHash(dir string) (string, error) {
@@ -55,6 +57,21 @@ func phoneManifestHash(dir string) (string, error) {
 	defer root.Close()
 	_, digest, err := phoneManifestBytes(root)
 	return digest, err
+}
+
+// A watchdog restart belongs to the same setup attempt. A clean QMP quit
+// clears the disk marker and the watchdog boot replaces the previous log
+// header. Carry only the decision, never the executable path: the next start
+// revalidates the registration, installation and environment under its locks.
+func (p *process) continueSetupGraphics(next vm.Spec) bool {
+	if p == nil || !p.setupGraphics || p.migrationPlugin == "" || p.record.State != "failed" {
+		return false
+	}
+	registered := p.record.RegisteredRuntime
+	if registered == "" {
+		registered = p.record.Runtime
+	}
+	return p.record.ID == next.ID && p.record.Directory == next.Directory && registered == next.Runtime
 }
 
 // Called only on a Windows x64 setup restart, after acquiring both locks and
@@ -69,7 +86,12 @@ func (s *preparedStart) prepareGraphicsRetry(ctx context.Context, spec *vm.Spec,
 	if registered == "" {
 		registered = spec.Runtime
 	}
-	if spec.NativeGuestID() != vm.IOSARM64 || !managedPhoneRuntime(root, registered) || !lastRunGraphicsFailure(filepath.Join(dir, "logs", "engine.log")) {
+	if spec.NativeGuestID() != vm.IOSARM64 || !managedPhoneRuntime(root, registered) {
+		return nil
+	}
+	// Explicit opt-in is also the escape hatch after e.g. a driver access
+	// violation without a fatal line. Never infer a GPU fault from an exit code.
+	if setting != "1" && !s.watchdogGraphics && !lastRunGraphicsFailure(filepath.Join(dir, "logs", "engine.log")) {
 		return nil
 	}
 	s.graphicsRetry = !explicit // An explicit 1 is already inherited.
@@ -85,7 +107,7 @@ func (s *preparedStart) prepareGraphicsRetry(ctx context.Context, spec *vm.Spec,
 }
 
 func (s *preparedStart) selectGraphicsEngine(ctx context.Context, spec *vm.Spec, current string) error {
-	if current != legacyGraphicsManifest && current != v018GraphicsManifest {
+	if current != legacyGraphicsManifest && current != v018GraphicsManifest && current != rc1GraphicsManifest {
 		return nil
 	}
 	replacement, err := s.installGraphics(ctx)
@@ -163,7 +185,7 @@ func lastRunGraphicsFailure(path string) bool {
 		case bytes.HasPrefix(line, []byte("[")) && bytes.Contains(line, []byte("] start ")):
 			previousFailed, preamble = failed, true
 			inRun, failed = true, false
-		case preamble && (string(line) == retrySelected || string(line) == retryRequested):
+		case preamble && (string(line) == retrySelected || string(line) == legacyRetrySelected || string(line) == retryRequested):
 			continue
 		case preamble && string(line) == spawnAborted:
 			failed, preamble = previousFailed, false

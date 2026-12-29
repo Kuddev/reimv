@@ -35,6 +35,7 @@ func TestGraphicsRetryLogScope(t *testing.T) {
 		{"texture", graphicsStart + "reims-vgpu: fatal: guest_display.present.texture_refused", true},
 		{"long current boot", graphicsStart + strings.Repeat("x", 256<<10) + "\n" + graphicsLost, true},
 		{"old failure", graphicsStart + graphicsLost + graphicsStart + "guest output", false},
+		{"aborted RC3 retry", graphicsStart + graphicsLost + graphicsStart + legacyRetrySelected + "\n" + retryRequested + "\n" + spawnAborted, true},
 		{"cancel before launch", graphicsStart + graphicsLost + graphicsStart + spawnAborted, true},
 		{"repeat spawn failure", graphicsStart + graphicsLost + strings.Repeat(graphicsStart+retrySelected+"\n"+retryRequested+"\n"+spawnAborted+"\n", 2), true},
 		{"real child output", graphicsStart + graphicsLost + graphicsStart + "guest output\n" + spawnAborted, false},
@@ -117,7 +118,7 @@ func TestGraphicsRetrySelection(t *testing.T) {
 		hash string
 		want bool
 	}{
-		{legacyGraphicsManifest, true}, {v018GraphicsManifest, true},
+		{legacyGraphicsManifest, true}, {v018GraphicsManifest, true}, {rc1GraphicsManifest, true},
 		{retryGraphicsManifest, false}, {strings.Repeat("0", 64), false},
 	} {
 		called := false
@@ -130,6 +131,33 @@ func TestGraphicsRetrySelection(t *testing.T) {
 		if called != tc.want || errors.Is(err, context.Canceled) != tc.want || start.compatEngine || spec.Runtime != "registered" {
 			t.Fatal("unexpected runtime change or ignored cancellation", tc, err)
 		}
+	}
+}
+
+func TestGraphicsRetryWatchdogScope(t *testing.T) {
+	spec := vm.Spec{ID: "phone", Directory: "bundle", Runtime: "registered", Engine: "sinapis-ios"}
+	previous := &process{record: vm.Record{Spec: spec, State: "failed"}, setupGraphics: true}
+	previous.record.RegisteredRuntime, previous.record.Runtime = spec.Runtime, "compat"
+	if previous.continueSetupGraphics(spec) {
+		t.Fatal("unexpected carry-over after unrelated exit")
+	}
+	previous.migrationPlugin = "SpringBoard.migrator"
+	if !previous.continueSetupGraphics(spec) {
+		t.Fatal("lost compatibility on watchdog restart")
+	}
+	other := spec
+	other.Runtime = "other"
+	if previous.continueSetupGraphics(other) {
+		t.Fatal("applied to another runtime")
+	}
+	other = spec
+	other.Directory = "another bundle"
+	if previous.continueSetupGraphics(other) {
+		t.Fatal("applied to another bundle")
+	}
+	previous.setupGraphics = false
+	if previous.continueSetupGraphics(spec) {
+		t.Fatal("ordinary watchdog restart triggered graphics fallback")
 	}
 }
 
@@ -186,6 +214,10 @@ func testGraphicsRetryPreparedStart(t *testing.T, old, replacement string) {
 			t.Fatal(err)
 		}
 	}
+	oldManifest, err := engine.ReadManifest(managed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	m := NewManager(root)
 	spec, err := m.Create(vm.Spec{Name: "test phone", CID: 3, Engine: "sinapis-ios", Directory: bundle, Runtime: managed, MemoryGiB: 2, CPUs: 2, DiskGiB: 32})
 	if err != nil {
@@ -198,10 +230,11 @@ func testGraphicsRetryPreparedStart(t *testing.T, old, replacement string) {
 	if err := os.WriteFile(filepath.Join(dir, "logs", "engine.log"), []byte(graphicsStart+graphicsLost), 0600); err != nil {
 		t.Fatal(err)
 	}
+	watchdog := false
 	check := func(first, interrupted bool) {
 		t.Helper()
 		calls := 0
-		start := preparedStart{installGraphics: func(context.Context) (string, error) {
+		start := preparedStart{watchdogGraphics: watchdog, installGraphics: func(context.Context) (string, error) {
 			calls++
 			return replacement, nil
 		}}
@@ -217,9 +250,10 @@ func testGraphicsRetryPreparedStart(t *testing.T, old, replacement string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := first && interrupted && !explicit && runtime.GOOS == "windows" && runtime.GOARCH == "amd64"
-		if (want || setting == "1" && first && interrupted) && old != "" {
-			if calls != 1 || !start.compatEngine || copy.RegisteredRuntime != spec.Runtime || !copy.LegacyPhoneLayout || start.command.Path != engine.NativeExecutable(replacement) {
+		eligible := first && (interrupted || watchdog || setting == "1") && runtime.GOOS == "windows" && runtime.GOARCH == "amd64"
+		want := eligible && !explicit
+		if eligible && (want || setting == "1") && old != "" {
+			if calls != 1 || !start.compatEngine || copy.RegisteredRuntime != spec.Runtime || copy.LegacyPhoneLayout != !oldManifest.Capabilities.VirtIOSound || start.command.Path != engine.NativeExecutable(replacement) {
 				t.Fatalf("wrong retry command: %s, installed=%d", start.command.Path, calls)
 			}
 		} else if calls != 0 || start.compatEngine || copy.Runtime != spec.Runtime {
@@ -259,5 +293,22 @@ func testGraphicsRetryPreparedStart(t *testing.T, old, replacement string) {
 	if err := vm.FinishNativeRun(bundle); err != nil {
 		t.Fatal(err)
 	}
+	check(true, false)
+	// QMP quit on a migration watchdog removed the interrupted marker. The
+	// newest engine wrote no graphics fatal. Only setup may carry the policy.
+	if err := os.WriteFile(filepath.Join(dir, "logs", "engine.log"), []byte(graphicsStart+"userspace panic: datamigrator plugin SpringBoard.migrator hang\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// No log evidence and a clean marker must not select an engine on their
+	// own. An explicit opt-in applies to setup even without the fatal line.
+	check(true, false)
+	t.Setenv(vulkanCopyEnv, "1")
+	check(true, false)
+	check(false, false)
+	unsetGraphicsMode(t)
+	watchdog = true
+	check(true, false)
+	check(false, false)
+	t.Setenv(vulkanCopyEnv, "0")
 	check(true, false)
 }

@@ -23,7 +23,7 @@ func TestLiveWindowsPackages(t *testing.T) {
 	}
 	defer cache.Close()
 	i := Installer{Root: filepath.Join(root, "installed"), Cache: cache}
-	for _, p := range append(WindowsPackages(), WindowsGraphicsRetryPackage()) {
+	for _, p := range WindowsPackages() {
 		t.Run(p.ID, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()

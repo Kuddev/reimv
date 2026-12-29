@@ -22,8 +22,8 @@ func (d Driver) installGraphicsRetry(ctx context.Context, progress func(string, 
 	}
 	defer cache.Close()
 	installer := nativecomponents.Installer{Root: filepath.Join(d.Root, "engines", "components"), Cache: cache}
-	pkg := nativecomponents.WindowsGraphicsRetryPackage()
-	progress("上次图形引擎异常退出，正在检查兼容引擎", 0, 0)
+	pkg := nativecomponents.WindowsEnginePackage()
+	progress("正在检查图形兼容引擎", 0, 0)
 	installed, err := installer.Ensure(ctx, pkg, func(p store.Progress) {
 		label := "下载图形兼容引擎"
 		switch p.Stage {

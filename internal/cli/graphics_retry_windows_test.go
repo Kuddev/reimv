@@ -128,6 +128,7 @@ func TestPackagedGraphicsRetry(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	updated := r.Task.Updated
+	var lastSequence uint64
 	for attempt := 0; attempt < 3; attempt++ {
 		available.Store(attempt == 1)
 		prior := requests.Load()
@@ -164,8 +165,15 @@ func TestPackagedGraphicsRetry(t *testing.T) {
 		} else if !strings.Contains(result.Task.Error, "test-no-spawn") && !strings.Contains(result.Task.Error, "insufficient available memory") {
 			t.Fatalf("did not reach the post-verification launch guard: %s", out)
 		}
-		if attempt > 0 && result.Task.Steps[8].Detail != "正在核对图形兼容引擎文件和设备布局" {
-			t.Fatal("installer was not invoked on retry")
+		verified := false
+		for _, entry := range result.Task.Logs {
+			if entry.Sequence > lastSequence && entry.Text == "正在核对图形兼容引擎文件和设备布局" {
+				verified = true
+			}
+			lastSequence = max(lastSequence, entry.Sequence)
+		}
+		if verified != (attempt > 0) {
+			t.Fatal("unexpected installation verification on this attempt")
 		}
 		if attempt == 2 && requests.Load() != prior {
 			t.Fatal("verified retry needed network")
@@ -178,10 +186,10 @@ func TestPackagedGraphicsRetry(t *testing.T) {
 			}
 		}
 	}
-	pkg := nativecomponents.WindowsGraphicsRetryPackage()
+	pkg := nativecomponents.WindowsEnginePackage()
 	matches, err := filepath.Glob(filepath.Join(root, "engines", "components", pkg.ID, "*", "fastqvm.exe"))
 	must(err)
-	if len(matches) != 1 {
-		t.Fatal("expected a single side-by-side installation")
+	if len(matches) != 2 {
+		t.Fatal("expected the original engine and a single side-by-side installation")
 	}
 }

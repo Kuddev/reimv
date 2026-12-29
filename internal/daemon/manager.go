@@ -56,6 +56,7 @@ type process struct {
 	bootCaches       BootCaches
 	recovering       bool
 	migrationPlugin  string
+	setupGraphics    bool // compatibility policy of this child, for migration watchdog restarts only
 }
 type Manager struct {
 	Admission           *scheduler.Admission
@@ -206,6 +207,7 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 	}
 	m.active[id] = pending
 	start := preparedStart{threads: m.translationThreads, admission: m.Admission, installGraphics: install}
+	start.watchdogGraphics = first && prior.continueSetupGraphics(spec)
 	launched, undoMarker := false, false
 	defer func() {
 		cancel()
@@ -365,6 +367,7 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 	p.exited = make(chan struct{})
 	p.coldLog = coldLog
 	p.bootLog, p.bootStart, p.bootCaches = bootLog, bootStart, caches
+	p.setupGraphics = start.graphicsRetry || start.compatEngine
 	if bootTimingEnabled {
 		p.bootTiming = newPhoneBootTimingWithOrigin(os.Stderr, requestStart, engineCreated, child.Pid, true)
 		if effectiveWarm != "" {
@@ -514,6 +517,7 @@ type preparedStart struct {
 	quickBootSlot      string
 	interrupted        bool
 	installGraphics    GraphicsInstaller
+	watchdogGraphics   bool
 	compatEngine       bool
 	graphicsRetry      bool
 }
@@ -572,7 +576,7 @@ func (s *preparedStart) prepare(ctx context.Context, library vm.Library, spec *v
 			return errors.New("上次运行中断，请先冷启动以保留当前写层，暂不加载热快照")
 		}
 	}
-	if first && s.interrupted && runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+	if first && runtime.GOOS == "windows" && runtime.GOARCH == "amd64" && (s.interrupted || s.watchdogGraphics || os.Getenv(vulkanCopyEnv) == "1") {
 		if err := s.prepareGraphicsRetry(ctx, spec, library.Root, dir); err != nil {
 			return err
 		}

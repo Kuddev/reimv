@@ -10,7 +10,7 @@ import (
 )
 
 // Packaged launchers use the same version as BUILD.json (scripts/build.py).
-var ReleaseVersion = "0.1.9-rc.3"
+var ReleaseVersion = "0.1.9-rc.4"
 
 type releaseNotesState struct {
 	marker        string
@@ -60,9 +60,9 @@ func (m *Model) releaseNotesDialog(c ui.C) {
 	}
 	dismissed := ui.ModalWith(c, &n.open, m.tr("更新日志")+" · ReimV v"+ReleaseVersion, ui.ModalSpec{Width: design.CommandWidth}, func() {
 		for _, item := range []struct{ title, detail string }{
-			{"Windows 图形兼容性复测", "若 iOS 设置因 Vulkan 设备丢失或纹理提交失败而中断，请重试原任务。识别到受影响的旧引擎时，启动器会下载约 31 MiB 的兼容引擎。"},
-			{"保留原设备", "兼容引擎仅用于本次重试。无需重建虚拟机或替换原引擎。"},
-			{"解锁确认", "引擎退出后，迟到的解锁回复不再被记为成功。重试时会保留已确认的迁移进度。"},
+			{"Windows 图形兼容性复测", "如果驱动拒绝共享显示纹理，渲染器会尝试将画面复制到独立纹理。正常显示时仍优先共享。"},
+			{"重试原任务", "请直接重试「完成设置」。启动器会按需下载新版引擎。迁移超时触发自动重启时，兼容模式也会保留。"},
+			{"解锁确认", "请检查解锁后画面能否持续响应滑动。Intel Iris Xe 仍需实机复测。"},
 		} {
 			ui.Column(c).FillWidth().Gap(design.S4).Children(func() {
 				ui.Text(c, m.tr(item.title)).FontSize(design.FontBody).Bold()

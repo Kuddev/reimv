@@ -339,7 +339,8 @@ func (s *migrationScan) read(ctx context.Context, f *os.File, end int64) ([]byte
 		}
 		// Count each match when its last byte arrives, including split tokens.
 		for _, name := range [...]string{"backboardd", "MTLCompilerService", "iconservicesagent", "datamigrator", "SpringBoard.migrator", "MobileMailMigrator.migrator",
-			"reims-vgpu: Windows Vulkan guest memory copy mode enabled", "[metal2vulkan-degrade-copied-host-pages]"} {
+			"reims-vgpu: Windows Vulkan guest memory copy mode enabled", "[metal2vulkan-degrade-copied-host-pages]",
+			"reims-vgpu: mapped display using a private upload"} {
 			if n := bytes.Count(s.tail[max(0, prev-len(name)+1):], []byte(name)); n > 0 {
 				if s.mentions == nil {
 					s.mentions = make(map[string]int)

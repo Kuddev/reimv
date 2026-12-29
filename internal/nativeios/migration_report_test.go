@@ -56,7 +56,7 @@ func TestMigrationLogMentions(t *testing.T) {
 	defer f.Close()
 	var scan migrationScan
 	for _, chunk := range []string{strings.Repeat(" ", 32<<10-8) + "MTLCompilerService MTLComp", "ilerService iconservices", "agent backboardd", " backboardd",
-		"\nreims-vgpu: Windows Vulkan guest memory copy ", "mode enabled\n[metal2vulkan-degrade-", "copied-host-pages]"} {
+		"\nreims-vgpu: Windows Vulkan guest memory copy ", "mode enabled\n[metal2vulkan-degrade-", "copied-host-pages]\nreims-vgpu: mapped display using ", "a private upload\n"} {
 		if _, err := f.WriteString(chunk); err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +68,8 @@ func TestMigrationLogMentions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if scan.mentions["reims-vgpu: Windows Vulkan guest memory copy mode enabled"] != 1 || scan.mentions["[metal2vulkan-degrade-copied-host-pages]"] != 1 {
+	if scan.mentions["reims-vgpu: mapped display using a private upload"] != 1 ||
+		scan.mentions["reims-vgpu: Windows Vulkan guest memory copy mode enabled"] != 1 || scan.mentions["[metal2vulkan-degrade-copied-host-pages]"] != 1 {
 		t.Fatal(scan.mentions)
 	}
 	if scan.mentions["MTLCompilerService"] != 2 || scan.mentions["iconservicesagent"] != 1 || scan.mentions["backboardd"] != 2 {

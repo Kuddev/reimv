@@ -45,16 +45,7 @@ func bootROMsPackage(platform string) Package {
 // while the embedded SHA-256 digests remain the trust anchor.
 // Each call returns independent values so callers cannot mutate the built-ins.
 func WindowsPackages() []Package {
-	engine := Package{ID: "ios-engine", Platform: "windows-amd64", Required: []string{"manifest.json", "fastqvm.exe", "qemu-img.exe", "reims_vgpu_c.dll", "vulkan-1.dll", "licenses/QEMU-COPYING"}, Sources: []Source{{
-		Artifact: store.Artifact{
-			ID:      "ios-engine",
-			Name:    "原生 iOS 引擎",
-			Version: "859ec37",
-			Size:    32924658,
-			SHA256:  "02e5e8718530b144c631494198d1667ab95f81baaa38578049b088cc3aefd919",
-			URLs:    []string{releaseURL("reimv-engine-0.1.8-windows-amd64.zip", "https://github.com/Kuddev/reimv/releases/download/v0.1.8/reimv-engine-0.1.8-windows-amd64.zip")},
-		},
-	}}}
+	engine := WindowsEnginePackage()
 	restore := Package{ID: "ios-restore", Platform: "windows-amd64", Required: []string{"manifest.json", "sinapis-restore-core.exe", "NOTICE"}, Sources: []Source{{
 		Artifact: store.Artifact{
 			ID:      "ios-restore",
@@ -68,18 +59,17 @@ func WindowsPackages() []Package {
 	return []Package{engine, restore, bootROMsPackage("windows-amd64")}
 }
 
-// WindowsGraphicsRetryPackage is installed side by side, only for a failed
-// setup on a known pre-copy renderer. Keep the normal engine and all saved
-// host-components.json plans pinned to their original releases.
-func WindowsGraphicsRetryPackage() Package {
-	const name = "reimv-engine-0.1.9-rc.1-windows-amd64.zip"
+// WindowsEnginePackage is shared by fresh installs and setup recovery. Its
+// versioned directory leaves previous engines and saved component plans intact.
+func WindowsEnginePackage() Package {
+	const name = "reimv-engine-0.1.9-rc.4-windows-amd64.zip"
 	return Package{
-		ID: "ios-graphics-retry", Platform: "windows-amd64",
+		ID: "ios-engine", Platform: "windows-amd64",
 		Required: []string{"manifest.json", "fastqvm.exe", "qemu-img.exe", "reims_vgpu_c.dll", "renderer-manifest.json", "vulkan-1.dll", "licenses/QEMU-COPYING"},
 		Sources: []Source{{Artifact: store.Artifact{
-			ID: "ios-graphics-retry", Name: "iOS 图形兼容引擎", Version: "fb2001c",
-			Size: 32675615, SHA256: "8797be492199511d1556bc6f926762908a798c8e5d0e6d08ed2d5a1fe062f41d",
-			URLs: []string{releaseURL(name, "https://github.com/Kuddev/reimv/releases/download/v0.1.9-rc.1/"+name)},
+			ID: "ios-engine", Name: "原生 iOS 引擎", Version: "fb2001c-17a4735",
+			Size: 32601080, SHA256: "b94b9e41be431792ca6f1eda3dcee9b1e6e5a1fdd230250e5f9436f604e6bb15",
+			URLs: []string{releaseURL(name, "https://github.com/Kuddev/reimv/releases/download/v0.1.9-rc.4/"+name)},
 		}}},
 	}
 }
