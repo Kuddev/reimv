@@ -151,6 +151,7 @@ fn main() {
     );
     let before = device.raw.work_counts();
     let mut frames = 0;
+    let mut uploads = 0;
     for (code, format, unit) in [
         (*b"BGRA", PixelFormat::BGRA8Unorm, 4u64),
         (*b"RGBA", PixelFormat::RGBA8Unorm, 4),
@@ -193,12 +194,24 @@ fn main() {
                     }
                 })
                 .unwrap();
-                let texture = device
+                // Ordinary guest texture creation must still retain its alias.
+                // The display-only creator can instead own a snapshot, even
+                // when the guest reuses the surface as soon as we return.
+                let alias = device
                     .new_texture_on_surface(&descriptor, Some(&surface), 0)
+                    .unwrap()
+                    .expect("ordinary texture");
+                assert!(alias.surface.is_some());
+                drop(alias);
+                let texture = device
+                    .new_display_texture(&descriptor, &surface)
                     .unwrap()
                     .expect("mapped scanout");
                 assert!(surface.retain_count() > 1);
-                assert!(texture.surface.is_some());
+                if texture.surface.is_none() {
+                    uploads += 1;
+                    lend_surface_bytes(&surface, &mut |bytes| bytes.fill(0)).unwrap();
+                }
                 frames += 1;
                 let mut output = vec![0u8; expected.len()];
                 texture
@@ -224,7 +237,10 @@ fn main() {
     }
     let after = device.raw.work_counts();
     let copied = after.copied_host_buffers_made - before.copied_host_buffers_made;
-    println!("frames={frames} copied buffers={copied}; all frames verified");
+    println!(
+        "frames={frames} copied buffers={copied} display uploads={uploads}; all frames verified"
+    );
+    assert_eq!(uploads, if copy { frames } else { 0 });
     if copy || std::env::var_os("REIMV_EXPECT_COPY").is_some() {
         assert!(copied > 0, "test did not exercise copied scanout");
     }

@@ -6,6 +6,7 @@
 //! pool where none is installed.
 
 mod clock;
+mod display;
 mod hints;
 mod import;
 mod lease;
@@ -19,6 +20,7 @@ use ash::vk;
 use metal2vulkan_runtime as rt;
 
 pub use clock::WindowsClock;
+pub(crate) use display::upload_display;
 
 /// Explicit per-engine compatibility mode. Never change the import policy
 /// halfway through the lifetime of an alias or during a backing replacement.

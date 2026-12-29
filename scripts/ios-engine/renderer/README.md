@@ -88,6 +88,23 @@ Its lavapipe smoke test cannot verify AMD hardware. On an affected system,
 separately check device creation and sustained multi-pass rendering with the
 rebuilt engine.
 
+## Windows mapped-display recovery (#11)
+
+Patch `0015` in the reims-vgpu series separates mapped presentation from ordinary
+Metal texture creation. On Windows a refused surface alias (`Ok(None)`) can use
+an independent, read-only snapshot. `SINAPIS_VULKAN_COPY_GUEST_MEMORY=1` tries
+this upload first for mapped presents. It does not force ordinary guest textures
+onto detached images. Successful direct presents stay on the original path by
+default. The snapshot covers unprotected single-plane BGRA, RGBA and RGhA pixels
+only, strips row padding, and retains the surface for the GPU lifetime. An absent
+device, protected content or a Vulkan device loss is not a successful upload.
+
+The first successful upload logs `reims-vgpu: mapped display using a private upload`.
+The Windows `test-mapped-display.rs` probe checks exact pixels after overwriting
+the original surface, including offset, padded and short-final-row layouts. Run
+it in separate processes with the copy switch set to `0` and `1`. A successful
+probe is not a guest unlock or sustained rendering test.
+
 ## Pipeline cache
 
 For graphical launches the daemon derives a directory from the VM identity

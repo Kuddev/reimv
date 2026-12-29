@@ -133,6 +133,9 @@ jobs:
             SINAPIS_VULKAN_COPY_GUEST_MEMORY="$mode" SINAPIS_PIPELINE_CACHE_DIR=off \
               "$RUNNER_TEMP/renderer-artifact/reimv_scanout.exe" | tee "$RUNNER_TEMP/scanout-$mode.log"
             grep -qi '^device=llvmpipe' "$RUNNER_TEMP/scanout-$mode.log"
+            uploads=0
+            if [ "$mode" = 1 ]; then uploads=18; fi
+            grep -q "^frames=18 .* display uploads=$uploads; all frames verified" "$RUNNER_TEMP/scanout-$mode.log"
           done
       - name: Build and exercise native Apple-PV engine
         shell: msys2 {0}
