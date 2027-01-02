@@ -13,7 +13,9 @@ struct PatchGuestExecutable: ParsableCommand {
     @Option var targetOS: String
 
     mutating func validate() throws {
-        guard targetOS == "26.6.2" else { throw ValidationError("Unsupported guest-service target; expected iOS 26.6.2") }
+        guard ["26.6.2", "27.0.1"].contains(targetOS) else {
+            throw ValidationError("Unsupported guest-service target; expected iOS 26.6.2 or 27.0.1")
+        }
     }
 
     mutating func run() throws {

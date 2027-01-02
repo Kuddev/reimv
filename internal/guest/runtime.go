@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -40,10 +41,14 @@ func (c *Client) agentRuntime(ctx context.Context) (AgentRuntime, error) {
 	if err := json.Unmarshal(raw, &h); err != nil {
 		return h, err
 	}
-	if h.Name != "vphoned" || h.Status != "ok" || h.Instance == "" || h.API != 1 || h.IOS != "26.6.2" {
-		return h, errors.New("客体未确认 iOS 26.6.2 和 vphoned API v1")
+	if h.Name != "vphoned" || h.Status != "ok" || h.Instance == "" || h.API != 1 || !supportedAgentIOS(h.IOS) {
+		return h, errors.New("客体未确认受支持的 iOS 版本（26.6.2 / 27.x）和 vphoned API v1")
 	}
 	return h, nil
+}
+
+func supportedAgentIOS(version string) bool {
+	return version == "26.6.2" || strings.HasPrefix(version, "27.")
 }
 
 func (h AgentRuntime) verify() error {

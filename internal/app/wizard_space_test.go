@@ -17,7 +17,9 @@ func TestWizardSpaceBudgets(t *testing.T) {
 		{"26.6.2", "23G90", "23E5207q", true, 47, 20},
 		{"26.6.2", "23G90", "23E5207q", false, 30, 20},
 		{"26.6.2", "23G90", "unknown", true, 60, 25},
-		{"27.0.1", "24A446", "23E5207q", false, 60, 25},
+		{"27.0.1", "24A446", "23E5207q", false, 31, 22},
+		{"27.0.1", "24A446", "23E5207q", true, 53, 22},
+		{"27.2", "24B119", "23E5207q", false, 60, 25},
 	} {
 		data, device := uiapi.IOSWizardSpace("iPhone17,3", tc.version, tc.build, tc.cloud, tc.same)
 		if data != tc.data || device != tc.device {

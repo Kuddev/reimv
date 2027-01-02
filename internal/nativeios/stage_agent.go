@@ -120,7 +120,8 @@ func (s agentSource) stage(ctx context.Context, o AgentStageOptions) (AgentStage
 		return empty, err
 	}
 	hash := sha256.Sum256(original)
-	if hex.EncodeToString(hash[:]) != s.cacheHash {
+	originalSum := hex.EncodeToString(hash[:])
+	if base.Build == "23G90" && originalSum != s.cacheHash {
 		return empty, errors.New("expected the original 23G90 guest service cache")
 	}
 	dir, err := os.MkdirTemp(parent, "guest-agent-")
@@ -155,7 +156,7 @@ func (s agentSource) stage(ctx context.Context, o AgentStageOptions) (AgentStage
 	}
 	hash = sha256.Sum256(cache)
 	updated := guestMember{"launchd.plist", int64(len(cache)), 0644, hex.EncodeToString(hash[:])}
-	if err := add(updated, cache, "/"+guestServiceCache, s.cacheHash); err != nil {
+	if err := add(updated, cache, "/"+guestServiceCache, originalSum); err != nil {
 		return empty, err
 	}
 	// vphoned loads @rpath/libswiftCompatibilitySpan.dylib from /usr/lib/vphone.

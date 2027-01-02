@@ -38,8 +38,12 @@ func readPayloadDocument(name string) ([]byte, string, error) {
 
 func readBulkManifest(dir, name string) (InstallPayload, error) {
 	pins := cryptex23G90()
+	return readBulkManifestFor(dir, name, pins.Model, pins.Version, pins.Build)
+}
+
+func readBulkManifestFor(dir, name, model, version, build string) (InstallPayload, error) {
 	if name == "" {
-		return InstallPayload{Schema: 1, Model: pins.Model, Version: pins.Version, Build: pins.Build}, nil
+		return InstallPayload{Schema: 1, Model: model, Version: version, Build: build}, nil
 	}
 	var base InstallPayload
 	if !absolute(name) || filepath.Dir(name) != filepath.Clean(dir) {
@@ -52,9 +56,8 @@ func readBulkManifest(dir, name string) (InstallPayload, error) {
 }
 
 func checkBulkManifest(base InstallPayload) error {
-	pins := cryptex23G90()
-	if base.Schema != 1 || base.Model != pins.Model || base.Version != pins.Version || base.Build != pins.Build {
-		return errors.New("基础清单与 iPhone17,3 23G90 不匹配")
+	if base.Schema != 1 || !isSupportedNativePayload(base.Model, base.Version, base.Build) {
+		return errors.New("基础清单与受支持的 iPhone17,3 版本（23G90 / 24A446）不匹配")
 	}
 	return checkPayloadLayout(base)
 }
@@ -106,17 +109,18 @@ func checkInstallComponents(payload InstallPayload) error {
 		"/mnt1/System/Library/xpc/launchd.plist",
 		"/mnt1" + graphicsRoot + graphicsDriver,
 	}
-	if payload.Version == "26.6.2" {
+	if payload.Version == "26.6.2" || payload.Version == ios27Version {
 		required = append(required, "/mnt1/usr/libexec/seputil", "/mnt1/usr/libexec/launchd_cache_loader", "/mnt1/usr/libexec/mobileactivationd")
 	}
 	const gpu = "/mnt1" + graphicsRoot
-	if payload.Build == "23G90" {
+	managedBuild := payload.Build == "23G90" || payload.Build == ios27Build
+	if managedBuild {
 		required = append(required, gpu+"Info.plist", gpu+"_CodeSignature/CodeResources", gpu+graphicsPlugin)
 	}
 	present := make(map[string]bool, len(payload.Files))
 	preboot := false
 	for _, file := range payload.Files {
-		if payload.Build == "23G90" && strings.HasPrefix(file.Target, gpu) {
+		if managedBuild && strings.HasPrefix(file.Target, gpu) {
 			switch strings.TrimPrefix(file.Target, gpu) {
 			case graphicsDriver, graphicsPlugin:
 				if file.Mode&0111 == 0 || file.Bytes <= 0 {
@@ -139,7 +143,7 @@ func checkInstallComponents(payload InstallPayload) error {
 	if !preboot {
 		return errors.New("prepared CFW payload needs preboot files")
 	}
-	if payload.Build == "23G90" {
+	if managedBuild {
 		for _, want := range systemDyldAliases {
 			found := false
 			for _, alias := range payload.Aliases {

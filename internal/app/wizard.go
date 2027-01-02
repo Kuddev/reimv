@@ -76,7 +76,7 @@ func (m *Model) newDevice(c ui.C) {
 			}
 			m.wizardPaintStep = m.form.Step
 		}
-		ui.Scroll(c).FillWidth().Grow(1).Shrink(1).Gap(design.S12).PadTop(design.S8).PadBottom(design.S16).Draw(m.wizardEntrance.before).DrawOver(m.wizardEntrance.after).Children(func() {
+		ui.Scroll(c).FillWidth().Grow(1).Shrink(1).Gap(design.S12).PadTop(design.S8).PadBottom(design.S12).Draw(m.wizardEntrance.before).DrawOver(m.wizardEntrance.after).Children(func() {
 			switch m.form.Step {
 			case 0:
 				m.systemGallery(c)
@@ -91,6 +91,9 @@ func (m *Model) newDevice(c ui.C) {
 				m.confirmProvision(c)
 			}
 		})
+		if m.form.Step == 2 {
+			m.confirmAckBar(c)
+		}
 	}, func() {
 		if ui.Button(c, m.tr("取消")).Ghost().Clicked() {
 			c.After(m.closeWizard)
@@ -117,19 +120,26 @@ func (m *Model) newDevice(c ui.C) {
 					}
 				})
 			}
-		} else if ui.Button(c, m.tr("创建设备")).Solid().Disabled(!m.form.Accepted || strings.TrimSpace(m.form.Name) == "" || !m.canAdvance() || m.busy || m.wizardSpaceBlocked() || m.blockingEnvironmentCheck() != nil).Clicked() {
-			c.After(func() {
-				displayScale := 0
-				engineID := ""
-				if m.form.System == "ios" {
-					displayScale = m.form.DisplayScale
-					engineID = uiapi.NativeIOSEngine
-				}
-				request := uiapi.Request{Action: "provision", Engine: engineID, System: m.form.System, Name: strings.TrimSpace(m.form.Name), Version: m.form.Version, Model: m.form.Model, Directory: strings.TrimSpace(m.form.Directory), Resources: uiapi.Resources{CPUs: int(m.form.CPU.Value), MemoryGiB: int(m.form.Memory.Value), DiskGiB: int(m.form.Disk.Value), DisplayScale: displayScale}}
-				m.run(request)
-				m.closeWizard()
-				m.navigate("tasks")
-			})
+		} else {
+			blockReason := m.createBlockReason()
+			btn := ui.Button(c, m.tr("创建设备")).Solid().Disabled(blockReason != "" || m.busy)
+			if blockReason != "" {
+				btn.Tooltip(blockReason)
+			}
+			if btn.Clicked() {
+				c.After(func() {
+					displayScale := 0
+					engineID := ""
+					if m.form.System == "ios" {
+						displayScale = m.form.DisplayScale
+						engineID = uiapi.NativeIOSEngine
+					}
+					request := uiapi.Request{Action: "provision", Engine: engineID, System: m.form.System, Name: strings.TrimSpace(m.form.Name), Version: m.form.Version, Model: m.form.Model, Directory: strings.TrimSpace(m.form.Directory), Resources: uiapi.Resources{CPUs: int(m.form.CPU.Value), MemoryGiB: int(m.form.Memory.Value), DiskGiB: int(m.form.Disk.Value), DisplayScale: displayScale}}
+					m.run(request)
+					m.closeWizard()
+					m.navigate("tasks")
+				})
+			}
 		}
 	})
 	if wasOpen && !m.form.Open {
@@ -183,7 +193,26 @@ func (m *Model) canAdvance() bool {
 	if m.form.Step == 0 {
 		return releasedSystem(m.form.System)
 	}
-	return m.form.Version != "" && !strings.HasPrefix(m.form.Version, "ipsw:") && m.form.CPU.Value >= 1 && m.form.Memory.Value >= 1 && m.validDisk() && (m.form.System != "ios" || m.form.DisplayScale >= 1 && m.form.DisplayScale <= 3)
+	minScale := m.minWizardDisplayScale()
+	return m.form.Version != "" && !strings.HasPrefix(m.form.Version, "ipsw:") && m.form.CPU.Value >= 1 && m.form.Memory.Value >= 1 && m.validDisk() && (m.form.System != "ios" || m.form.DisplayScale >= minScale && m.form.DisplayScale <= 3)
+}
+
+func (m *Model) minWizardDisplayScale() int {
+	if m.form.System != "ios" {
+		return 1
+	}
+	for _, v := range m.form.Versions {
+		if v.ID == m.form.Version {
+			if strings.Contains(v.Name, "27.") || strings.Contains(v.ID, "-24a") || strings.Contains(v.ID, "-24b") {
+				return 2
+			}
+			return 1
+		}
+	}
+	if strings.Contains(m.form.Version, "-24a") || strings.Contains(m.form.Version, "-24b") {
+		return 2
+	}
+	return 1
 }
 
 func (m *Model) validDisk() bool {
@@ -280,6 +309,9 @@ func (m *Model) versionPicker(c ui.C) {
 							m.form.Model = v.Model
 						}
 					}
+					if minScale := m.minWizardDisplayScale(); m.form.DisplayScale < minScale {
+						m.form.DisplayScale = minScale
+					}
 				}
 			}
 		})
@@ -300,7 +332,7 @@ func (m *Model) versionPicker(c ui.C) {
 		}
 		if len(models) > 0 {
 			ui.Select(c, &m.form.Model, models, modelName).FillWidth().Label(m.tr("机型"))
-			ui.Wrap(c, m.tr("iPhone 16 可自动安装 iOS 26.6.2。其他版本可在系统版本中选择并下载镜像。")).FillWidth().FontSize(design.FontCaption).Color(m.palette.Tertiary)
+			ui.Wrap(c, m.tr("iPhone 16 可自动安装 iOS 26.6.2 与 iOS 27.0.1（iOS 27 最低需要 2× 分辨率）。其他版本可在系统版本中选择并下载镜像。")).FillWidth().FontSize(design.FontCaption).Color(m.palette.Tertiary)
 		} else if m.busy {
 			ui.Text(c, m.tr("正在读取机型")).FontSize(design.FontSmall).Color(m.palette.Tertiary)
 		}
@@ -388,8 +420,15 @@ func (m *Model) resourcePicker(c ui.C) {
 	ui.Row(c).FillWidth().Gap(design.S8).Items(ui.Center).Children(func() {
 		ui.Text(c, m.tr("性能")).FontSize(design.FontSmall).Weight(gfx.WeightSemibold).Grow(1)
 		if m.form.System == "ios" {
+			scales := []int{1, 2, 3}
+			if m.minWizardDisplayScale() >= 2 {
+				if m.form.DisplayScale < 2 {
+					m.form.DisplayScale = 2
+				}
+				scales = []int{2, 3}
+			}
 			ui.Text(c, m.tr("分辨率")).FontSize(design.FontSmall).Color(m.palette.Secondary)
-			ui.Select(c, &m.form.DisplayScale, []int{1, 2, 3}, displayScaleLabel).Width(design.SelectMinWidth).Height(design.PathHeight).Label(m.tr("分辨率"))
+			ui.Select(c, &m.form.DisplayScale, scales, displayScaleLabel).Width(design.SelectMinWidth).Height(design.PathHeight).Label(m.tr("分辨率"))
 		}
 	})
 	ui.Row(c).FillWidth().Gap(design.S12).Children(func() {
@@ -530,7 +569,40 @@ func (m *Model) confirmProvision(c ui.C) {
 		})
 	})
 	m.callout(c, appleDistributionNotice)
-	ui.Checkbox(c, &m.form.Accepted, m.tr("我已了解"))
+}
+
+func (m *Model) confirmAckBar(c ui.C) {
+	ui.Divider(c)
+	bg := m.palette.Info
+	border := m.palette.Accent
+	if m.form.Accepted {
+		bg = m.palette.Surface2
+		border = m.palette.Hairline
+	}
+	ui.Row(c).FillWidth().MarginTop(design.S8).PadX(design.S12).PadY(design.S8).Radius(design.RNav).Background(bg).Border(design.Hairline, border).Items(ui.Center).Gap(design.S12).Children(func() {
+		ui.Checkbox(c, &m.form.Accepted, m.tr("我已了解"))
+		ui.Spacer(c)
+		if !m.form.Accepted {
+			ui.Text(c, m.tr("勾选后方可创建设备")).FontSize(design.FontCaption).Color(m.palette.InfoText)
+		}
+	})
+}
+
+func (m *Model) createBlockReason() string {
+	switch {
+	case strings.TrimSpace(m.form.Name) == "":
+		return m.tr("请先填写设备名称")
+	case !m.canAdvance():
+		return m.tr("请检查系统版本与资源配置")
+	case m.wizardSpaceBlocked():
+		return m.tr("可用磁盘空间不足或检测尚未完成")
+	case m.blockingEnvironmentCheck() != nil:
+		return m.tr("存在未通过的必需环境检测项")
+	case !m.form.Accepted:
+		return m.tr("请先勾选「我已了解」后再创建设备")
+	default:
+		return ""
+	}
 }
 func displayScaleLabel(scale int) string {
 	return resolutionForScale(scale) + " px"

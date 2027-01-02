@@ -76,8 +76,8 @@ func TestWizardUsesProvisioningHostCatalog(t *testing.T) {
 		os, arch, first string
 		count           int
 	}{
-		{"windows", "amd64", ios26, 1},
-		{"linux", "amd64", ios26, 1},
+		{"windows", "amd64", ios27, 2},
+		{"linux", "amd64", ios27, 2},
 		{"darwin", "arm64", ios27, 2},
 	} {
 		t.Run(tc.os, func(t *testing.T) {
@@ -110,34 +110,46 @@ func TestWizardStockImageSelection(t *testing.T) {
 		call := creationStart(t, d, backend)
 		// Simulate an older daemon offering an unsupported recipe first. Its
 		// download link must never be substituted for the pinned Apple URL.
-		const good = "ios-iphone17-3-23g90-cloud-23e5207q"
+		const (
+			good  = "ios-iphone17-3-23g90-cloud-23e5207q"
+			ios27 = "ios-iphone17-3-24a446-cloud-23e5207q"
+		)
 		call.events <- uiapi.Event{Versions: []uiapi.Version{
-			{ID: "ios-iphone17-3-24a446-cloud-23e5207q", Name: "iOS 27.0.1", URL: "https://example.invalid", Model: "iPhone17,3"},
+			{ID: "ios-iphone17-3-24b119-cloud-23e5207q", Name: "iOS 27.2", URL: "https://example.invalid", Model: "iPhone17,3"},
 			{ID: good, Name: "iOS 26.6.2", Model: "iPhone17,3"},
+			{ID: ios27, Name: "iOS 27.0.1", Model: "iPhone17,3"},
 		}}
 		creationWait(t, d, func() bool { return !m.busy })
-		if m.form.Version != good || len(m.form.Versions) != 1 || len(m.form.images) != 17 {
+		if m.form.Version != good || len(m.form.Versions) != 2 || len(m.form.images) != 16 {
 			t.Fatal(m.form.Version, len(m.form.Versions), len(m.form.images))
+		}
+		// Selecting iOS 27.0.1 must enforce at least 2x display scale.
+		click(t, d, "系统版本")
+		creationSettle(t, d)
+		click(t, d, "iOS 27.0.1")
+		creationSettle(t, d)
+		if m.form.Version != ios27 || m.form.DisplayScale < 2 || !m.canAdvance() {
+			t.Fatalf("iOS 27 selection did not enforce >=2x scale: version=%s scale=%d", m.form.Version, m.form.DisplayScale)
 		}
 		click(t, d, "系统版本")
 		creationSettle(t, d)
-		click(t, d, "iOS 27.0.1 · 仅下载镜像")
+		click(t, d, "iOS 27.2 · 仅下载镜像")
 		creationSettle(t, d)
-		if m.form.Version != "ipsw:24A446" || m.canAdvance() || m.form.Step != 1 {
+		if m.form.Version != "ipsw:24B119" || m.canAdvance() || m.form.Step != 1 {
 			t.Fatal("download-only selection can start preparation")
 		}
-		creationRequireText(t, d, "iPhone 16 · iOS 27.0.1 (24A446)")
+		creationRequireText(t, d, "iPhone 16 · iOS 27.2 (24B119)")
 		if _, ok := a11yHighestHit(d.Snapshot(), "从 Apple 下载 IPSW"); !ok {
 			t.Fatal("missing download action")
 		}
 		click(t, d, "复制下载链接")
 		creationSettle(t, d)
-		if url := d.Clipboard(); !strings.HasPrefix(url, "https://updates.cdn-apple.com/") || !strings.HasSuffix(url, "/iPhone17,3_27.0.1_24A446_Restore.ipsw") {
+		if url := d.Clipboard(); !strings.HasPrefix(url, "https://updates.cdn-apple.com/") || !strings.HasSuffix(url, "/iPhone17,3_27.2_24B119_Restore.ipsw") {
 			t.Fatal(url)
 		}
 		click(t, d, "从 Apple 下载 IPSW")
 		first := backend.expect(t, "ios.download")
-		if first.ID != "24A446" || first.Version != "27.0.1" || first.Path != "" || first.Directory != "" {
+		if first.ID != "24B119" || first.Version != "27.2" || first.Path != "" || first.Directory != "" {
 			t.Fatal(first.ID, first.Version)
 		}
 		creationSettle(t, d)

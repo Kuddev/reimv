@@ -81,8 +81,8 @@ func PrepareGuest(ctx context.Context, o GuestPreparationOptions, emit func(iosb
 	if err := readJSONLimit(o.BaseManifest, &payload, 32<<20); err != nil {
 		return result, err
 	}
-	if payload.Schema != 1 || payload.Model != "iPhone17,3" || payload.Version != "26.6.2" || payload.Build != "23G90" {
-		return result, errors.New("guest preparation supports iPhone17,3 / iOS 26.6.2 / 23G90")
+	if payload.Schema != 1 || !isSupportedNativePayload(payload.Model, payload.Version, payload.Build) {
+		return result, errors.New("guest preparation supports iPhone17,3 / iOS 26.6.2 (23G90) or iOS 27.0.1 (24A446)")
 	}
 	if err := checkPayloadLayout(payload); err != nil {
 		return result, err

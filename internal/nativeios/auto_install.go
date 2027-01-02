@@ -51,7 +51,8 @@ type autoInstallState struct {
 // guest binary patching) and binds the resulting verified InstallInputs into
 // the task workspace so Step 07 proceeds automatically without manual steps.
 func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work string, bundle iosbuild.Bundle, inputs Inputs, progress func(string, int64, int64)) (Inputs, error) {
-	if inputs.Model != "iPhone17,3" || inputs.Version != "26.6.2" {
+	targetBuild, ok := buildForNativeVersion(inputs.Model, inputs.Version)
+	if !ok || !isSupportedAutoInstall(inputs.Model, inputs.Version) {
 		return inputs, waiting("当前版本（%s / %s）尚未接入自动客体组件准备，请手动绑定 SSH 恢复树与 CFW 清单", inputs.Model, inputs.Version)
 	}
 	if inputs.RestoreHelper == "" {
@@ -163,7 +164,7 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 	// Stage 3: Capture stock System & Preboot originals from the restored Disk.img (read-only).
 	if needFinal && !autoOriginalsReady(state.OriginalsDir) {
 		progress("正在从已恢复磁盘只读提取系统与 Preboot 原件", 0, 0)
-		captured, err := CaptureGuestOriginals(ctx, bundle.Directory, autoDir, tools.APFSHelper)
+		captured, err := CaptureGuestOriginalsFor(ctx, bundle.Directory, autoDir, tools.APFSHelper, inputs.Version, targetBuild)
 		if err != nil {
 			err = fmt.Errorf("提取客体系统原件失败：%w", err)
 			if ctx.Err() == nil {
@@ -216,12 +217,18 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 			}
 		}
 		if needSystem {
-			if err := d.ensureCryptexImages(ctx, work, autoDir, tools.IPSW, &state, saveState, progress); err != nil {
-				return inputs, err
+			if inputs.Version == ios27Version {
+				if err := d.ensureIOS27CryptexImages(ctx, work, autoDir, tools.IPSW, &state, saveState, progress); err != nil {
+					return inputs, err
+				}
+			} else {
+				if err := d.ensureCryptexImages(ctx, work, autoDir, tools.IPSW, &state, saveState, progress); err != nil {
+					return inputs, err
+				}
 			}
 		}
 
-		// Stage 5: Compose bulk CFW manifest (AppOS -> SystemOS -> Graphics -> Agent -> Guest patches).
+		// Stage 5: Compose bulk CFW manifest (AppOS -> SystemOS -> [iOS 27 dyld patch] -> Graphics -> Agent -> Guest patches).
 		if needSystem && !autoFileValid(state.AppManifest) {
 			progress("正在流式索引 Cryptex AppOS", 0, 0)
 			out := filepath.Join(payloadDir, "01-app.json")
@@ -231,6 +238,8 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 				Image:       state.AppOSImage,
 				Helper:      tools.APFSHelper,
 				Output:      out,
+				Version:     inputs.Version,
+				Build:       targetBuild,
 				Stream:      true,
 				ReplaceLink: "../../private/preboot/Cryptexes/App",
 			})
@@ -253,13 +262,23 @@ func (d Driver) autoPrepareInstall(ctx context.Context, r provision.Record, work
 				Helper:       tools.APFSHelper,
 				Output:       out,
 				BaseManifest: state.AppManifest,
+				Version:      inputs.Version,
+				Build:        targetBuild,
 				Stream:       true,
 				ReplaceLink:  "../../private/preboot/Cryptexes/OS",
 			})
 			if err != nil {
 				return inputs, fmt.Errorf("索引 SystemOS 失败：%w", err)
 			}
-			state.SystemManifest = res.Manifest
+			sysManifest := res.Manifest
+			if inputs.Version == ios27Version {
+				patched, err := patchSystemOSDyldForIOS27(ctx, payloadDir, sysManifest, state.SystemOSImage, tools.APFSHelper, tools.FirmwareHelper, inputs.Version, progress)
+				if err != nil {
+					return inputs, err
+				}
+				sysManifest = patched
+			}
+			state.SystemManifest = sysManifest
 			if err := saveState(); err != nil {
 				return inputs, err
 			}
@@ -477,6 +496,173 @@ func (d Driver) ensureSSHTarArchive(ctx context.Context, progress func(string, i
 		return "", fmt.Errorf("下载 ssh.tar.gz 失败（可通过 REIMV_IOS_SSH_TAR 指定离线文件）：%w", err)
 	}
 	return res.Path, nil
+}
+
+func (d Driver) ensureIOS27CryptexImages(ctx context.Context, work, autoDir, ipswPath string, state *autoInstallState, save func() error, progress func(string, int64, int64)) error {
+	restore := filepath.Join(work, "firmware", "iPhone_Restore")
+	manifestPath := filepath.Join(restore, "iPhone-BuildManifest.plist")
+	appName, sysAEAName, err := discoverCryptexMembersFromManifest(manifestPath)
+	if err != nil {
+		return fmt.Errorf("解析 iOS 27 Cryptex 清单失败：%w", err)
+	}
+	extractDir := filepath.Join(autoDir, "cryptex-src")
+	sysOutDir := filepath.Join(autoDir, "system-os")
+	expectedSysDMG := filepath.Join(sysOutDir, strings.TrimSuffix(filepath.Base(sysAEAName), ".aea"))
+
+	if !isRegularNonEmpty(state.AppOSImage) {
+		for _, candidate := range []string{filepath.Join(restore, filepath.FromSlash(appName)), filepath.Join(extractDir, filepath.FromSlash(appName))} {
+			if isRegularNonEmpty(candidate) {
+				state.AppOSImage = candidate
+				break
+			}
+		}
+	}
+	if !isRegularNonEmpty(state.SystemOSImage) {
+		for _, candidate := range []string{expectedSysDMG, strings.TrimSpace(os.Getenv("SINAPIS_IOS_SYSTEMOS_DMG"))} {
+			if isRegularNonEmpty(candidate) {
+				state.SystemOSImage = candidate
+				break
+			}
+		}
+	}
+	needApp := !isRegularNonEmpty(state.AppOSImage)
+	needSystem := !isRegularNonEmpty(state.SystemOSImage)
+	if !needApp && !needSystem {
+		return save()
+	}
+
+	var systemAEA string
+	if needSystem {
+		for _, candidate := range []string{filepath.Join(restore, filepath.FromSlash(sysAEAName)), filepath.Join(extractDir, filepath.FromSlash(sysAEAName))} {
+			if isRegularNonEmpty(candidate) {
+				systemAEA = candidate
+				break
+			}
+		}
+	}
+	ipswArchive := filepath.Join(work, "downloads", "iphone.ipsw")
+	if (needApp || (needSystem && systemAEA == "")) && isRegularNonEmpty(ipswArchive) {
+		progress("正在从已下载的 iOS 27 IPSW 提取 Cryptex 组件", 0, 0)
+		if needApp {
+			dst := filepath.Join(extractDir, filepath.FromSlash(appName))
+			if err := extractZIPMemberUnpinned(ctx, ipswArchive, appName, dst); err == nil {
+				state.AppOSImage = dst
+				needApp = false
+			}
+		}
+		if needSystem && systemAEA == "" {
+			dst := filepath.Join(extractDir, filepath.FromSlash(sysAEAName))
+			if err := extractZIPMemberUnpinned(ctx, ipswArchive, sysAEAName, dst); err == nil {
+				systemAEA = dst
+			}
+		}
+	}
+	if needApp || (needSystem && systemAEA == "") {
+		progress("正在从 Apple 官方 iOS 27 固件按需拉取 Cryptex 组件", 0, 0)
+		v, err := catalog.Resolve("ios", "linux", "amd64", "iPhone17,3", ios27Version)
+		if err != nil || v.URL == "" {
+			return errors.New("内置固件目录缺少 iOS 27.0.1 下载地址")
+		}
+		cache, err := d.downloadCache()
+		if err != nil {
+			return err
+		}
+		defer cache.Close()
+		if d.HTTPClient != nil {
+			client := *d.HTTPClient
+			cache.Client = &client
+		}
+		cache.Client.CheckRedirect = appleRedirect
+		z, err := iosbuild.OpenRemoteZIP(ctx, cache.Client, v.URL)
+		if err != nil {
+			return fmt.Errorf("打开远端 iOS 27 固件失败：%w", err)
+		}
+		if err := os.MkdirAll(extractDir, 0700); err != nil {
+			return err
+		}
+		want := map[string]bool{}
+		if needApp {
+			want[appName] = true
+		}
+		if needSystem && systemAEA == "" {
+			want[sysAEAName] = true
+		}
+		files, err := z.ExtractSelected(ctx, extractDir, func(name string) bool { return want[name] }, iosbuild.RemoteExtractOptions{
+			ResumeDir:   filepath.Join(autoDir, "cryptex27.ranges"),
+			Concurrency: 2,
+			Progress:    progress,
+			CheckSpace:  func(n uint64) error { return host.RequireDiskBytes(extractDir, n+(16<<20)) },
+		})
+		if err != nil {
+			return fmt.Errorf("拉取 iOS 27 Cryptex 组件失败：%w", err)
+		}
+		for _, f := range files {
+			if f.Name == appName {
+				state.AppOSImage = f.Path
+			}
+			if f.Name == sysAEAName {
+				systemAEA = f.Path
+			}
+		}
+	}
+	if !isRegularNonEmpty(state.AppOSImage) {
+		return errors.New("未能获取 iOS 27 AppOS Cryptex 镜像")
+	}
+	if needSystem {
+		if !isRegularNonEmpty(systemAEA) {
+			return errors.New("未能获取 iOS 27 SystemOS AEA 镜像")
+		}
+		progress("正在使用原生 ipsw 解密并解包 iOS 27 SystemOS（.dmg.aea）", 0, 0)
+		unpacked, err := unpackAEAImageUnpinned(ctx, ipswPath, systemAEA, sysOutDir, d.Proxy)
+		if err != nil {
+			return fmt.Errorf("解包 iOS 27 SystemOS AEA 失败：%w", err)
+		}
+		state.SystemOSImage = unpacked
+		if systemAEA == filepath.Join(extractDir, filepath.FromSlash(sysAEAName)) {
+			_ = os.Remove(systemAEA)
+		}
+	}
+	return save()
+}
+
+func extractZIPMemberUnpinned(ctx context.Context, archive, member, dst string) error {
+	if isRegularNonEmpty(dst) {
+		return nil
+	}
+	z, err := zip.OpenReader(archive)
+	if err != nil {
+		return err
+	}
+	defer z.Close()
+	for _, f := range z.File {
+		if f.Name != member {
+			continue
+		}
+		if !f.Mode().IsRegular() || f.UncompressedSize64 == 0 {
+			return fmt.Errorf("归档成员 %s 无效", member)
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+			return err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		tmp, err := os.CreateTemp(filepath.Dir(dst), ".zip-extract-")
+		if err != nil {
+			rc.Close()
+			return err
+		}
+		tmpName := tmp.Name()
+		defer os.Remove(tmpName)
+		_, copyErr := io.Copy(tmp, rc)
+		closeErr := errors.Join(copyErr, tmp.Sync(), tmp.Close(), rc.Close())
+		if closeErr != nil {
+			return closeErr
+		}
+		return replace(tmpName, dst)
+	}
+	return os.ErrNotExist
 }
 
 func (d Driver) ensureCryptexImages(ctx context.Context, work, autoDir, ipswPath string, state *autoInstallState, save func() error, progress func(string, int64, int64)) error {

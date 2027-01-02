@@ -26,13 +26,23 @@ type GuestCapture struct {
 // CaptureGuestOriginals collects only the stock inputs used by guest preparation.
 // The returned directory can be passed directly to PrepareGuest.
 func CaptureGuestOriginals(ctx context.Context, vm, parent, helper string) (GuestCapture, error) {
+	pins := cryptex23G90()
+	return CaptureGuestOriginalsFor(ctx, vm, parent, helper, pins.Version, pins.Build)
+}
+
+func CaptureGuestOriginalsFor(ctx context.Context, vm, parent, helper, version, build string) (GuestCapture, error) {
 	if !absolute(helper) {
 		return GuestCapture{}, errors.New("capture requires an absolute APFS helper path")
 	}
-	return captureGuestOriginals(ctx, vm, parent, defaultAPFSOpener(helper))
+	return captureGuestOriginalsFor(ctx, vm, parent, version, build, defaultAPFSOpener(helper))
 }
 
 func captureGuestOriginals(ctx context.Context, vm, parent string, open OfflineAPFSOpener) (GuestCapture, error) {
+	pins := cryptex23G90()
+	return captureGuestOriginalsFor(ctx, vm, parent, pins.Version, pins.Build, open)
+}
+
+func captureGuestOriginalsFor(ctx context.Context, vm, parent, version, build string, open OfflineAPFSOpener) (GuestCapture, error) {
 	var empty GuestCapture
 	if err := ctx.Err(); err != nil {
 		return empty, err
@@ -61,8 +71,7 @@ func captureGuestOriginals(ctx context.Context, vm, parent string, open OfflineA
 		return empty, err
 	}
 	defer lock.Close()
-	pins := cryptex23G90()
-	vols, err := discoverOfflineVolumes(ctx, disk, InstallPayload{Version: pins.Version, Build: pins.Build}, open, 8, false)
+	vols, err := discoverOfflineVolumes(ctx, disk, InstallPayload{Version: version, Build: build}, open, 8, false)
 	if err != nil {
 		return empty, err
 	}
@@ -80,7 +89,7 @@ func captureGuestOriginals(ctx context.Context, vm, parent string, open OfflineA
 			_ = os.RemoveAll(stage)
 		}
 	}()
-	result := GuestCapture{Originals: stage, Build: pins.Build, Links: map[string]string{}, Hashes: map[string]string{}}
+	result := GuestCapture{Originals: stage, Build: build, Links: map[string]string{}, Hashes: map[string]string{}}
 	for _, index := range []uint32{vols.Volumes["/mnt1"], preboot} {
 		v, err := open(ctx, disk, false, vols.Partition, index)
 		if err != nil {

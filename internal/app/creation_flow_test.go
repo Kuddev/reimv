@@ -281,3 +281,48 @@ func TestCreationFlowImportEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestWizardConfirmCheckboxVisibleWithoutScroll(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		width, height int
+	}{
+		{"min-window", design.MinWidth, design.MinHeight},
+		{"issue-12-compact", 780, 568},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := configured(0)
+			backend := make(creationBackend)
+			m.backend = backend
+			d := driver(t, m, tc.width, tc.height)
+			creationSettle(t, d)
+			catalog := creationStart(t, d, backend)
+			catalog.events <- uiapi.Event{Versions: []uiapi.Version{{ID: "ios26", Name: "iOS 26.6.2", Model: "iPhone17,3", Bytes: 15000000000}}}
+			creationWait(t, d, func() bool { return !m.busy })
+			click(t, d, "下一步")
+			creationSettle(t, d)
+
+			// Without any scroll, "我已了解" must stay inside the visible modal bounds.
+			ack, ok := a11yHighestHit(d.Snapshot(), "我已了解")
+			if !ok {
+				t.Fatal("acknowledgment checkbox missing on confirm step without scroll")
+			}
+			if ack.Bounds.Y < 0 || ack.Bounds.Y+ack.Bounds.Height > float32(tc.height) {
+				t.Fatalf("acknowledgment checkbox out of viewport without scroll: %+v in %dx%d", ack.Bounds, tc.width, tc.height)
+			}
+			createBtn, ok := a11yHighestHit(d.Snapshot(), "创建设备")
+			if !ok || !createBtn.Disabled {
+				t.Fatal("create button should start disabled before acknowledgment")
+			}
+			click(t, d, "我已了解")
+			creationSettle(t, d)
+			if !m.form.Accepted {
+				t.Fatal("clicking visible acknowledgment checkbox did not accept")
+			}
+			createBtn, ok = a11yHighestHit(d.Snapshot(), "创建设备")
+			if !ok || createBtn.Disabled {
+				t.Fatal("create button stayed disabled after acknowledgment")
+			}
+		})
+	}
+}

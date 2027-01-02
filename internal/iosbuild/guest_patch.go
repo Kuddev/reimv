@@ -16,12 +16,16 @@ type GuestPatchOptions struct {
 	Helper, Component, Version, Input, Output, Donor string
 }
 
+func supportedNativeGuestVersion(version string) bool {
+	return version == "26.6.2" || version == "27.0.1"
+}
+
 func GuestPatchCommand(ctx context.Context, o GuestPatchOptions) (*exec.Cmd, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if o.Version != "26.6.2" {
-		return nil, errors.New("native guest preparation requires iOS 26.6.2")
+	if !supportedNativeGuestVersion(o.Version) {
+		return nil, errors.New("native guest preparation requires iOS 26.6.2 or 27.0.1")
 	}
 	var args []string
 	switch o.Component {
@@ -74,4 +78,39 @@ func GuestPatchCommand(ctx context.Context, o GuestPatchOptions) (*exec.Cmd, err
 
 func RunGuestPatch(ctx context.Context, o GuestPatchOptions, emit func(FirmwareProgress)) error {
 	return runFirmwareProcess(ctx, func(ctx context.Context) (*exec.Cmd, error) { return GuestPatchCommand(ctx, o) }, emit)
+}
+
+// DyldPatchOptions runs version-specific shared-cache boot and framebuffer
+// transformations (required for iOS 27's dyld_shared_cache chunks).
+type DyldPatchOptions struct {
+	Helper, Directory, Version string
+}
+
+func DyldPatchCommand(ctx context.Context, o DyldPatchOptions) (*exec.Cmd, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !supportedNativeGuestVersion(o.Version) {
+		return nil, errors.New("native dyld preparation requires iOS 26.6.2 or 27.0.1")
+	}
+	for _, name := range []string{o.Helper, o.Directory} {
+		if !filepath.IsAbs(name) || strings.ContainsAny(name, "\x00\r\n") {
+			return nil, errors.New("dyld preparation paths must be absolute")
+		}
+	}
+	if info, err := os.Stat(o.Helper); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return nil, fmt.Errorf("native dyld helper unavailable: %s", o.Helper)
+	}
+	if info, err := os.Stat(o.Directory); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("shared-cache directory unavailable: %s", o.Directory)
+	}
+	cmd := exec.CommandContext(ctx, o.Helper, "patch-dyld", "--directory", o.Directory, "--target-os", o.Version)
+	hideProcessWindow(cmd)
+	cmd.Dir = o.Directory
+	cmd.WaitDelay = 2 * time.Second
+	return cmd, nil
+}
+
+func RunDyldPatch(ctx context.Context, o DyldPatchOptions, emit func(FirmwareProgress)) error {
+	return runFirmwareProcess(ctx, func(ctx context.Context) (*exec.Cmd, error) { return DyldPatchCommand(ctx, o) }, emit)
 }

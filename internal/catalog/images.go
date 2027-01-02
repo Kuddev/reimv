@@ -10,10 +10,22 @@ import (
 	"sync"
 )
 
-// The upstream matrix covers other builders too. The portable helper and
-// guest preparation assets shipped here support one exact native combination.
+// The portable helper and guest preparation assets shipped here support the
+// verified native iPhone17,3 / cloudOS 23E5207q pairings.
 func nativePair(model, version, build, cloudBuild string) bool {
-	return model == referenceModel && version == "26.6.2" && build == "23G90" && cloudBuild == "23E5207q"
+	if model != referenceModel || cloudBuild != "23E5207q" {
+		return false
+	}
+	return (version == "26.6.2" && build == "23G90") || (version == "27.0.1" && build == "24A446")
+}
+
+// MinDisplayScale returns the minimum supported display scale factor for an
+// iOS version. Upstream compatibility testing verified iOS 27 requires >= 2x.
+func MinDisplayScale(version string) int {
+	if strings.HasPrefix(strings.TrimSpace(version), "27.") || strings.Contains(version, "-24a") || strings.Contains(version, "-24b") {
+		return 2
+	}
+	return 1
 }
 
 func (v Version) installable() bool {
@@ -33,7 +45,7 @@ func Installable(system, hostOS, hostArch string) ([]Version, error) {
 func ResolveInstall(system, hostOS, hostArch, model, selected string) (Version, error) {
 	v, err := Resolve(system, hostOS, hostArch, model, selected)
 	if err == nil && !v.installable() {
-		return Version{}, fmt.Errorf("当前原生固件工具不支持 iOS %s（%s）与 cloudOS %s 的组合。请新建 iPhone 16 任务并选择 iOS 26.6.2（23G90）；已有下载不会被删除", v.Version, v.Build, v.PCCBuild)
+		return Version{}, fmt.Errorf("当前原生固件工具不支持 iOS %s（%s）与 cloudOS %s 的组合。请新建 iPhone 16 任务并选择 iOS 26.6.2（23G90）或 iOS 27.0.1（24A446）；已有下载不会被删除", v.Version, v.Build, v.PCCBuild)
 	}
 	return v, err
 }

@@ -29,10 +29,12 @@ struct PatchFirmware: ParsableCommand {
         let manifest = try readPlist(tree.appendingPathComponent("BuildManifest.plist"))
         let base = try readPlist(tree.appendingPathComponent("iPhone-BuildManifest.plist"))
         guard let versionText = base["ProductVersion"] as? String,
-              let version = VPhoneVersion(versionText), versionText == "26.6.2",
-              base["ProductBuildVersion"] as? String == "23G90",
-              manifest["ProductBuildVersion"] as? String == "23E5207q"
+              let version = VPhoneVersion(versionText),
+              let build = base["ProductBuildVersion"] as? String,
+              manifest["ProductBuildVersion"] as? String == "23E5207q",
+              (versionText == "26.6.2" && build == "23G90") || (versionText == "27.0.1" && build == "24A446")
         else { throw ValidationError("Unsupported iPhone/cloudOS build pairing") }
+        let isIOS27 = version.major == 27
         guard let identities = manifest["BuildIdentities"] as? [[String: Any]],
               let identity = identities.first,
               let components = identity["Manifest"] as? [String: Any]
@@ -46,17 +48,19 @@ struct PatchFirmware: ParsableCommand {
             ]),
             ("iBEC", "Firmware/dfu/iBEC.vresearch101.RELEASE.im4p", [{ IBootPatcher(data: $0, mode: .ibec, verbose: verbose) }]),
             ("LLB", "Firmware/all_flash/LLB.vresearch101.RELEASE.im4p", [{ IBootPatcher(data: $0, mode: .llb, verbose: verbose) }]),
-            ("TXM", "Firmware/txm.iphoneos.research.im4p", [{ TXMDevPatcher(data: $0, verbose: verbose) }]),
+            ("TXM", "Firmware/txm.iphoneos.research.im4p", [
+                { TXMDevPatcher(data: $0, verbose: verbose) }
+            ]),
             ("kernelcache", try componentPath("KernelCache", components), [
                 { KernelPatcher(data: $0, verbose: verbose, isDev: false, applyExcGuard: false) },
                 { bytes in
                     let p = KernelCustomFirmwarePatcher(data: bytes, verbose: verbose)
-                    p.applyIOS27 = false
-                    p.applyAksUnlockBag5 = version.minor >= 6
+                    p.applyIOS27 = isIOS27
+                    p.applyAksUnlockBag5 = isIOS27 || version.minor >= 6
                     p.applyFrida = false
                     p.applyProMotion = true
                     p.applyTVTPROPagers = false
-                    p.applyParavirtUserClients = true
+                    p.applyParavirtUserClients = !isIOS27
                     p.applyParavirtTask3 = false
                     p.applyParavirtGLES = false
                     return p

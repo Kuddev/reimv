@@ -27,8 +27,8 @@ func (d Driver) catalogInputs(r provision.Record) (Inputs, error) {
 		suffix = ".exe"
 	}
 	scale := r.Request.Resources.DisplayScale
-	if scale == 0 {
-		scale = 1
+	if minScale := catalog.MinDisplayScale(v.Version); scale < minScale {
+		scale = minScale
 	}
 	return Inputs{Schema: 1, CatalogID: v.ID, Version: v.Version, Model: v.Model, Runtime: directory,
 		FirmwareHelper: findFirmwareHelper(d.Root, directory, suffix),
@@ -53,18 +53,27 @@ func (d Driver) catalogRuntime() string {
 // from separate packages. Prefer isolated sibling directories so extracting the
 // firmware helper never overwrites the engine's manifest.json, and never search PATH.
 func findFirmwareHelper(root, engineDir, suffix string) string {
-	name := "sinapis-firmware" + suffix
-	preferred := filepath.Join(engineDir, "firmware-tools", name)
-	candidates := []string{preferred}
-	if filepath.IsAbs(root) {
-		candidates = append(candidates,
-			filepath.Join(root, "engines", "sinapis-firmware", name),
-			filepath.Join(root, "engines", "firmware-tools", name),
-		)
+	// On Linux the native firmware package ships both upstream `sinapis-firmware`
+	// and the portable component helper `sinapis-firmware-components`. Prefer the
+	// component helper so manual extraction matches the managed installation.
+	names := []string{"sinapis-firmware" + suffix}
+	if suffix == "" {
+		names = []string{"sinapis-firmware-components", "sinapis-firmware"}
 	}
-	candidates = append(candidates, filepath.Join(engineDir, name))
-	if filepath.IsAbs(root) {
-		candidates = append(candidates, filepath.Join(root, "engines", "sinapis-ios", name))
+	preferred := filepath.Join(engineDir, "firmware-tools", names[0])
+	var candidates []string
+	for _, name := range names {
+		candidates = append(candidates, filepath.Join(engineDir, "firmware-tools", name))
+		if filepath.IsAbs(root) {
+			candidates = append(candidates,
+				filepath.Join(root, "engines", "sinapis-firmware", name),
+				filepath.Join(root, "engines", "firmware-tools", name),
+			)
+		}
+		candidates = append(candidates, filepath.Join(engineDir, name))
+		if filepath.IsAbs(root) {
+			candidates = append(candidates, filepath.Join(root, "engines", "sinapis-ios", name))
+		}
 	}
 	for _, p := range candidates {
 		info, err := os.Lstat(p)
@@ -115,8 +124,13 @@ func matchesSelection(p Inputs, r provision.Record) bool {
 // another 5.97 GiB. Reserve 20 GiB for the VM including APFS and first boot.
 // Other builds retain the original thresholds until measured.
 func restoreSpace(p Inputs) (dataGiB, vmGiB uint64, measured bool, err error) {
-	if p.Model != "iPhone17,3" || p.Version != "26.6.2" {
+	wantBuild, ok := buildForNativeVersion(p.Model, p.Version)
+	if !ok {
 		return 60, 25, false, nil
+	}
+	baseData, baseVM := uint64(27), uint64(20)
+	if p.Version == ios27Version {
+		baseData, baseVM = 31, 22
 	}
 	if p.PreparedRestore != "" {
 		// Adopted by rename. No second tree, archive, or firmware patch stage.
@@ -128,20 +142,18 @@ func restoreSpace(p Inputs) (dataGiB, vmGiB uint64, measured bool, err error) {
 		if err != nil {
 			return 0, 0, false, err
 		}
-		if phone.Build != "23G90" || cloud.Build != "23E5207q" {
+		if phone.Build != wantBuild || cloud.Build != "23E5207q" {
 			return 60, 25, false, nil
 		}
-		return 4, 20, true, nil
+		return 4, baseVM, true, nil
 	}
 	if p.IPhone.URL != "" || p.CloudOS.URL != "" || p.IPhone.Object != nil || p.CloudOS.Object != nil {
 		// The Windows and Linux catalogs share this pinned download pair.
 		v, err := catalog.Resolve("ios", "linux", "amd64", p.Model, p.Version)
-		if err != nil || v.Build != "23G90" || v.PCCBuild != "23E5207q" || p.IPhone.URL != v.URL || p.CloudOS.URL != v.PCC.URL {
+		if err != nil || v.Build != wantBuild || v.PCCBuild != "23E5207q" || p.IPhone.URL != v.URL || p.CloudOS.URL != v.PCC.URL {
 			return 60, 25, false, nil
 		}
-		// Both whole archives (including non-Range fallback), the complete
-		// iPhone tree and two copies of the selected cloudOS files: 22.96 GiB.
-		return 23 + 4, 20, true, nil
+		return baseData, baseVM, true, nil
 	}
 	var phone, cloud iosbuild.FirmwareInfo
 	if p.IPhone.Path != "" {
@@ -160,7 +172,7 @@ func restoreSpace(p Inputs) (dataGiB, vmGiB uint64, measured bool, err error) {
 	if err != nil {
 		return 0, 0, false, err
 	}
-	if phone.Build != "23G90" || cloud.Build != "23E5207q" {
+	if phone.Build != wantBuild || cloud.Build != "23E5207q" {
 		return 60, 25, false, nil
 	}
 	additional := phone.ExpandedBytes
@@ -172,7 +184,7 @@ func restoreSpace(p Inputs) (dataGiB, vmGiB uint64, measured bool, err error) {
 	}
 	// Round up once. Keep scratch space for helper, restore cache and logs.
 	expandedGiB := (uint64(additional) + (1 << 30) - 1) >> 30
-	return 4 + expandedGiB, 20, true, nil
+	return 4 + expandedGiB, baseVM, true, nil
 }
 
 func (d Driver) checkSpace(r provision.Record, p Inputs) error {

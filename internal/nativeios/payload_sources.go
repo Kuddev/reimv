@@ -20,7 +20,6 @@ type streamVolume struct {
 
 func payloadVolumes(p InstallPayload, helper string) (map[string]*streamVolume, error) {
 	groups := map[string]*streamVolume{}
-	pins := cryptex23G90()
 	for _, f := range p.Files {
 		if f.APFSPath == "" {
 			continue
@@ -31,7 +30,7 @@ func payloadVolumes(p InstallPayload, helper string) (map[string]*streamVolume, 
 		if !absolute(helper) {
 			return nil, errors.New("镜像流式安装需要已配置的 APFS 助手")
 		}
-		if p.Schema != 1 || p.Model != pins.Model || p.Version != pins.Version || p.Build != pins.Build {
+		if p.Schema != 1 || !isSupportedNativePayload(p.Model, p.Version, p.Build) {
 			return nil, errors.New("不支持该版本的 APFS 流式文件集")
 		}
 		parent, name, _ := strings.Cut(f.Source, "/")
@@ -42,7 +41,7 @@ func payloadVolumes(p InstallPayload, helper string) (map[string]*streamVolume, 
 		}
 		g := groups[kind]
 		if g == nil {
-			v, err := (CryptexExtractionOptions{Kind: kind}).volume()
+			v, err := (CryptexExtractionOptions{Kind: kind, Version: p.Version, Build: p.Build}).volume()
 			if err != nil {
 				return nil, err
 			}
@@ -57,6 +56,12 @@ func payloadVolumes(p InstallPayload, helper string) (map[string]*streamVolume, 
 		g.bytes += f.Bytes
 	}
 	for _, g := range groups {
+		if g.volume.dynamic {
+			if g.files == 0 || g.files > g.volume.files || g.bytes <= 0 || g.bytes > g.volume.contentBytes {
+				return nil, errors.New("流式 Cryptex 文件集超出安全边界")
+			}
+			continue
+		}
 		if g.files != g.volume.files || g.bytes != g.volume.contentBytes {
 			return nil, errors.New("流式 Cryptex 文件集不完整")
 		}

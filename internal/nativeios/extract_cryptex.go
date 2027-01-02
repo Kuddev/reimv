@@ -21,6 +21,7 @@ import (
 
 type CryptexExtractionOptions struct {
 	Kind, Image, SHA256, Helper, Output, BaseManifest, ReplaceLink string
+	Version, Build                                                 string
 	Stream, Zstd                                                   bool
 }
 
@@ -39,6 +40,7 @@ type cryptexVolume struct {
 	target, digest         string
 	rawBytes, contentBytes int64
 	files                  int
+	dynamic                bool
 }
 
 // Raw APFS produced by unpacking the pinned 23G90 SystemOS AEA with ipsw
@@ -47,34 +49,70 @@ const systemOS23G90SHA256 = "d25e57ed80c689ddc2ccc5d00be36745af6bd7accf54bc1eb98
 
 func (o CryptexExtractionOptions) volume() (cryptexVolume, error) {
 	digest := strings.ToLower(o.SHA256)
+	version, build := o.Version, o.Build
+	if version == "" {
+		version = "26.6.2"
+	}
+	if build == "" {
+		if b, ok := buildForNativeVersion("iPhone17,3", version); ok {
+			build = b
+		}
+	}
+	if version == ios27Version && build == ios27Build {
+		switch o.Kind {
+		case "app":
+			return cryptexVolume{
+				target: "/mnt1/System/Cryptexes/App", digest: digest,
+				contentBytes: ios27MaxAppBytes, files: ios27MaxAppFiles, dynamic: true,
+			}, nil
+		case "system":
+			return cryptexVolume{
+				target: systemOSRoot, digest: digest,
+				contentBytes: ios27MaxSystemBytes, files: ios27MaxSystemFiles, dynamic: true,
+			}, nil
+		default:
+			return cryptexVolume{}, errors.New("Cryptex 类型必须为 app 或 system")
+		}
+	}
 	switch o.Kind {
 	case "app":
 		app := cryptex23G90().AppOS
 		if digest != "" && digest != app.SHA256 {
 			return cryptexVolume{}, errors.New("AppOS SHA-256 与 23G90 原件不符")
 		}
-		return cryptexVolume{"/mnt1/System/Cryptexes/App", app.SHA256, app.Bytes, 12175619, 1097}, nil
+		return cryptexVolume{"/mnt1/System/Cryptexes/App", app.SHA256, app.Bytes, 12175619, 1097, false}, nil
 	case "system":
 		if digest != "" && digest != systemOS23G90SHA256 {
 			return cryptexVolume{}, errors.New("SystemOS SHA-256 与 23G90 已解包 APFS 镜像不符")
 		}
-		return cryptexVolume{systemOSRoot, systemOS23G90SHA256, 5253365760, 6372213920, 2100}, nil
+		return cryptexVolume{systemOSRoot, systemOS23G90SHA256, 5253365760, 6372213920, 2100, false}, nil
 	default:
 		return cryptexVolume{}, errors.New("Cryptex 类型必须为 app 或 system")
 	}
 }
 
-func (v cryptexVolume) verify(ctx context.Context, image string) error {
+func (v *cryptexVolume) verify(ctx context.Context, image string) error {
 	info, err := os.Lstat(image)
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Size() != v.rawBytes {
+	if !info.Mode().IsRegular() || info.Size() <= 0 {
+		return errors.New("Cryptex 镜像必须是有效的普通文件")
+	}
+	if !v.dynamic && info.Size() != v.rawBytes {
 		return fmt.Errorf("需要 %d 字节的原始 APFS 镜像", v.rawBytes)
 	}
 	n, digest, err := digestFile(ctx, image)
 	if err != nil {
 		return err
+	}
+	if v.dynamic {
+		if v.digest != "" && digest != v.digest {
+			return errors.New("Cryptex 镜像 SHA-256 不符")
+		}
+		v.rawBytes = n
+		v.digest = digest
+		return nil
 	}
 	if n != v.rawBytes || digest != v.digest {
 		return errors.New("Cryptex 镜像 SHA-256 不符")
@@ -101,7 +139,14 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 		return empty, errors.New("Cryptex 输出必须为新文件")
 	}
 	dir := filepath.Dir(o.Output)
-	p, err := readBulkManifest(dir, o.BaseManifest)
+	version, build := o.Version, o.Build
+	if version == "" {
+		pins := cryptex23G90()
+		version, build = pins.Version, pins.Build
+	} else if build == "" {
+		build, _ = buildForNativeVersion("iPhone17,3", version)
+	}
+	p, err := readBulkManifestFor(dir, o.BaseManifest, "iPhone17,3", version, build)
 	if err != nil {
 		return empty, err
 	}
@@ -110,7 +155,11 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 	}
 	space := uint64(16 << 20)
 	if !o.Stream && !o.Zstd {
-		space += uint64(v.contentBytes)
+		if v.dynamic {
+			space += uint64(v.rawBytes)
+		} else {
+			space += uint64(v.contentBytes)
+		}
 	}
 	if err := host.RequireDiskBytes(dir, space); err != nil {
 		return empty, err
@@ -170,8 +219,10 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 	}
 	published = true
 	var stored int64
-	if o.Zstd {
-		for _, f := range p.Files[previous:] {
+	var totalBytes int64
+	for _, f := range p.Files[previous:] {
+		totalBytes += f.Bytes
+		if o.Zstd {
 			if f.ZstdBytes > 0 {
 				stored += f.ZstdBytes
 			} else {
@@ -180,7 +231,7 @@ func ExtractCryptex(ctx context.Context, o CryptexExtractionOptions) (CryptexExt
 		}
 	}
 	return CryptexExtractionResult{Manifest: o.Output, Record: record, Volume: volume, Files: len(p.Files) - previous,
-		Bytes: v.contentBytes, StoredBytes: stored, Directories: len(p.Directories) - dirs, Aliases: len(p.Aliases) - aliases}, nil
+		Bytes: totalBytes, StoredBytes: stored, Directories: len(p.Directories) - dirs, Aliases: len(p.Aliases) - aliases}, nil
 }
 
 type cryptexReader interface {
@@ -332,7 +383,11 @@ func (v cryptexVolume) plan(ctx context.Context, img cryptexReader, sourceDir st
 	if err := walk("/", 0); err != nil {
 		return nil, err
 	}
-	if len(p.Files)-first != v.files || total != v.contentBytes {
+	if v.dynamic {
+		if len(p.Files)-first == 0 || total <= 0 {
+			return nil, fmt.Errorf("Cryptex 文件集为空：%d 个文件，%d 字节", len(p.Files)-first, total)
+		}
+	} else if len(p.Files)-first != v.files || total != v.contentBytes {
 		return nil, fmt.Errorf("Cryptex 文件集不完整：%d 个文件，%d 字节", len(p.Files)-first, total)
 	}
 	if v.target == systemOSRoot {
