@@ -24,17 +24,32 @@ func TestManagedPhoneOverride(t *testing.T) {
 	dir := filepath.Join(root, "完整引擎 018")
 	put := func(dir, name string, data []byte) {
 		t.Helper()
-		if err := os.MkdirAll(dir, 0700); err != nil {
+		full := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+		if err := os.WriteFile(full, data, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	put(old, "manifest.json", []byte(`{"schema":1,"platform":"windows-amd64","capabilities":{"board":"vresearch101"}}`))
-	put(old, "fastqvm.exe", []byte("old"))
+	platform := "windows-amd64"
+	oldBin := "fastqvm.exe"
+	reqFiles := []string{"fastqvm.exe", "qemu-img.exe", "reims_vgpu_c.dll", "vulkan-1.dll", "renderer-manifest.json", "support.dll"}
+	supportFile := "support.dll"
+	rendererFile := "reims_vgpu_c.dll"
+	unlistedFile := "unlisted.dll"
+	if runtime.GOOS == "linux" {
+		platform = "linux-amd64"
+		oldBin = "fastqvm"
+		reqFiles = []string{"fastqvm", "qemu-img", "lib/libreims_vgpu_c.so", "support.so"}
+		supportFile = "support.so"
+		rendererFile = "lib/libreims_vgpu_c.so"
+		unlistedFile = "unlisted.so"
+	}
+	put(old, "manifest.json", []byte(`{"schema":1,"platform":"`+platform+`","capabilities":{"board":"vresearch101"}}`))
+	put(old, oldBin, []byte("old"))
 	files := map[string]string{}
-	for _, n := range []string{"fastqvm.exe", "qemu-img.exe", "reims_vgpu_c.dll", "vulkan-1.dll", "renderer-manifest.json", "support.dll"} {
+	for _, n := range reqFiles {
 		put(dir, n, []byte(n))
 		files[n] = fmt.Sprintf("%x", sha256.Sum256([]byte(n)))
 	}
@@ -43,7 +58,7 @@ func TestManagedPhoneOverride(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		put(dir, "manifest.json", []byte(`{"schema":1,"platform":"windows-amd64","capabilities":{"board":"vresearch101","accelerator":"tcg","cpu":"apple-gxf","graphics":true,"frames_shm":true,"input_touch":true,"virtio_sound":true},"files":`+string(data)+`}`))
+		put(dir, "manifest.json", []byte(`{"schema":1,"platform":"`+platform+`","capabilities":{"board":"vresearch101","accelerator":"tcg","cpu":"apple-gxf","graphics":true,"frames_shm":true,"input_touch":true,"virtio_sound":true},"files":`+string(data)+`}`))
 	}
 	save()
 	original := vm.Spec{Name: "phone", Engine: "sinapis-ios", Directory: t.TempDir(), Runtime: old, CID: 3}
@@ -72,19 +87,20 @@ func TestManagedPhoneOverride(t *testing.T) {
 		attempt := original
 		want := retryGraphicsManifest
 		if extra {
-			put(dir, "unlisted.dll", []byte("unlisted"))
+			put(dir, unlistedFile, []byte("unlisted"))
 			want = pin
 		}
 		if err := usePhoneEngine(t.Context(), &attempt, dir, want); err == nil || !reflect.DeepEqual(attempt, original) {
 			t.Fatal("automatic selection accepted wrong release or unlisted DLL")
 		}
 	}
-	if err := os.Remove(filepath.Join(dir, "unlisted.dll")); err != nil {
+	if err := os.Remove(filepath.Join(dir, unlistedFile)); err != nil {
 		t.Fatal(err)
 	}
 	// Exercise the public alias through both entry points without normalizing
 	// unrelated environment variables in the parent test process.
-	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+	supportedHost := (runtime.GOOS == "windows" || runtime.GOOS == "linux") && runtime.GOARCH == "amd64"
+	if supportedHost {
 		exe, err := os.Executable()
 		if err != nil {
 			t.Fatal(err)
@@ -100,12 +116,12 @@ func TestManagedPhoneOverride(t *testing.T) {
 	if err := resolvePhoneForStart(t.Context(), root, &fromEnv); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+	if supportedHost {
 		if !reflect.DeepEqual(fromEnv, spec) {
 			t.Fatalf("override not resolved: %+v", fromEnv)
 		}
 	} else if !reflect.DeepEqual(fromEnv, original) {
-		t.Fatal("non-Windows runtime changed")
+		t.Fatal("unsupported host runtime changed")
 	}
 	for _, other := range []vm.Spec{{Engine: "sinapis-ios", Runtime: t.TempDir()}, {Engine: "sinapis-ios", Runtime: old, System: "macos"}, {Engine: "vphone-cli", Runtime: old}} {
 		got := other
@@ -131,14 +147,14 @@ func TestManagedPhoneOverride(t *testing.T) {
 		}
 	}
 	reject("relative")
-	put(dir, "support.dll", []byte("corrupt"))
+	put(dir, supportFile, []byte("corrupt"))
 	reject(dir)
-	put(dir, "support.dll", []byte("support.dll"))
-	files["../escape.dll"] = files["support.dll"]
+	put(dir, supportFile, []byte(supportFile))
+	files["../escape.dll"] = files[supportFile]
 	save()
 	reject(dir)
 	delete(files, "../escape.dll")
-	delete(files, "reims_vgpu_c.dll")
+	delete(files, rendererFile)
 	save()
 	reject(dir)
 }

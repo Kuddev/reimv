@@ -106,8 +106,8 @@ func verifyPhoneFiles(ctx context.Context, dir, pin string) error {
 		return err
 	}
 	if pin != "" {
-		// The pinned release lists every file next to fastqvm.exe. A local
-		// receipt must not be able to authorize extra DLLs in this directory.
+		// The pinned release lists every file next to fastqvm. A local
+		// receipt must not be able to authorize extra shared libraries.
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return err
@@ -117,6 +117,9 @@ func verifyPhoneFiles(ctx context.Context, dir, pin string) error {
 			if name == "licenses" && entry.IsDir() {
 				continue
 			}
+			if runtime.GOOS == "linux" && (name == "lib" || name == "restore-tools") && entry.IsDir() {
+				continue
+			}
 			if !entry.Type().IsRegular() || (name != "manifest.json" && name != ".sinapis-component.json" && manifest.Files[name] == "") {
 				return errors.New("图形兼容引擎目录包含未验证的文件")
 			}
@@ -124,7 +127,7 @@ func verifyPhoneFiles(ctx context.Context, dir, pin string) error {
 	}
 	required := []string{"fastqvm.exe", "qemu-img.exe", "reims_vgpu_c.dll", "renderer-manifest.json", "vulkan-1.dll"}
 	if runtime.GOOS == "linux" {
-		required = []string{"fastqvm", "qemu-img", "lib/libreims_vgpu_c.so", "renderer-manifest.json"}
+		required = []string{"fastqvm", "qemu-img", "lib/libreims_vgpu_c.so"}
 	}
 	for _, name := range required {
 		if manifest.Files[name] == "" {

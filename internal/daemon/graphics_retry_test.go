@@ -253,7 +253,7 @@ func testGraphicsRetryPreparedStart(t *testing.T, old, replacement string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		eligible := first && (interrupted || watchdog || setting == "1") && runtime.GOOS == "windows" && runtime.GOARCH == "amd64"
+		eligible := first && (interrupted || watchdog || setting == "1") && (runtime.GOOS == "windows" || runtime.GOOS == "linux") && runtime.GOARCH == "amd64"
 		want := eligible && !explicit
 		if eligible && (want || setting == "1") && old != "" {
 			if calls != 1 || !start.compatEngine || copy.RegisteredRuntime != spec.Runtime || copy.LegacyPhoneLayout != !oldManifest.Capabilities.VirtIOSound || start.command.Path != engine.NativeExecutable(replacement) {

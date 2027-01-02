@@ -54,7 +54,11 @@ func TestPortableForLegacyManagedPhoneOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put(filepath.Join(old, "qemu-system-aarch64.exe"), "old")
+	legacyBin := "qemu-system-aarch64.exe"
+	if runtime.GOOS == "linux" {
+		legacyBin = "qemu-system-aarch64"
+	}
+	put(filepath.Join(old, legacyBin), "old")
 	put(engine.NativeExecutable(bundle), "new")
 	if portableForLegacy(root, old, app) != "" {
 		t.Fatal("accepted missing manifest")
