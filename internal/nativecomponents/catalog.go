@@ -63,14 +63,14 @@ func WindowsPackages() []Package {
 // WindowsEnginePackage is shared by fresh installs and setup recovery. Its
 // versioned directory leaves previous engines and saved component plans intact.
 func WindowsEnginePackage() Package {
-	const name = "reimv-engine-0.1.9-rc.4-windows-amd64.zip"
+	const name = "reimv-engine-0.1.9-rc.5-windows-amd64.zip"
 	return Package{
 		ID: "ios-engine", Platform: "windows-amd64",
 		Required: []string{"manifest.json", "fastqvm.exe", "qemu-img.exe", "reims_vgpu_c.dll", "renderer-manifest.json", "vulkan-1.dll", "licenses/QEMU-COPYING"},
 		Sources: []Source{{Artifact: store.Artifact{
-			ID: "ios-engine", Name: "原生 iOS 引擎", Version: "fb2001c-17a4735",
-			Size: 32601080, SHA256: "b94b9e41be431792ca6f1eda3dcee9b1e6e5a1fdd230250e5f9436f604e6bb15",
-			URLs: []string{releaseURL(name, "https://github.com/Kuddev/reimv/releases/download/v0.1.9-rc.4/"+name)},
+			ID: "ios-engine", Name: "原生 iOS 引擎", Version: "0.1.9-rc.5-5a668ac",
+			Size: 27047676, SHA256: "b630331c5c9365a52b50bd265ff75566980435ac2f107177898a803dacabe162",
+			URLs: []string{releaseURL(name, "https://github.com/Kuddev/reimv/releases/download/v0.1.9-rc.5/"+name)},
 		}}},
 	}
 }

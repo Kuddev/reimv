@@ -30,6 +30,7 @@ func FirmwarePackageFor(goos, goarch string) (Package, string, bool) {
 	}
 	switch goos {
 	case "windows":
+		const name = "reimv-firmware-0.1.9-rc.5-windows-amd64.zip"
 		return Package{
 			ID:       "ios-firmware",
 			Platform: "windows-amd64",
@@ -38,14 +39,15 @@ func FirmwarePackageFor(goos, goarch string) (Package, string, bool) {
 				Artifact: store.Artifact{
 					ID:      "ios-firmware-windows",
 					Name:    "iOS 固件补丁工具",
-					Version: "51479272564",
-					Size:    39162047,
-					SHA256:  "eb5aa853ce28579e30ef50a33061a5b08c1ea9dfcb6beac5adaa50964a9cbe86",
-					URLs:    []string{releaseURL("reimv-firmware-windows-amd64.zip", defaultReleaseBaseURL+"/reimv-firmware-windows-amd64.zip")},
+					Version: "53292179054",
+					Size:    39162555,
+					SHA256:  "5098cc1aa23bc15109818eb72f28b93b3c1a41f845f3edb7dc7b682688deaf18",
+					URLs:    []string{releaseURL(name, "https://github.com/Kuddev/reimv/releases/download/v0.1.9-rc.5/"+name)},
 				},
 			}},
 		}, "sinapis-firmware.exe", true
 	case "linux":
+		const name = "reimv-firmware-0.1.9-rc.5-linux-amd64.tar.gz"
 		return Package{
 			ID:       "ios-firmware",
 			Platform: "linux-amd64",
@@ -54,10 +56,10 @@ func FirmwarePackageFor(goos, goarch string) (Package, string, bool) {
 				Artifact: store.Artifact{
 					ID:      "ios-firmware-linux",
 					Name:    "iOS 固件补丁工具（Linux x64）",
-					Version: "51479272564",
-					Size:    88545414,
-					SHA256:  "9dcf308a6093e4f1f7263f54ce1f12da9476dee534d0a1ebef490b2da17ac5ce",
-					URLs:    []string{releaseURL("reimv-firmware-linux-amd64.tar.gz", defaultReleaseBaseURL+"/reimv-firmware-linux-amd64.tar.gz")},
+					Version: "53292179054",
+					Size:    88545679,
+					SHA256:  "a5daeadc24d152f2a091037af363d43a4428f1efc3953797de9a5823609e734f",
+					URLs:    []string{releaseURL(name, "https://github.com/Kuddev/reimv/releases/download/v0.1.9-rc.5/"+name)},
 				},
 			}},
 		}, "sinapis-firmware-components", true
