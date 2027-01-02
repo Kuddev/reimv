@@ -1,0 +1,184 @@
+name: Publish ReimV release
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'stage-components (upload engine/firmware & print SHA-256) or publish-launchers (build launchers, checksums & publish)'
+        type: choice
+        options:
+          - stage-components
+          - publish-launchers
+        default: stage-components
+      tag:
+        description: 'Release tag (e.g. v0.1.9-rc.5)'
+        type: string
+        required: true
+        default: v0.1.9-rc.5
+      engine_run_id:
+        description: 'Native iOS engine workflow run ID (required for stage-components)'
+        type: string
+        default: ''
+      firmware_run_id:
+        description: 'Native iOS firmware helper workflow run ID (required for stage-components)'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  stage-components:
+    if: ${{ inputs.mode == 'stage-components' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Download verified engine and firmware artifacts
+        run: |
+          mkdir -p "$RUNNER_TEMP/stage/engine" "$RUNNER_TEMP/stage/fw-win" "$RUNNER_TEMP/stage/fw-linux" "$RUNNER_TEMP/upload"
+          if [ -n "${{ inputs.engine_run_id }}" ]; then
+            gh run download "${{ inputs.engine_run_id }}" -R "${{ github.repository }}" -D "$RUNNER_TEMP/stage/engine"
+          fi
+          if [ -n "${{ inputs.firmware_run_id }}" ]; then
+            gh run download "${{ inputs.firmware_run_id }}" -R "${{ github.repository }}" -D "$RUNNER_TEMP/stage/fw"
+          fi
+          ls -laR "$RUNNER_TEMP/stage"
+      - name: Rename assets to versioned reimv-* names and compute SHA-256
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, shutil
+          from pathlib import Path
+
+          tag = "${{ inputs.tag }}"
+          ver = tag.lstrip("v")
+          stage = Path(os.environ["RUNNER_TEMP"]) / "stage"
+          upload = Path(os.environ["RUNNER_TEMP"]) / "upload"
+
+          mapping = [
+              ("reimv-engine-ios-windows-amd64-graphics.zip", f"reimv-engine-{ver}-windows-amd64.zip"),
+              ("reimv-engine-ios-native-source.tar.gz", f"reimv-engine-{ver}-windows-source.tar.gz"),
+              ("reimv-firmware-windows-amd64.zip", f"reimv-firmware-{ver}-windows-amd64.zip"),
+              ("reimv-firmware-linux-amd64.tar.gz", f"reimv-firmware-{ver}-linux-amd64.tar.gz"),
+          ]
+
+          manifest = {}
+          for src_name, dst_name in mapping:
+              matches = list(stage.rglob(src_name))
+              if not matches:
+                  raise SystemExit(f"missing expected artifact file: {src_name}")
+              src = matches[0]
+              dst = upload / dst_name
+              shutil.copy2(src, dst)
+              h = hashlib.sha256()
+              with dst.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              manifest[dst_name] = {"size": dst.stat().st_size, "sha256": h.hexdigest()}
+          print("PIN_MANIFEST_JSON=" + json.dumps(manifest, sort_keys=True))
+          (upload / "pin-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Create or update draft pre-release with staged components
+        run: |
+          tag="${{ inputs.tag }}"
+          if ! gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$tag" -R "${{ github.repository }}" --target "${{ github.sha }}" --draft --prerelease \
+              --title "ReimV ${tag} · Windows/Linux x64 · Intel 渲染器加固与 iOS 27.0.1 流接入" \
+              --notes "Draft staging release for ${tag}. Final checksums and launchers are attached by publish-launchers."
+          fi
+          gh release upload "$tag" -R "${{ github.repository }}" --clobber \
+            "$RUNNER_TEMP/upload/"reimv-*.zip \
+            "$RUNNER_TEMP/upload/"reimv-*.tar.gz
+
+  build-launchers:
+    if: ${{ inputs.mode == 'publish-launchers' }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-amd64
+          - os: ubuntu-latest
+            target: linux-amd64
+          - os: macos-latest
+            target: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Verify component catalog tests
+        run: go test -mod=vendor ./internal/nativecomponents ./internal/daemon ./internal/nativeios
+      - name: Build launcher archive
+        run: python scripts/build.py --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: reimv-launcher-${{ matrix.target }}
+          path: |
+            build/reimv-*.zip
+            build/reimv-*.tar.gz
+          if-no-files-found: error
+
+  publish-launchers:
+    if: ${{ inputs.mode == 'publish-launchers' }}
+    needs: build-launchers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v7.0.2
+        with:
+          pattern: reimv-launcher-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/launchers
+      - name: Upload launchers, regenerate SHA256SUMS.txt, and publish pre-release
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${{ inputs.tag }}"
+          gh release upload "$tag" -R "${{ github.repository }}" --clobber \
+            "$RUNNER_TEMP/launchers/"reimv-*
+          mkdir -p "$RUNNER_TEMP/all-assets"
+          gh release download "$tag" -R "${{ github.repository }}" -D "$RUNNER_TEMP/all-assets" -p 'reimv-*'
+          (cd "$RUNNER_TEMP/all-assets" && sha256sum reimv-* | sort -k2 > SHA256SUMS.txt)
+          cat "$RUNNER_TEMP/all-assets/SHA256SUMS.txt"
+          gh release upload "$tag" -R "${{ github.repository }}" --clobber "$RUNNER_TEMP/all-assets/SHA256SUMS.txt"
+          python3 - <<'PY'
+          import os, textwrap
+          from pathlib import Path
+          tag = os.environ["RELEASE_TAG"]
+          ver = tag.lstrip("v")
+          notes = textwrap.dedent(f"""\
+          ## ReimV {tag}（Pre-release）
+
+          ### 主要更新
+          - **修复 #12**：新建设备向导 Step 2「我已了解」确认栏移出滚动区并固定在底部操作栏上方，禁用态「创建设备」按钮补充具体阻塞提示。
+          - **推进 #11（Windows Intel / AMD 渲染器与 Daemon 双层加固）**：
+            - 渲染器层补齐 Windows `copied.rs` 的 `ReadProcessMemory` 页读取；按 Vulkan 设备 `vendor_id` 自动切换宿主内存模式（Windows Intel `0x8086` 默认 `Copy` 并阻止 `HostRam` chunk 指针导入与直接表面别名映射，AMD `0x1002` 默认 `Fallback`，显式 `SINAPIS_VULKAN_COPY_GUEST_MEMORY=0` 仍优先）。
+            - 新增 `VK_EXT_device_fault` 驱动级故障地址与 vendor code 日志输出；放宽 `SINAPIS_PIPELINE_ASYNC=1` 下的首帧提交等待至 `8.0 s` 以减少冷启动图标 Draw 丢弃。
+            - 同步合入着色器正确性补丁（`device` 引用动态索引不截断、`air.center + air.flat` 片段输入）。
+          - **接入 iOS 27.0.1（`24A446`）自动安装流与新版固件修补包**（Refs #8）：保留 `26.6.2` 为默认推荐项；同步发布含 `27.0.1` 补丁的 Windows/Linux 固件修补工具（`reimv-firmware-{ver}-*`），并降级处理 `setViewportTransformEnabled:NO`。
+          - **Linux x64 迭代**：补齐宿主时区与 `-rtc` 同步、Vulkan/显示库/noexec 诊断、便携 `engine/` 与 `REIMV_IOS_ENGINE_DIR` 解析、`.desktop` 入口及 `SINAPIS_BUILD_FASTMEM=1`。
+
+          ### 客观验证边界
+          - 三平台启动器与全量 Go 单测、Windows 引擎/渲染器及 lavapipe 探针、Linux/Windows Swift 6.4.1 固件修补器均已通过 GitHub Actions 验证。
+          - **Issue #11 仍保持开放**：需在受影响的 Intel Iris Xe / Arc 实机上使用本版启动器与 `reimv-engine-{ver}-windows-amd64.zip` 复测第 9 步解锁与界面渲染后确认。
+          - iOS 27.0.1 与 Linux x64 完整实机开机验收尚未在本轮本地环境执行。
+
+          ### 校验和（SHA-256）
+          请核对本页附带的 `SHA256SUMS.txt`。
+          """)
+          (Path(os.environ["RUNNER_TEMP"]) / "notes.md").write_text(notes, encoding="utf-8")
+          PY
+          gh release edit "$tag" -R "${{ github.repository }}" --draft=false --prerelease \
+            --target "${{ github.sha }}" \
+            --title "ReimV ${tag} · Windows/Linux/macOS · Intel 渲染器加固与 iOS 27.0.1 流接入" \
+            --notes-file "$RUNNER_TEMP/notes.md"

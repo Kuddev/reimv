@@ -148,7 +148,7 @@ jobs:
       - name: Upload verified native engine and exact source
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: sinapis-engine-ios-windows-amd64-graphics
+          name: reimv-engine-ios-windows-amd64-graphics
           path: build/ios-engine/*
           if-no-files-found: error
       - name: Remove the CI Vulkan driver registration

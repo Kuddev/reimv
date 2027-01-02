@@ -53,7 +53,7 @@ jobs:
         run: python3 engine/apfs/build.py --work "$RUNNER_TEMP/apfs" --target windows
       - uses: actions/upload-artifact@v4
         with:
-          name: sinapis-apfs-build-check
+          name: reimv-apfs-build-check
           retention-days: 7
           path: |
             ${{ runner.temp }}/apfs/sinapis-apfs
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: sinapis-apfs-check-diagnostics
+          name: reimv-apfs-check-diagnostics
           retention-days: 7
           path: |
             ${{ runner.temp }}/apfs/sinapis-apfs
@@ -77,7 +77,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: sinapis-apfs-build-check
+          name: reimv-apfs-build-check
           path: build/apfs-check
       - name: Exercise native Windows image operations
         run: python engine/apfs/test_helper.py --helper build/apfs-check/sinapis-apfs.exe --image build/apfs-check/empty.apfs

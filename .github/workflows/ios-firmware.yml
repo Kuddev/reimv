@@ -52,7 +52,7 @@ jobs:
             --vcpkg "$env:RUNNER_TEMP/firmware-vcpkg" --output "$env:RUNNER_TEMP/firmware-package"
       - uses: actions/upload-artifact@v4
         with:
-          name: sinapis-firmware-windows-amd64
+          name: reimv-firmware-windows-amd64
           retention-days: 7
           path: |
             ${{ runner.temp }}/firmware-package/*.zip
@@ -60,7 +60,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: sinapis-firmware-windows-diagnostics
+          name: reimv-firmware-windows-diagnostics
           retention-days: 7
           path: |
             ${{ runner.temp }}/firmware-native/*.json
@@ -91,7 +91,7 @@ jobs:
         run: python3 engine/firmware/package-linux.py "$RUNNER_TEMP/firmware-native" "$RUNNER_TEMP/firmware-package"
       - uses: actions/upload-artifact@v4
         with:
-          name: sinapis-firmware-linux-amd64
+          name: reimv-firmware-linux-amd64
           retention-days: 7
           path: |
             ${{ runner.temp }}/firmware-package/*.tar.gz
