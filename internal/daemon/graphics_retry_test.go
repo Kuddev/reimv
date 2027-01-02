@@ -177,6 +177,9 @@ func TestGraphicsRetryReleaseCommand(t *testing.T) {
 
 func testGraphicsRetryPreparedStart(t *testing.T, old, replacement string) {
 	t.Helper()
+	prevIntel := defaultIntelCopyGPU
+	defaultIntelCopyGPU = func() bool { return false }
+	t.Cleanup(func() { defaultIntelCopyGPU = prevIntel })
 	unsetGraphicsMode(t)
 	t.Setenv("SINAPIS_IOS_ENGINE_DIR", "")
 	t.Setenv("SINAPIS_ACCELERATOR", "tcg")
@@ -311,4 +314,67 @@ func testGraphicsRetryPreparedStart(t *testing.T, old, replacement string) {
 	check(false, false)
 	t.Setenv(vulkanCopyEnv, "0")
 	check(true, false)
+}
+
+func TestShouldDefaultCopyModeForVendors(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		vendors []uint32
+		want    bool
+	}{
+		{"empty", nil, false},
+		{"intel only", []uint32{IntelVendorID}, true},
+		{"intel duplicate", []uint32{IntelVendorID, IntelVendorID}, true},
+		{"hybrid nvidia", []uint32{IntelVendorID, NVIDIAVendorID}, false},
+		{"hybrid amd", []uint32{IntelVendorID, AMDVendorID}, false},
+		{"nvidia only", []uint32{NVIDIAVendorID}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldDefaultCopyModeForVendors(tc.vendors); got != tc.want {
+				t.Fatalf("vendors=%x got=%v want=%v", tc.vendors, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIntelGPUDefaultCopyMode(t *testing.T) {
+	if (runtime.GOOS != "windows" && runtime.GOOS != "linux") || runtime.GOARCH != "amd64" {
+		t.Skip("Intel default copy mode applies to Windows/Linux amd64")
+	}
+	prevIntel := defaultIntelCopyGPU
+	defaultIntelCopyGPU = func() bool { return true }
+	t.Cleanup(func() { defaultIntelCopyGPU = prevIntel })
+	unsetGraphicsMode(t)
+
+	spec := vm.Spec{Engine: "sinapis-ios", System: "ios", Runtime: t.TempDir()}
+	var start preparedStart
+	start.prepareIntelCopyMode(spec)
+	if !start.intelCopyMode {
+		t.Fatal("expected Intel default copy mode to activate when env is unset")
+	}
+	cmd := &exec.Cmd{Env: []string{"KEEP=1"}}
+	if !requestGraphicsRetry(cmd) || !slices.Contains(cmd.Env, vulkanCopyEnv+"=1") {
+		t.Fatal("expected SINAPIS_VULKAN_COPY_GUEST_MEMORY=1 in child env")
+	}
+
+	// Explicit opt-out must disable Intel default copy mode.
+	t.Setenv(vulkanCopyEnv, "0")
+	var optOut preparedStart
+	optOut.prepareIntelCopyMode(spec)
+	if optOut.intelCopyMode {
+		t.Fatal("explicit SINAPIS_VULKAN_COPY_GUEST_MEMORY=0 must override Intel default")
+	}
+
+	// Non-iOS guest must stay unaffected.
+	unsetGraphicsMode(t)
+	var macStart preparedStart
+	macStart.prepareIntelCopyMode(vm.Spec{Engine: "sinapis-ios", System: "macos", Runtime: spec.Runtime})
+	if macStart.intelCopyMode {
+		t.Fatal("non-iOS guest must not inherit Intel iOS copy mode")
+	}
+}
+
+func TestDetectHardwareGPUVendorsSmoke(t *testing.T) {
+	vendors := detectHardwareGPUVendors()
+	t.Logf("detected hardware GPU vendors: %#x", vendors)
 }

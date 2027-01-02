@@ -292,6 +292,8 @@ func (m *Manager) startLocked(ctx context.Context, id string, force bool, warmTa
 	}
 	if start.graphicsRetry {
 		fmt.Fprintln(log, retryRequested)
+	} else if start.intelCopyMode {
+		fmt.Fprintln(log, intelCopySelected)
 	}
 	var bootLog, coldLog os.FileInfo
 	if first || (channels != nil && effectiveWarm == "" && spec.NativeGuestID() == vm.IOSARM64) {
@@ -520,6 +522,7 @@ type preparedStart struct {
 	watchdogGraphics   bool
 	compatEngine       bool
 	graphicsRetry      bool
+	intelCopyMode      bool
 }
 
 var errStartSpecChanged = errors.New("启动准备期间设备配置已变化，请刷新后重新启动")
@@ -576,11 +579,12 @@ func (s *preparedStart) prepare(ctx context.Context, library vm.Library, spec *v
 			return errors.New("上次运行中断，请先冷启动以保留当前写层，暂不加载热快照")
 		}
 	}
-	if first && runtime.GOOS == "windows" && runtime.GOARCH == "amd64" && (s.interrupted || s.watchdogGraphics || os.Getenv(vulkanCopyEnv) == "1") {
+	if first && (runtime.GOOS == "windows" || runtime.GOOS == "linux") && runtime.GOARCH == "amd64" && (s.interrupted || s.watchdogGraphics || os.Getenv(vulkanCopyEnv) == "1") {
 		if err := s.prepareGraphicsRetry(ctx, spec, library.Root, dir); err != nil {
 			return err
 		}
 	}
+	s.prepareIntelCopyMode(*spec)
 	if !s.interrupted && s.warmTag == "" && !cold && !first && !force {
 		s.warmTag, s.quickBootSlot = resolveQuickBootTag(*spec)
 	}
@@ -625,8 +629,14 @@ func (s *preparedStart) prepare(ctx context.Context, library vm.Library, spec *v
 	}
 	if spec.Engine == "sinapis-ios" {
 		s.command, s.channels, err = prepareNativeBoot(spec, s.qmp, s.threads, first, s.warmTag != "")
-		if err == nil && s.graphicsRetry {
-			s.graphicsRetry = requestGraphicsRetry(s.command)
+		if err == nil && (s.graphicsRetry || s.intelCopyMode) {
+			applied := requestGraphicsRetry(s.command)
+			if s.graphicsRetry {
+				s.graphicsRetry = applied
+			}
+			if s.intelCopyMode {
+				s.intelCopyMode = applied
+			}
 		}
 	} else {
 		s.command, err = engine.CommandWithOptions(*spec, s.qmp, s.threads)

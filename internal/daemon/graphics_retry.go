@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/Kuddev/reimv/internal/engine"
@@ -19,6 +20,7 @@ const (
 	retrySelected       = "ReimV: selected verified Windows graphics retry engine fb2001c with mapped display upload for this setup only"
 	legacyRetrySelected = "ReimV: selected verified Windows graphics retry engine fb2001c for this setup only"
 	retryRequested      = "ReimV: requested Windows Vulkan guest memory copy mode for this setup retry"
+	intelCopySelected   = "ReimV: enabled Vulkan guest memory copy mode by default for Intel GPU (vendor 0x8086)"
 	spawnAborted        = "ReimV: launch cancelled before engine start"
 )
 
@@ -96,7 +98,8 @@ func (s *preparedStart) prepareGraphicsRetry(ctx context.Context, spec *vm.Spec,
 	}
 	s.graphicsRetry = !explicit // An explicit 1 is already inherited.
 	// An explicit or portable runtime already won selection for this launch.
-	if spec.RegisteredRuntime != "" || s.installGraphics == nil {
+	// Only Windows ships the pinned legacy-to-compat graphics retry archive.
+	if runtime.GOOS != "windows" || spec.RegisteredRuntime != "" || s.installGraphics == nil {
 		return nil
 	}
 	current, err := phoneManifestHash(registered)
@@ -104,6 +107,23 @@ func (s *preparedStart) prepareGraphicsRetry(ctx context.Context, spec *vm.Spec,
 		return err
 	}
 	return s.selectGraphicsEngine(ctx, spec, current)
+}
+
+// Enable copy mode proactively on Intel-only GPU hosts (vendor 0x8086) unless
+// the user explicitly configured SINAPIS_VULKAN_COPY_GUEST_MEMORY (including 0).
+func (s *preparedStart) prepareIntelCopyMode(spec vm.Spec) {
+	if (runtime.GOOS != "windows" && runtime.GOOS != "linux") || runtime.GOARCH != "amd64" {
+		return
+	}
+	if spec.Engine != "sinapis-ios" || spec.NativeGuestID() != vm.IOSARM64 {
+		return
+	}
+	if _, explicit := os.LookupEnv(vulkanCopyEnv); explicit {
+		return
+	}
+	if defaultIntelCopyGPU() {
+		s.intelCopyMode = true
+	}
 }
 
 func (s *preparedStart) selectGraphicsEngine(ctx context.Context, spec *vm.Spec, current string) error {
@@ -185,7 +205,7 @@ func lastRunGraphicsFailure(path string) bool {
 		case bytes.HasPrefix(line, []byte("[")) && bytes.Contains(line, []byte("] start ")):
 			previousFailed, preamble = failed, true
 			inRun, failed = true, false
-		case preamble && (string(line) == retrySelected || string(line) == legacyRetrySelected || string(line) == retryRequested):
+		case preamble && (string(line) == retrySelected || string(line) == legacyRetrySelected || string(line) == retryRequested || string(line) == intelCopySelected):
 			continue
 		case preamble && string(line) == spawnAborted:
 			failed, preamble = previousFailed, false
