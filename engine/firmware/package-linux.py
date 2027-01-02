@@ -109,7 +109,7 @@ for path in sorted(stage.rglob('*')):
     if path.is_file():
         manifest['files'][str(path.relative_to(stage))] = sha(path)
 (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-archives = [output / 'sinapis-firmware-linux-amd64.tar.gz', output / 'sinapis-firmware-source.tar.gz']
+archives = [output / 'reimv-firmware-linux-amd64.tar.gz', output / 'reimv-firmware-linux-source.tar.gz']
 with tarfile.open(archives[0], 'w:gz') as archive:
     archive.add(stage, arcname='.')
 with tarfile.open(archives[1], 'w:gz') as archive:

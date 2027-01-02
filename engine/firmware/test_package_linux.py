@@ -81,7 +81,7 @@ class LinuxPackageTest(unittest.TestCase):
     def test_package(self):
         self.package()
         destination = self.output / 'extracted runtime'
-        with tarfile.open(self.output / 'sinapis-firmware-linux-amd64.tar.gz') as archive:
+        with tarfile.open(self.output / 'reimv-firmware-linux-amd64.tar.gz') as archive:
             archive.extractall(destination, filter='data')
         manifest = json.loads((destination / 'manifest.json').read_text())
         for name, digest in manifest['files'].items():
@@ -96,7 +96,7 @@ class LinuxPackageTest(unittest.TestCase):
         self.assertEqual(report['binary_sha256'], sha(binary))
         self.assertIn(str(destination / 'lib/libz.so.1'),
                       subprocess.check_output(['ldd', binary], text=True))
-        with tarfile.open(self.output / 'sinapis-firmware-source.tar.gz') as archive:
+        with tarfile.open(self.output / 'reimv-firmware-linux-source.tar.gz') as archive:
             self.assertIn('swift-dependencies/fixture/Source.swift', archive.getnames())
             self.assertFalse(any('.build' in name for name in archive.getnames()))
 

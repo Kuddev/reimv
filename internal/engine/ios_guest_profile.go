@@ -344,10 +344,10 @@ func iosBoot(spec vm.Spec, cpus, hz int, headless bool) (guestBoot, error) {
 		if !manifest.Capabilities.Graphics {
 			return guestBoot{}, errors.New("当前引擎核心尚未包含iOS显示组件，无法启动图形桌面")
 		}
-		if runtime.GOOS == "windows" && manifest.Schema == 1 {
+		if (runtime.GOOS == "windows" || runtime.GOOS == "linux") && manifest.Schema == 1 {
 			boot.firmwareArgs = append(boot.firmwareArgs, "-rtc", "base=utc,clock=host")
 			// 客体 HAL 使用 VirtIO。只配置一条播放流，保留旧快照的设备拓扑。
-			if !spec.LegacyPhoneLayout && manifest.Capabilities.VirtIOSound && !manifest.Capabilities.MemorySnapshot && !iosSnapshotDrivesEnabled(spec) {
+			if runtime.GOOS == "windows" && !spec.LegacyPhoneLayout && manifest.Capabilities.VirtIOSound && !manifest.Capabilities.MemorySnapshot && !iosSnapshotDrivesEnabled(spec) {
 				audioCfg := ResolveAudioOutConfig(runtime.GOOS, spec.NativeGuestID(), os.LookupEnv)
 				if arg := audioCfg.AudioDevValue(); arg != "" {
 					boot.firmwareArgs = append(boot.firmwareArgs, "-audiodev", arg,

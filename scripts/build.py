@@ -144,6 +144,17 @@ def main():
     if osname == "linux":
         files.append((ROOT / "docs/linux.md", "docs/linux.md"))
         files.append((ROOT / "assets/icons/icon.png", "icons/reimv.png"))
+        desktop_entry = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=ReimV\n"
+            "Comment=Native virtual machine launcher for iOS\n"
+            "Exec=reimv\n"
+            "Icon=reimv\n"
+            "Terminal=false\n"
+            "Categories=Development;System;Emulator;\n"
+        ).encode("utf-8")
+        extra.append(("share/applications/reimv.desktop", desktop_entry))
     if osname == "windows":
         helper = output / "reimvctl.exe"
         run([go, "build", "-mod=vendor", "-trimpath", "-ldflags=-s -w",
@@ -157,7 +168,10 @@ def main():
                       (ROOT / "scripts/accept_native.py", "scripts/accept_native.py"),
                       (ROOT / "internal/nativeios/README.md", "internal/nativeios/README.md"),
                       (ROOT / "scripts/ios-engine/README.md", "scripts/ios-engine/README.md")])
-    for name in ("README.md", "README.zh-CN.md", "DISCLAIMER.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "docs/windows-test.md", "docs/windows-ios-devloop.md", "docs/studio.md"):
+    doc_names = ["README.md", "README.zh-CN.md", "DISCLAIMER.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "docs/studio.md"]
+    if osname != "linux":
+        doc_names.extend(["docs/windows-test.md", "docs/windows-ios-devloop.md"])
+    for name in doc_names:
         source = ROOT / name
         if source.is_file():
             files.append((source, name))

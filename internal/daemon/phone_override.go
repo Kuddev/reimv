@@ -20,7 +20,7 @@ import (
 // Only the daemon's own environment can opt in. Never take a host executable
 // path from a start RPC, rewrite the registration, or change a custom runtime.
 func resolvePhoneForStart(ctx context.Context, root string, spec *vm.Spec) error {
-	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+	if (runtime.GOOS == "windows" || runtime.GOOS == "linux") && runtime.GOARCH == "amd64" {
 		// brand.InitEnvironment normalizes the public REIMV_ alias before
 		// starting the daemon, just as it does for native engine options.
 		if dir := os.Getenv("SINAPIS_IOS_ENGINE_DIR"); dir != "" && spec.NativeGuestID() == vm.IOSARM64 && managedPhoneRuntime(root, spec.Runtime) {
@@ -48,8 +48,8 @@ func usePhoneEngine(ctx context.Context, spec *vm.Spec, dir, pin string) error {
 	if err != nil {
 		return fmt.Errorf("原引擎清单：%w", err)
 	}
-	if old.Schema != 1 || old.Platform != "windows-amd64" || old.Capabilities.Board != "vresearch101" {
-		return errors.New("原引擎并非受支持的 Windows iOS 引擎")
+	if old.Schema != 1 || (old.Platform != "windows-amd64" && old.Platform != "linux-amd64") || old.Capabilities.Board != "vresearch101" {
+		return errors.New("原引擎并非受支持的原生 iOS 引擎")
 	}
 	manifest, err := engine.ReadManifest(dir)
 	if err != nil {
@@ -122,7 +122,11 @@ func verifyPhoneFiles(ctx context.Context, dir, pin string) error {
 			}
 		}
 	}
-	for _, name := range []string{"fastqvm.exe", "qemu-img.exe", "reims_vgpu_c.dll", "renderer-manifest.json", "vulkan-1.dll"} {
+	required := []string{"fastqvm.exe", "qemu-img.exe", "reims_vgpu_c.dll", "renderer-manifest.json", "vulkan-1.dll"}
+	if runtime.GOOS == "linux" {
+		required = []string{"fastqvm", "qemu-img", "lib/libreims_vgpu_c.so", "renderer-manifest.json"}
+	}
+	for _, name := range required {
 		if manifest.Files[name] == "" {
 			return fmt.Errorf("完整引擎清单缺少 %s", name)
 		}
@@ -131,7 +135,7 @@ func verifyPhoneFiles(ctx context.Context, dir, pin string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !filepath.IsLocal(name) || strings.ContainsAny(name, `\/:`) || len(want) != sha256.Size*2 {
+		if !filepath.IsLocal(name) || strings.ContainsAny(name, `\:` ) || (runtime.GOOS == "windows" && strings.Contains(name, "/")) || len(want) != sha256.Size*2 {
 			return errors.New("引擎清单中的文件名或校验值无效")
 		}
 		info, err := root.Lstat(name)

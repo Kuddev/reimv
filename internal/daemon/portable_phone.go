@@ -15,7 +15,7 @@ import (
 // launcher ships FastQVM beside itself. Use it for this run only: never
 // overwrite the managed receipt, change a custom runtime, or rename binaries.
 func resolvePortablePhone(root string, spec *vm.Spec) {
-	if runtime.GOOS != "windows" || spec.NativeGuestID() != vm.IOSARM64 || !filepath.IsAbs(root) {
+	if (runtime.GOOS != "windows" && runtime.GOOS != "linux") || spec.NativeGuestID() != vm.IOSARM64 || !filepath.IsAbs(root) {
 		return
 	}
 	if _, err := os.Lstat(engine.NativeExecutable(spec.Runtime)); !errors.Is(err, os.ErrNotExist) {
@@ -57,7 +57,11 @@ func portableForLegacy(root, registered, launcher string) string {
 	if !managedPhoneRuntime(root, registered) {
 		return ""
 	}
-	legacy, err := os.Lstat(filepath.Join(registered, "qemu-system-aarch64.exe"))
+	legacyBin := "qemu-system-aarch64.exe"
+	if runtime.GOOS == "linux" {
+		legacyBin = "qemu-system-aarch64"
+	}
+	legacy, err := os.Lstat(filepath.Join(registered, legacyBin))
 	if err != nil || !legacy.Mode().IsRegular() {
 		return ""
 	}

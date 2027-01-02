@@ -92,7 +92,14 @@ def main():
     manifest.update(name='fastqvm', platform='linux-amd64', executable='fastqvm',
                     fastqvm=json.loads((scripts / 'fastqvm.json').read_text(encoding='utf-8')),
                     system_libraries=packages)
-    manifest['capabilities'].update(graphics=True, frames_shm=True, input_touch=True, ios_boot_verified=False)
+    manifest['capabilities'].update(
+        graphics=True,
+        frames_shm=True,
+        input_touch=True,
+        input_keyboard=True,
+        memory_snapshot=True,
+        ios_boot_verified=False,
+    )
     manifest['capability_status']['graphics'] = {
         'state': 'implemented',
         'verification': 'Synthetic FastQVM frame publisher gate only; host Vulkan and guest display not verified by packaging.',
@@ -100,6 +107,14 @@ def main():
     manifest['capability_status']['input_touch'] = {
         'state': 'implemented',
         'verification': 'QMP absolute touch through the built-in USB touchscreen; guest input not verified by packaging.',
+    }
+    manifest['capability_status']['input_keyboard'] = {
+        'state': 'implemented',
+        'verification': 'QMP keyboard events through the built-in USB keyboard; guest input not verified by packaging.',
+    }
+    manifest['capability_status']['memory_snapshot'] = {
+        'state': 'implemented',
+        'verification': 'FastQVM qcow2 VM state snapshot support enabled; Linux iOS guest resume requires host acceptance.',
     }
     manifest['files'] = {}
     for p in sorted(runtime.rglob('*')):

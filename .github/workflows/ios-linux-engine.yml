@@ -53,6 +53,7 @@ jobs:
         env:
           SINAPIS_ENGINE_BUILD: ${{ runner.temp }}/linux-engine
           SINAPIS_RENDERER_PREFIX: ${{ runner.temp }}/renderer-runtime
+          SINAPIS_BUILD_FASTMEM: '1'
         run: |
           python3 scripts/ios-engine/test_smoke.py
           bash scripts/ios-engine/build-linux.sh
