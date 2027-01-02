@@ -23,6 +23,10 @@ on:
         description: 'Native iOS firmware helper workflow run ID (required for stage-components)'
         type: string
         default: ''
+      launchers_run_id:
+        description: 'Optional existing run ID containing reimv-launcher-* artifacts (skips rebuild in publish-launchers)'
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -93,7 +97,7 @@ jobs:
             "$RUNNER_TEMP/upload/"reimv-*.tar.gz
 
   build-launchers:
-    if: ${{ inputs.mode == 'publish-launchers' }}
+    if: ${{ inputs.mode == 'publish-launchers' && inputs.launchers_run_id == '' }}
     strategy:
       fail-fast: true
       matrix:
@@ -126,19 +130,28 @@ jobs:
           if-no-files-found: error
 
   publish-launchers:
-    if: ${{ inputs.mode == 'publish-launchers' }}
+    if: ${{ inputs.mode == 'publish-launchers' && (always() && (needs.build-launchers.result == 'success' || needs.build-launchers.result == 'skipped')) }}
     needs: build-launchers
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/download-artifact@v7.0.2
+      - uses: actions/checkout@v4
+      - name: Download launchers from current run
+        if: ${{ inputs.launchers_run_id == '' }}
+        uses: actions/download-artifact@v4
         with:
           pattern: reimv-launcher-*
           merge-multiple: true
           path: ${{ runner.temp }}/launchers
+      - name: Download launchers from existing run
+        if: ${{ inputs.launchers_run_id != '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/launchers-raw" "$RUNNER_TEMP/launchers"
+          gh run download "${{ inputs.launchers_run_id }}" -R "${{ github.repository }}" -D "$RUNNER_TEMP/launchers-raw"
+          find "$RUNNER_TEMP/launchers-raw" -type f \( -name 'reimv-*.zip' -o -name 'reimv-*.tar.gz' \) -exec cp {} "$RUNNER_TEMP/launchers/" \;
+          ls -la "$RUNNER_TEMP/launchers"
       - name: Upload launchers, regenerate SHA256SUMS.txt, and publish pre-release
         env:
           RELEASE_TAG: ${{ inputs.tag }}
