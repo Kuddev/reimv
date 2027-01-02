@@ -1,0 +1,372 @@
+diff --git a/crates/metal2vulkan-runtime/Cargo.toml b/crates/metal2vulkan-runtime/Cargo.toml
+index 1d0c4ba..214b384 100644
+--- a/crates/metal2vulkan-runtime/Cargo.toml
++++ b/crates/metal2vulkan-runtime/Cargo.toml
+@@ -109,4 +109,4 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(m2v_gpu)", "cfg(m2v_cpu_ic
+ 
+ 
+ [target.'cfg(windows)'.dependencies]
+-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Threading"] }
++windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+diff --git a/crates/metal2vulkan-runtime/src/buffer_descriptor.rs b/crates/metal2vulkan-runtime/src/buffer_descriptor.rs
+index 0c88ff0..e89dac5 100644
+--- a/crates/metal2vulkan-runtime/src/buffer_descriptor.rs
++++ b/crates/metal2vulkan-runtime/src/buffer_descriptor.rs
+@@ -24,9 +24,10 @@ use super::heap::{Heap, HeapProblem};
+ use super::host_aliases::Kind;
+ use super::host_bytes::HostBytes;
+ use super::host_memory::{
+-    based_size, binds_in, buffer_base, import_refused, import_window, not_importable,
+-    refuse_unwritable, refused, unpinnable, Deallocator, HostMemory, HostParts, HostRelease,
+-    ImportRequest, ImportWindow, Importer, KeepAlive, Source,
++    based_size, binds_in, buffer_base, host_pages_mode, import_refused, import_window,
++    not_importable, refuse_unwritable, refused, unpinnable, Deallocator, HostMemory,
++    HostPagesMode, HostParts, HostRelease, ImportRequest, ImportWindow, Importer, KeepAlive,
++    Source,
+ };
+ use super::host_ram::{RamOnDevice, Routed};
+ use super::host_residency::Again;
+@@ -493,7 +494,8 @@ impl Device {
+             gate,
+             runs,
+         } = memory.into_parts();
+-        let host = host_window(call, importer, pointer, length, source, drops_writes)?;
++        let mode = host_pages_mode(self.properties().vendor_id);
++        let host = host_window(call, importer, pointer, length, source, drops_writes, mode)?;
+         let window = host.window;
+         if of_heap && window.offset != 0 {
+             let alignment = importer.page.max(importer.alignment);
+@@ -565,9 +567,11 @@ impl Device {
+             _ => None,
+         };
+         // SAFETY: the window's pages are the bytes of the run in the RAM (the resolver's
+-        // contract, `HostMemory::with_runs`).
+-        let in_chunk = (routed.as_ref().filter(|_| !drops_writes))
+-            .and_then(|routed| unsafe { self.bind_in_chunk(importer, routed, &window, length) });
++        // contract, `HostMemory::with_runs`). Never bind in an imported chunk under Copy mode.
++        let in_chunk = (routed
++            .as_ref()
++            .filter(|_| !drops_writes && mode != HostPagesMode::Copy))
++        .and_then(|routed| unsafe { self.bind_in_chunk(importer, routed, &window, length) });
+         let kept_runs = routed.as_ref().map(Routed::kept);
+         // The logs of the writes to the pages, where their memory came with one or their guest
+         // RAM did (`dirty_pages::PagesLog`), kept with their import or copy.
+@@ -612,14 +616,16 @@ impl Device {
+                     });
+                 }
+                 let refused_by_host = copyable
+-                    && host.by_pointer
+-                    && gate.as_ref().is_some_and(|gate| {
+-                        let request = ImportRequest {
+-                            start: NonNull::new(window.start as *mut u8).unwrap_or(pointer),
+-                            length: window.size,
+-                        };
+-                        !gate(request)
+-                    });
++                    && (mode == HostPagesMode::Copy
++                        || (host.by_pointer
++                            && gate.as_ref().is_some_and(|gate| {
++                                let request = ImportRequest {
++                                    start: NonNull::new(window.start as *mut u8)
++                                        .unwrap_or(pointer),
++                                    length: window.size,
++                                };
++                                !gate(request)
++                            })));
+                 if refused_by_host {
+                     shared.counts.host_import_refused_by_host();
+                     // SAFETY: the caller's contract.
+@@ -671,7 +677,7 @@ impl Device {
+                     // An import the device and the gate admitted that then failed, or pages the
+                     // runtime refused for the driver that no dma-buf of them served: a copy,
+                     // announced.
+-                    Err(error) if copyable && copies_after(&error) => {
++                    Err(error) if copyable && copies_after(&error, mode) => {
+                         // SAFETY: the caller's contract.
+                         let copied = unsafe {
+                             self.copied_buffer(copy, release, dirty, CopiedFor::Failed(error))
+@@ -785,7 +791,8 @@ impl Device {
+         } = memory.into_parts();
+         // A buffer whose GPU writes are dropped keeps them dropped over its new pages.
+         let drops_writes = cell.drops_writes();
+-        let host = host_window(call, importer, pointer, length, source, drops_writes)?;
++        let mode = host_pages_mode(self.properties().vendor_id);
++        let host = host_window(call, importer, pointer, length, source, drops_writes, mode)?;
+         let window = host.window;
+         if heap.is_some() && window.offset != 0 {
+             let alignment = importer.page.max(importer.alignment);
+@@ -879,10 +886,13 @@ impl Device {
+                     _ => None,
+                 };
+                 // SAFETY: the window's pages are the bytes of the run in the RAM (the resolver's
+-                // contract, `HostMemory::with_runs`).
+-                let in_chunk = (routed.as_ref().filter(|_| !moved && !drops_writes)).and_then(
+-                    |routed| unsafe { self.bind_in_chunk(importer, routed, &window, length) },
+-                );
++                // contract, `HostMemory::with_runs`). Never bind in an imported chunk under Copy.
++                let in_chunk = (routed
++                    .as_ref()
++                    .filter(|_| !moved && !drops_writes && mode != HostPagesMode::Copy))
++                .and_then(|routed| unsafe {
++                    self.bind_in_chunk(importer, routed, &window, length)
++                });
+                 let chunk_bound = in_chunk.is_some();
+                 let kept_runs = routed.as_ref().map(Routed::kept);
+                 // Whether an import alive now holds every page of them: counted once the import
+@@ -899,7 +909,13 @@ impl Device {
+                 let gate = gate.filter(|_| {
+                     copyable && !read_only_copy && host.by_pointer && !moved && !chunk_bound
+                 });
+-                let refused_by_host = match gate {
++                let forced_copy = mode == HostPagesMode::Copy
++                    && copyable
++                    && !read_only_copy
++                    && !moved
++                    && !chunk_bound;
++                let refused_by_host = forced_copy
++                    || match gate {
+                     Some(gate) => {
+                         // Asked with no lock of the runtime's held: the textures over detached
+                         // bytes are let go of meanwhile, and settled again after it.
+@@ -954,7 +970,7 @@ impl Device {
+                         self.import_by_pointer(importer, pointer, length, host, class)
+                     } {
+                         Ok(imported) => Ok(imported),
+-                        Err(error) if copyable && copies_after(&error) => Err(Some(error)),
++                        Err(error) if copyable && copies_after(&error, mode) => Err(Some(error)),
+                         Err(error) => return Err(error),
+                     },
+                 };
+@@ -1023,7 +1039,7 @@ impl Device {
+                             // An import of the caller's dma-bufs the gate admitted that then
+                             // failed, or that served pages the runtime refused for the driver: a
+                             // copy, as where the pointer's fails.
+-                            Err(error) if copyable && copies_after(&error) => Err(Some(error)),
++                            Err(error) if copyable && copies_after(&error, mode) => Err(Some(error)),
+                             Err(error) => return Err(error),
+                         };
+                         if was_settled {
+@@ -2055,11 +2071,12 @@ enum CopiedFor {
+ /// runtime's refusal of pages the kernel cannot pin, made for a driver whose failed import of them
+ /// breaks its later allocations ([`unpinnable`]), which no dma-buf of them served. A lost device
+ /// does not, nor does misuse.
+-fn copies_after(error: &Error) -> bool {
++fn copies_after(error: &Error, mode: HostPagesMode) -> bool {
+     // A missing import route or a driver refusal is not a lost device.
+     // CopiedBuffers still checks readability and drops writes to read-only pages.
+     matches!(error, Error::OutOfMemory(_) | Error::Vulkan(_))
+         || *error == unpinnable()
++        || (mode != HostPagesMode::Import && refused(error))
+         || (cfg!(windows) && crate::exit_guard::in_program_call() && *error == not_importable())
+ }
+ 
+@@ -2089,6 +2106,7 @@ fn host_window(
+     length: u64,
+     source: Option<Source>,
+     drops_writes: bool,
++    mode: HostPagesMode,
+ ) -> Result<HostWindow, Error> {
+     let source = source.filter(|_| importer.imports_dma_bufs() && !drops_writes);
+     let at = pointer.as_ptr() as u64;
+@@ -2096,9 +2114,8 @@ fn host_window(
+         .map_err(|_| nil(call, Problem::BufferLength { length }))?;
+     let by_pointer = importer.imports_pointers()
+         && import_window(at, length, importer.page, importer.alignment).is_ok();
+-    // On Windows keep the checked page window. Without a route, import_by_pointer
+-    // returns not_importable without calling Vulkan; copies_after can recover.
+-    if !cfg!(windows) && !by_pointer && source.is_none() {
++    // On Windows or off `Import`, keep the checked page window so copies_after can recover.
++    if !cfg!(windows) && !by_pointer && source.is_none() && mode == HostPagesMode::Import {
+         return Err(not_importable());
+     }
+     Ok(HostWindow {
+diff --git a/crates/metal2vulkan-runtime/src/copied.rs b/crates/metal2vulkan-runtime/src/copied.rs
+index c8e6e1e..20a483b 100644
+--- a/crates/metal2vulkan-runtime/src/copied.rs
++++ b/crates/metal2vulkan-runtime/src/copied.rs
+@@ -1002,7 +1002,47 @@ pub(crate) fn read_pages(pages: NonNull<u8>, into: &mut [u8]) -> bool {
+ }
+ 
+ /// [`read_pages`] where the system is not asked: nothing is copied.
+-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
++#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+ pub(crate) fn read_pages(_pages: NonNull<u8>, _into: &mut [u8]) -> bool {
+     false
+ }
++
++/// [`read_pages`] on Windows: read the current process's own pages through the kernel, which
++/// answers an unmapped or unreadable page with a failure rather than a fault.
++#[cfg(windows)]
++pub(crate) fn read_pages(pages: NonNull<u8>, into: &mut [u8]) -> bool {
++    if into.is_empty() {
++        return true;
++    }
++    let mut read = 0usize;
++    // SAFETY: `into` is writable for `into.len()` bytes; `ReadProcessMemory` validates the
++    // source range in the current process instead of faulting on inaccessible pages.
++    let ok = unsafe {
++        windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory(
++            windows_sys::Win32::System::Threading::GetCurrentProcess(),
++            pages.as_ptr().cast(),
++            into.as_mut_ptr().cast(),
++            into.len(),
++            &mut read,
++        )
++    };
++    ok != 0 && read == into.len()
++}
++
++#[cfg(all(test, windows))]
++mod windows_read_pages_tests {
++    use super::*;
++
++    #[test]
++    fn windows_read_pages_reads_mapped_memory_and_rejects_unmapped() {
++        let src = [0x11u8, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
++        let mut dst = [0u8; 8];
++        let ptr = NonNull::from(&src).cast::<u8>();
++        assert!(read_pages(ptr, &mut dst));
++        assert_eq!(dst, src);
++
++        let invalid = NonNull::new(std::ptr::without_provenance_mut::<u8>(0x1000)).unwrap();
++        let mut bad = [0u8; 8];
++        assert!(!read_pages(invalid, &mut bad));
++    }
++}
+diff --git a/crates/metal2vulkan-runtime/src/host_memory.rs b/crates/metal2vulkan-runtime/src/host_memory.rs
+index 012c89d..bd5b639 100644
+--- a/crates/metal2vulkan-runtime/src/host_memory.rs
++++ b/crates/metal2vulkan-runtime/src/host_memory.rs
+@@ -1093,6 +1093,132 @@ pub(super) fn refuse_unwritable(_window: &ImportWindow, _counts: &Counters) -> R
+     Ok(())
+ }
+ 
++/// How a no-copy buffer or heap handles host memory pages when the host driver may refuse or
++/// lose the device on direct pointer imports (`VK_EXT_external_memory_host`).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum HostPagesMode {
++    /// Upstream default: import host pointers directly; refused imports stay errors.
++    Import,
++    /// Import host pointers when accepted, and fall back to synchronized copies when refused.
++    Fallback,
++    /// Never import host pointers: every copyable no-copy object uses synchronized copies.
++    Copy,
++}
++
++/// PCI vendor IDs whose Windows Vulkan drivers need non-default host-memory handling.
++const AMD_VENDOR_ID: u32 = 0x1002;
++const INTEL_VENDOR_ID: u32 = 0x8086;
++
++/// Resolve [`HostPagesMode`] from explicit overrides (`copy_env`, `mode_env`), falling back to
++/// the platform and `vendor_id` default.
++fn resolve_host_pages_mode(
++    vendor_id: u32,
++    windows_host: bool,
++    copy_env: Option<&str>,
++    mode_env: Option<&str>,
++) -> (HostPagesMode, &'static str) {
++    if let Some(raw) = copy_env.map(str::trim).filter(|s| !s.is_empty()) {
++        match raw {
++            "1" => return (HostPagesMode::Copy, "set by SINAPIS_VULKAN_COPY_GUEST_MEMORY=1"),
++            "0" => return (HostPagesMode::Import, "set by SINAPIS_VULKAN_COPY_GUEST_MEMORY=0"),
++            _ => {}
++        }
++    }
++    if let Some(raw) = mode_env.map(str::trim).filter(|s| !s.is_empty()) {
++        match raw.to_ascii_lowercase().as_str() {
++            "import" => return (HostPagesMode::Import, "set by host memory mode override"),
++            "fallback" => return (HostPagesMode::Fallback, "set by host memory mode override"),
++            "copy" => return (HostPagesMode::Copy, "set by host memory mode override"),
++            "auto" => {}
++            _ => {}
++        }
++    }
++    if windows_host {
++        match vendor_id {
++            INTEL_VENDOR_ID => (HostPagesMode::Copy, "default for Intel GPU on Windows"),
++            AMD_VENDOR_ID => (HostPagesMode::Fallback, "default for AMD GPU on Windows"),
++            _ => (HostPagesMode::Import, "default"),
++        }
++    } else {
++        (HostPagesMode::Import, "default")
++    }
++}
++
++/// The active [`HostPagesMode`] for a device with `vendor_id`, logged once when non-`Import`.
++pub(super) fn host_pages_mode(vendor_id: u32) -> HostPagesMode {
++    static COPY_ENV: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
++    static MODE_ENV: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
++    static SAID: std::sync::Once = std::sync::Once::new();
++    let copy_env = COPY_ENV.get_or_init(|| std::env::var("SINAPIS_VULKAN_COPY_GUEST_MEMORY").ok());
++    let mode_env = MODE_ENV.get_or_init(|| {
++        std::env::var("REIMV_VULKAN_HOST_MEMORY")
++            .ok()
++            .filter(|s| !s.trim().is_empty())
++            .or_else(|| std::env::var("VPHONE_HOST_MEMORY").ok())
++    });
++    let (mode, why) = resolve_host_pages_mode(
++        vendor_id,
++        cfg!(windows),
++        copy_env.as_deref(),
++        mode_env.as_deref(),
++    );
++    if mode != HostPagesMode::Import {
++        SAID.call_once(|| {
++            let what = match mode {
++                HostPagesMode::Copy => "GPU uses synchronized copies of guest memory, none imported",
++                HostPagesMode::Fallback => "host pages refused by the driver fall back to copies",
++                HostPagesMode::Import => unreachable!(),
++            };
++            eprintln!("metal2vulkan: host memory mode {mode:?} ({why}): {what}");
++        });
++    }
++    mode
++}
++
++#[cfg(test)]
++mod host_pages_mode_tests {
++    use super::*;
++
++    #[test]
++    fn host_pages_mode_policy_respects_vendor_and_overrides() {
++        assert_eq!(
++            resolve_host_pages_mode(INTEL_VENDOR_ID, true, None, None).0,
++            HostPagesMode::Copy
++        );
++        assert_eq!(
++            resolve_host_pages_mode(AMD_VENDOR_ID, true, None, None).0,
++            HostPagesMode::Fallback
++        );
++        assert_eq!(
++            resolve_host_pages_mode(0x10de, true, None, None).0,
++            HostPagesMode::Import
++        );
++        assert_eq!(
++            resolve_host_pages_mode(INTEL_VENDOR_ID, false, None, None).0,
++            HostPagesMode::Import
++        );
++        // Explicit SINAPIS_VULKAN_COPY_GUEST_MEMORY=0 overrides Intel default.
++        assert_eq!(
++            resolve_host_pages_mode(INTEL_VENDOR_ID, true, Some("0"), None).0,
++            HostPagesMode::Import
++        );
++        // Explicit SINAPIS_VULKAN_COPY_GUEST_MEMORY=1 forces Copy on NVIDIA and Linux.
++        assert_eq!(
++            resolve_host_pages_mode(0x10de, false, Some("1"), None).0,
++            HostPagesMode::Copy
++        );
++        // Explicit host memory mode override works when copy env is unset.
++        assert_eq!(
++            resolve_host_pages_mode(INTEL_VENDOR_ID, true, None, Some("import")).0,
++            HostPagesMode::Import
++        );
++        assert_eq!(
++            resolve_host_pages_mode(0x10de, true, None, Some("fallback")).0,
++            HostPagesMode::Fallback
++        );
++    }
++}
++
+ /// Whether the mappings of `maps` (lines of `/proc/<pid>/maps`, in address order) cover
+ /// `[start, end)` without a gap, each with `access`, adding to `asked` each mapping it judged (one
+ /// ending past the address it reached). Reading stops at the first line past `end`; a line that

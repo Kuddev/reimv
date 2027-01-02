@@ -125,9 +125,23 @@ subdirectory under `sinapis/pipeline-v1/`.
 Set `SINAPIS_PIPELINE_ASYNC=1` in the engine environment before launch to let
 the guest continue encoding while Vulkan compiles predicted graphics and
 compute pipelines. Predictions use background compiler slots until a draw,
-dispatch or submission needs them. The existing 4.5 s submission deadline
-still applies. Strict mode and `REIMS_VGPU_EXACT=pipeline_waits` or `all` keep
+dispatch or submission needs them. Because creation no longer uses the 4.5 s
+slice of the 10 s guest FIFO budget, the submission wait deadline widens to
+8.0 s to avoid dropping cold first-frame draws (such as cached UI icons on
+Intel iGPUs). Strict mode and `REIMS_VGPU_EXACT=pipeline_waits` or `all` keep
 their synchronous behavior.
+
+## Windows Intel / AMD host memory and fault reporting
+
+On Windows hosts, `metal2vulkan-runtime` selects its host-memory mode from
+the active Vulkan device's PCI vendor ID when no explicit override is set:
+Intel (`0x8086`) defaults to synchronized copies (`Copy`, also bypassing
+direct `HostRam` chunk imports and mapped display surface aliasing), AMD
+(`0x1002`) defaults to `Fallback`, and other adapters keep direct `Import`.
+Set `SINAPIS_VULKAN_COPY_GUEST_MEMORY=0` or `REIMV_VULKAN_HOST_MEMORY=import`
+to override. When the driver exposes `VK_EXT_device_fault`, the first
+`VK_ERROR_DEVICE_LOST` writes the driver's fault addresses and vendor codes
+to stderr.
 
 The setting is off by default. Rebuild the renderer for Linux or Windows
 before using it. Compare cold and warm launches separately and check for

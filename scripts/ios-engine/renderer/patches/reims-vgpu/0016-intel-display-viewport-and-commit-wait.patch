@@ -1,0 +1,140 @@
+diff --git a/crates/reims-vgpu-vulkan/src/answer.rs b/crates/reims-vgpu-vulkan/src/answer.rs
+index f130174..d946412 100644
+--- a/crates/reims-vgpu-vulkan/src/answer.rs
++++ b/crates/reims-vgpu-vulkan/src/answer.rs
+@@ -2391,6 +2391,9 @@ pub enum Inexact {
+     /// Metal's carries them from a command that names no pipeline state, so the getter answers
+     /// the runtime's 0 ([`crate::gpu::icb`]'s `Sides::copied_lengths`).
+     IcbCopiedLength,
++    /// `setViewportTransformEnabled:NO` (SPI), which the runtime refuses: drop the call and keep
++    /// the transform enabled rather than terminating the guest.
++    ViewportTransformOff,
+     /// An object a creator asked for that the runtime refuses for a gap of its own or of the
+     /// device's, where Metal makes it ([`gap`]): answered nil, a pipeline state or a library with
+     /// the runtime's refusal as its `NSError` ([`relay_gap`]). The guest's creation fails, as
+@@ -2400,7 +2403,7 @@ pub enum Inexact {
+ 
+ impl Inexact {
+     /// Every kind, once.
+-    pub const ALL: [Self; 13] = [
++    pub const ALL: [Self; 14] = [
+         Self::HalfOutputBlend,
+         Self::BfloatLoaded,
+         Self::WriteRounding,
+@@ -2413,6 +2416,7 @@ impl Inexact {
+         Self::IcbIdentifierAfterEncoder,
+         Self::IcbLengthPastTheLastCommand,
+         Self::IcbCopiedLength,
++        Self::ViewportTransformOff,
+         Self::RefusedCreate,
+     ];
+ 
+@@ -2431,6 +2435,7 @@ impl Inexact {
+             Self::IcbIdentifierAfterEncoder => "inexact-icb-identifier-after-encoder",
+             Self::IcbLengthPastTheLastCommand => "inexact-icb-length-past-last-command",
+             Self::IcbCopiedLength => "inexact-icb-copied-length",
++            Self::ViewportTransformOff => "inexact-viewport-transform-off",
+             Self::RefusedCreate => "inexact-refused-create",
+         }
+     }
+@@ -3165,6 +3170,7 @@ mod tests {
+                 | Inexact::IcbIdentifierAfterEncoder
+                 | Inexact::IcbLengthPastTheLastCommand
+                 | Inexact::IcbCopiedLength
++                | Inexact::ViewportTransformOff
+                 | Inexact::RefusedCreate => {}
+             }
+         }
+diff --git a/crates/reims-vgpu-vulkan/src/gpu/device.rs b/crates/reims-vgpu-vulkan/src/gpu/device.rs
+index 599f70a..4180034 100644
+--- a/crates/reims-vgpu-vulkan/src/gpu/device.rs
++++ b/crates/reims-vgpu-vulkan/src/gpu/device.rs
+@@ -960,7 +960,8 @@ impl GpuDevice<VulkanPlatform> for VulkanDevice {
+         descriptor: &VulkanTextureDescriptor,
+         surface: &OsSurface,
+     ) -> RaiseResult<Option<VulkanTexture>> {
+-        if !crate::os::copy_guest_memory() {
++        let copy_mode = crate::os::copy_guest_memory_for(self.raw.properties().vendor_id);
++        if !copy_mode {
+             // Propagate real runtime errors. Only a nil texture is recoverable.
+             if let Some(direct) = self.new_texture_on_surface(descriptor, Some(surface), 0)? {
+                 return Ok(Some(direct));
+@@ -970,7 +971,7 @@ impl GpuDevice<VulkanPlatform> for VulkanDevice {
+         if uploaded.is_some() {
+             static ONCE: std::sync::Once = std::sync::Once::new();
+             ONCE.call_once(|| eprintln!("reims-vgpu: mapped display using a private upload"));
+-        } else if crate::os::copy_guest_memory() {
++        } else if copy_mode {
+             // Protected or unfamiliar layouts still need the regular path.
+             return self.new_texture_on_surface(descriptor, Some(surface), 0);
+         }
+diff --git a/crates/reims-vgpu-vulkan/src/gpu/encode_render.rs b/crates/reims-vgpu-vulkan/src/gpu/encode_render.rs
+index 8966391..30a0a9f 100644
+--- a/crates/reims-vgpu-vulkan/src/gpu/encode_render.rs
++++ b/crates/reims-vgpu-vulkan/src/gpu/encode_render.rs
+@@ -3620,6 +3620,14 @@ impl RenderEncoder<VulkanPlatform> for VulkanRenderEncoder {
+                 let v = viewport(v);
+                 self.run(sel, &mut |e| e.set_viewport(v))
+             }
++            RenderCmd::SetViewportTransformEnabled { enabled: false } => {
++                crate::answer::inexact(sel, crate::answer::Inexact::ViewportTransformOff, || {
++                    "a viewport transform turned off: the call is dropped and the encoder's \
++                     draws keep it on"
++                        .to_owned()
++                });
++                Ok(())
++            }
+             RenderCmd::SetViewportTransformEnabled { enabled } => {
+                 encoded(&mut |e| e.set_viewport_transform_enabled(enabled))
+             }
+diff --git a/crates/reims-vgpu-vulkan/src/os.rs b/crates/reims-vgpu-vulkan/src/os.rs
+index 9c248aa..4b79b3a 100644
+--- a/crates/reims-vgpu-vulkan/src/os.rs
++++ b/crates/reims-vgpu-vulkan/src/os.rs
+@@ -27,7 +27,7 @@ pub(crate) mod files;
+ #[cfg(windows)]
+ use windows as host_os;
+ #[cfg(windows)]
+-pub(crate) use windows::{copy_guest_memory, upload_display};
++pub(crate) use windows::{copy_guest_memory_for, upload_display};
+ #[cfg(windows)]
+ pub type HostFile = std::os::windows::io::OwnedHandle;
+ mod surface;
+diff --git a/crates/reims-vgpu-vulkan/src/platform.rs b/crates/reims-vgpu-vulkan/src/platform.rs
+index e34230e..1956788 100644
+--- a/crates/reims-vgpu-vulkan/src/platform.rs
++++ b/crates/reims-vgpu-vulkan/src/platform.rs
+@@ -491,13 +491,18 @@ fn exact_policy(exact: Option<&str>) -> metal2vulkan::device::DevicePolicy {
+ }
+ 
+ // A prediction need not run in the next pass. Let the existing compiler pool
+-// keep it in flight while the guest encodes more work. Actual draws and
+-// dispatches retain their shared commit deadline and the strict policy.
++// keep it in flight while the guest encodes more work. Because creation no
++// longer consumes the 4.5 s slice of the guest's 10 s FIFO budget, widen the
++// commit wait to 8 s so slow cold shader compiles (e.g. Intel iGPUs rendering
++// cached UI icons) finish instead of dropping the first draw.
+ fn schedule_predictions(policy: &mut metal2vulkan::device::DevicePolicy, setting: Option<&str>) {
+     if setting == Some("1")
+         && policy.pipeline_waits == metal2vulkan::device::PipelineWaitPolicy::Bounded
+     {
+         policy.pipeline_creation_wait = std::time::Duration::ZERO;
++        if policy.pipeline_commit_wait < std::time::Duration::from_millis(8000) {
++            policy.pipeline_commit_wait = std::time::Duration::from_millis(8000);
++        }
+     }
+ }
+ 
+@@ -844,7 +849,12 @@ pub(crate) mod tests {
+         let mut predicted = baseline;
+         schedule_predictions(&mut predicted, Some("1"));
+         assert!(predicted.pipeline_creation_wait.is_zero());
++        assert_eq!(
++            predicted.pipeline_commit_wait,
++            std::time::Duration::from_millis(8000)
++        );
+         predicted.pipeline_creation_wait = baseline.pipeline_creation_wait;
++        predicted.pipeline_commit_wait = baseline.pipeline_commit_wait;
+         assert_eq!(predicted, baseline);
+ 
+         for setting in [None, Some("0"), Some(""), Some("other")] {

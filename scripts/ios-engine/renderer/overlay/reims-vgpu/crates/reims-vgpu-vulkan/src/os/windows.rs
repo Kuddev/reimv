@@ -22,18 +22,61 @@ use metal2vulkan_runtime as rt;
 pub use clock::WindowsClock;
 pub(crate) use display::upload_display;
 
+const INTEL_VENDOR_ID: u32 = 0x8086;
+
 /// Explicit per-engine compatibility mode. Never change the import policy
 /// halfway through the lifetime of an alias or during a backing replacement.
 pub(crate) fn copy_guest_memory() -> bool {
     static COPY: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        let copy = std::env::var_os("SINAPIS_VULKAN_COPY_GUEST_MEMORY").as_deref()
-            == Some(std::ffi::OsStr::new("1"));
+        let copy = explicit_copy_guest_memory() == Some(true);
         if copy {
             eprintln!("reims-vgpu: Windows Vulkan guest memory copy mode enabled");
         }
         copy
     });
     *COPY
+}
+
+fn explicit_copy_guest_memory() -> Option<bool> {
+    if let Ok(raw) = std::env::var("SINAPIS_VULKAN_COPY_GUEST_MEMORY") {
+        match raw.trim() {
+            "1" => return Some(true),
+            "0" => return Some(false),
+            _ => {}
+        }
+    }
+    for key in ["REIMV_VULKAN_HOST_MEMORY", "VPHONE_HOST_MEMORY"] {
+        if let Ok(raw) = std::env::var(key) {
+            match raw.trim().to_ascii_lowercase().as_str() {
+                "copy" => return Some(true),
+                "import" | "fallback" => return Some(false),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// Whether mapped display textures on `vendor_id` should bypass direct IOSurface
+/// aliasing and upload via a private snapshot. Honors explicit overrides and
+/// defaults to `true` on Intel Windows GPUs (`0x8086`).
+pub(crate) fn copy_guest_memory_for(vendor_id: u32) -> bool {
+    static EXPLICIT: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    static SAID: std::sync::Once = std::sync::Once::new();
+    let explicit = *EXPLICIT.get_or_init(explicit_copy_guest_memory);
+    let enabled = explicit.unwrap_or(vendor_id == INTEL_VENDOR_ID);
+    if enabled {
+        SAID.call_once(|| {
+            if explicit.is_some() {
+                eprintln!("reims-vgpu: Windows Vulkan guest memory copy mode enabled");
+            } else {
+                eprintln!(
+                    "reims-vgpu: Windows Vulkan guest memory copy mode enabled (Intel GPU default)"
+                );
+            }
+        });
+    }
+    enabled
 }
 
 pub use lease::{GuestMemoryLease, lease_guest_memory};

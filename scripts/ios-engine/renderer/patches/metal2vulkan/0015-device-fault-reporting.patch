@@ -1,0 +1,513 @@
+diff --git a/crates/metal2vulkan-runtime/src/command_buffer/completion.rs b/crates/metal2vulkan-runtime/src/command_buffer/completion.rs
+index 313b1b9..a161a14 100644
+--- a/crates/metal2vulkan-runtime/src/command_buffer/completion.rs
++++ b/crates/metal2vulkan-runtime/src/command_buffer/completion.rs
+@@ -1214,7 +1214,7 @@ pub(crate) fn seen<E>(
+ fn failure(device: &Device, error: vk::Result) -> CommandBufferError {
+     match error {
+         vk::Result::ERROR_DEVICE_LOST => {
+-            device.mark_lost();
++            device.lost_by_driver();
+             // A batch held for an event may now be refused.
+             device.shared().scheduler.wake();
+             CommandBufferError::DeviceLost
+diff --git a/crates/metal2vulkan-runtime/src/device/adopt.rs b/crates/metal2vulkan-runtime/src/device/adopt.rs
+index e06802f..22fec7d 100644
+--- a/crates/metal2vulkan-runtime/src/device/adopt.rs
++++ b/crates/metal2vulkan-runtime/src/device/adopt.rs
+@@ -339,6 +339,7 @@ impl Device {
+             dma_buf_images,
+             memory_fd,
+             semaphore_fd,
++            device_fault: false,
+             calibration: gpu_time::Extension::among(&raw.device_extensions.into_iter().collect()),
+             gpu_times_from_host: raw.gpu_times_from_host,
+             mac_class: raw.mac_class,
+diff --git a/crates/metal2vulkan-runtime/src/device/create.rs b/crates/metal2vulkan-runtime/src/device/create.rs
+index e538fd1..3f26313 100644
+--- a/crates/metal2vulkan-runtime/src/device/create.rs
++++ b/crates/metal2vulkan-runtime/src/device/create.rs
+@@ -1558,6 +1558,25 @@ unsafe fn reinterpretation_supported(
+     subset.image_view_format_reinterpretation == vk::TRUE
+ }
+ 
++/// Whether a device that lists `listed` enables `VK_EXT_device_fault` and its `deviceFault`.
++pub(crate) fn device_fault(listed: &BTreeSet<CString>, supported: impl FnOnce() -> bool) -> bool {
++    listed.contains(ash::ext::device_fault::NAME) && supported()
++}
++
++/// Whether `physical` has `deviceFault`.
++///
++/// # Safety
++///
++/// `physical` was enumerated from `instance`, made at Vulkan 1.1 or later, and lists
++/// `VK_EXT_device_fault`.
++unsafe fn device_fault_supported(instance: &ash::Instance, physical: vk::PhysicalDevice) -> bool {
++    let mut fault = vk::PhysicalDeviceFaultFeaturesEXT::default();
++    let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut fault);
++    // SAFETY: the caller's contract; the chain lives for the call.
++    unsafe { instance.get_physical_device_features2(physical, &mut features) };
++    fault.device_fault == vk::TRUE
++}
++
+ /// The `maxTimelineSemaphoreValueDifference` Vulkan requires of every device (its required
+ /// limits): `2^31 - 1`.
+ const MIN_TIMELINE_VALUE_DIFFERENCE: u64 = (1 << 31) - 1;
+@@ -1786,6 +1805,16 @@ fn create_on(
+     if pageable {
+         enables.enable_pageable_device_local_memory();
+     }
++    // The runtime's own need, outside the vocabulary, where listed with its feature: a device
++    // loss writes the driver's report of the fault to stderr (`device_fault.rs`). Never required.
++    let device_fault = device_fault(&listed, || {
++        // SAFETY: `physical` was enumerated from the instance, made at Vulkan 1.2, and lists the
++        // extension.
++        unsafe { device_fault_supported(&instance.raw, physical) }
++    });
++    if device_fault {
++        enables.enable_device_fault();
++    }
+     // The runtime's own need, outside the vocabulary: the device's pipelines are cached in the
+     // shader cache's records alone, the driver's internal cache off where it allows; else the
+     // device says once that the driver keeps it.
+@@ -1892,6 +1921,7 @@ fn create_on(
+         dma_buf_images: dma_buf_images.is_some(),
+         memory_fd: memory_fd.is_some(),
+         semaphore_fd: semaphore_fd.is_some(),
++        device_fault,
+         sparse_features,
+         memory_reads,
+         owned: true,
+diff --git a/crates/metal2vulkan-runtime/src/device/mod.rs b/crates/metal2vulkan-runtime/src/device/mod.rs
+index a5b4ce9..c28c64b 100644
+--- a/crates/metal2vulkan-runtime/src/device/mod.rs
++++ b/crates/metal2vulkan-runtime/src/device/mod.rs
+@@ -541,6 +541,9 @@ pub(super) struct DeviceShared {
+     /// host to and from images in `GENERAL`: a new `Shared` or `Managed` texture's image is
+     /// moved and zeroed on the host, and its CPU copies run there (`texture/host_copy.rs`).
+     pub(super) host_copies: Option<ash::ext::host_image_copy::DeviceFn>,
++    /// The reader of the driver's fault report, where the device enabled `VK_EXT_device_fault`
++    /// (`device_fault.rs`): read once, at the device's first loss a Vulkan call returned.
++    pub(super) fault_reader: Option<crate::device_fault::Reader>,
+     /// What it has of sparse binding and residency (`sparse/device.rs`).
+     pub(super) sparse: SparseDevice,
+     /// The command pools and descriptor pools command buffers that completed gave back, for the
+@@ -1171,6 +1174,18 @@ impl Device {
+         self.0.lost.store(true, Ordering::Release);
+     }
+ 
++    /// Record that a Vulkan call returned `VK_ERROR_DEVICE_LOST`, and on the first such loss
++    /// write the driver's fault report (`VK_EXT_device_fault`) to stderr once.
++    pub(super) fn lost_by_driver(&self) {
++        if !self.0.lost.swap(true, Ordering::AcqRel) {
++            crate::device_fault::report(
++                self.0.fault_reader.as_ref(),
++                self.0.vk().handle(),
++                self.name(),
++            );
++        }
++    }
++
+     /// Wait for the work submitted to each of the device's queues to end, each queue under its
+     /// lock, the waits one section of the exit guard: what a completion turn does after a
+     /// failed wait, before that wait's command buffers let go of what they used
+@@ -1352,6 +1367,8 @@ pub(super) struct Parts {
+     /// It enables `VK_KHR_external_semaphore_fd` (`create.rs`'s `semaphore_fd_name`; `adopt.rs`,
+     /// where the consumer lists it), outside `enabled`'s vocabulary (`exported_semaphore.rs`).
+     pub(super) semaphore_fd: bool,
++    /// It enables `VK_EXT_device_fault` and its `deviceFault` (`create.rs`'s `device_fault`).
++    pub(super) device_fault: bool,
+     /// The sparse members of the core features it enables, outside `enabled`'s vocabulary
+     /// (`sparse/device.rs`).
+     pub(super) sparse_features: vk::PhysicalDeviceFeatures,
+@@ -1414,6 +1431,7 @@ impl Device {
+             semaphore_fd,
+             #[cfg(not(unix))]
+                 semaphore_fd: _,
++            device_fault,
+             sparse_features,
+             memory_reads,
+             owned,
+@@ -1873,6 +1891,26 @@ impl Device {
+             // back.
+             unsafe { loader_word.restored(|| ash::ext::host_image_copy::DeviceFn::load(load)) }
+         });
++        let fault_reader = device_fault
++            .then(|| {
++                // SAFETY: the device is live and enabled the extension; the loader serves
++                // `vkGetDeviceProcAddr` once the word is put back.
++                let function = unsafe {
++                    loader_word.restored(|| {
++                        instance
++                            .raw
++                            .get_device_proc_addr(raw.handle(), c"vkGetDeviceFaultInfoEXT".as_ptr())
++                    })
++                }?;
++                // SAFETY: the function the loader served by that name has its signature.
++                Some(crate::device_fault::Reader::new(unsafe {
++                    std::mem::transmute::<
++                        unsafe extern "system" fn(),
++                        vk::PFN_vkGetDeviceFaultInfoEXT,
++                    >(function)
++                }))
++            })
++            .flatten();
+         // The mesh draw commands, which exist where `meshShader` is enabled (it needs
+         // `VK_EXT_mesh_shader`).
+         let mesh_draws = if enabled
+@@ -2151,6 +2189,7 @@ impl Device {
+             generated_commands,
+             host_image_copy,
+             host_copies,
++            fault_reader,
+             sparse,
+             spares: Spares::default(),
+             live_binds: Default::default(),
+diff --git a/crates/metal2vulkan-runtime/src/device/submit.rs b/crates/metal2vulkan-runtime/src/device/submit.rs
+index 43c1f24..dc85939 100644
+--- a/crates/metal2vulkan-runtime/src/device/submit.rs
++++ b/crates/metal2vulkan-runtime/src/device/submit.rs
+@@ -411,7 +411,7 @@ impl Device {
+     /// The error of a failed submission or wait, recording a lost device.
+     pub(crate) fn failed(&self, error: vk::Result) -> Error {
+         if error == vk::Result::ERROR_DEVICE_LOST {
+-            self.mark_lost();
++            self.lost_by_driver();
+         }
+         vulkan(error)
+     }
+diff --git a/crates/metal2vulkan-runtime/src/device_fault.rs b/crates/metal2vulkan-runtime/src/device_fault.rs
+new file mode 100644
+index 0000000..cf72ea3
+--- /dev/null
++++ b/crates/metal2vulkan-runtime/src/device_fault.rs
+@@ -0,0 +1,249 @@
++//! Read the driver's report of a lost device's fault (`VK_EXT_device_fault`) and write it to
++//! stderr once, so logs identify the faulting GPU address or vendor code.
++//!
++//! A device the runtime creates enables the extension and its `deviceFault` where the device lists
++//! it and has the feature (`create.rs`'s `device_fault`); it is never required. At the first
++//! `VK_ERROR_DEVICE_LOST` a Vulkan call of the runtime's returns (`Device::lost_by_driver`), the
++//! runtime asks `vkGetDeviceFaultInfoEXT` for its counts, then for its records, and writes them as
++//! a few lines that each begin with [`PREFIX`]. No vendor binary is asked for. The query is valid
++//! only on a lost device (`VUID-vkGetDeviceFaultInfoEXT-device-07336`).
++
++use ash::vk;
++use std::fmt::Write;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++/// What each line of the report begins with.
++pub(crate) const PREFIX: &str = "metal2vulkan: device lost:";
++
++/// Maximum address and vendor records written per report.
++const RECORDS: usize = 16;
++
++/// The device's `vkGetDeviceFaultInfoEXT`, and whether the report was written.
++pub(crate) struct Reader {
++    get: vk::PFN_vkGetDeviceFaultInfoEXT,
++    read: AtomicBool,
++}
++
++impl Reader {
++    pub(crate) fn new(get: vk::PFN_vkGetDeviceFaultInfoEXT) -> Reader {
++        Reader {
++            get,
++            read: AtomicBool::new(false),
++        }
++    }
++}
++
++/// One address the driver reported (`VkDeviceFaultAddressInfoEXT`).
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub(crate) struct FaultAddress {
++    pub(crate) kind: vk::DeviceFaultAddressTypeEXT,
++    pub(crate) address: u64,
++    pub(crate) precision: u64,
++}
++
++/// What the driver reported, as it gave it.
++#[derive(Clone, Default, PartialEq, Eq)]
++pub(crate) struct Fault {
++    pub(crate) description: String,
++    pub(crate) addresses: Vec<FaultAddress>,
++    /// Each vendor record's description, code and data.
++    pub(crate) vendor: Vec<(String, u64, u64)>,
++}
++
++static NO_READER_SAID: AtomicBool = AtomicBool::new(false);
++
++/// Write the fault report of the lost device `device` (named `name`) to stderr once per device.
++pub(crate) fn report(reader: Option<&Reader>, device: vk::Device, name: &str) {
++    let Some(reader) = reader else {
++        if !NO_READER_SAID.swap(true, Ordering::Relaxed) {
++            eprintln!(
++                "{PREFIX} {name}: the driver gives no fault report (VK_EXT_device_fault not enabled)"
++            );
++        }
++        return;
++    };
++    if reader.read.swap(true, Ordering::AcqRel) {
++        return;
++    }
++    // SAFETY: the device is lost (the caller's contract) and enabled the extension.
++    let text = match unsafe { read(reader.get, device) } {
++        Ok(fault) => lines(name, &fault),
++        Err(result) => format!("{PREFIX} {name}: vkGetDeviceFaultInfoEXT failed: {result:?}\n"),
++    };
++    eprint!("{text}");
++}
++
++/// The lost device's report: its counts, then its records.
++///
++/// # Safety
++///
++/// `device` is lost, enabled `VK_EXT_device_fault`, and `get` is its `vkGetDeviceFaultInfoEXT`.
++unsafe fn read(
++    get: vk::PFN_vkGetDeviceFaultInfoEXT,
++    device: vk::Device,
++) -> Result<Fault, vk::Result> {
++    let mut counts = vk::DeviceFaultCountsEXT::default();
++    // SAFETY: the caller's contract; `counts` lives through the call.
++    unsafe { get(device, &mut counts, std::ptr::null_mut()) }.result()?;
++    let mut addresses =
++        vec![vk::DeviceFaultAddressInfoEXT::default(); counts.address_info_count as usize];
++    let mut vendor =
++        vec![vk::DeviceFaultVendorInfoEXT::default(); counts.vendor_info_count as usize];
++    counts.vendor_binary_size = 0;
++    let mut info = vk::DeviceFaultInfoEXT {
++        p_address_infos: if addresses.is_empty() {
++            std::ptr::null_mut()
++        } else {
++            addresses.as_mut_ptr()
++        },
++        p_vendor_infos: if vendor.is_empty() {
++            std::ptr::null_mut()
++        } else {
++            vendor.as_mut_ptr()
++        },
++        ..Default::default()
++    };
++    // SAFETY: the arrays hold the counts the first call answered; no vendor binary is requested.
++    match unsafe { get(device, &mut counts, &mut info) } {
++        vk::Result::SUCCESS | vk::Result::INCOMPLETE => {}
++        other => return Err(other),
++    }
++    addresses.truncate(counts.address_info_count as usize);
++    vendor.truncate(counts.vendor_info_count as usize);
++    Ok(Fault {
++        description: text(&info.description),
++        addresses: (addresses.iter())
++            .map(|info| FaultAddress {
++                kind: info.address_type,
++                address: info.reported_address,
++                precision: info.address_precision,
++            })
++            .collect(),
++        vendor: (vendor.iter())
++            .map(|v| {
++                (
++                    text(&v.description),
++                    v.vendor_fault_code,
++                    v.vendor_fault_data,
++                )
++            })
++            .collect(),
++    })
++}
++
++/// A fixed-size C string's text, up to its first null.
++fn text(chars: &[std::ffi::c_char]) -> String {
++    let bytes: Vec<u8> = (chars.iter().map(|&c| c as u8))
++        .take_while(|&b| b != 0)
++        .collect();
++    String::from_utf8_lossy(&bytes).into_owned()
++}
++
++/// The report's lines for device `name`, each ending in a newline.
++pub(crate) fn lines(name: &str, fault: &Fault) -> String {
++    let mut out = String::new();
++    let description = match fault.description.trim() {
++        "" => "(none)",
++        given => given,
++    };
++    let _ = writeln!(
++        out,
++        "{PREFIX} {name}: fault report: {description}; {} address(es), {} vendor record(s)",
++        fault.addresses.len(),
++        fault.vendor.len()
++    );
++    for at in fault.addresses.iter().take(RECORDS) {
++        let _ = writeln!(
++            out,
++            "{PREFIX}   {} {:#x} precision {:#x}",
++            kind(at.kind),
++            at.address,
++            at.precision
++        );
++    }
++    for (description, code, data) in fault.vendor.iter().take(RECORDS) {
++        let _ = writeln!(
++            out,
++            "{PREFIX}   vendor {description:?} code {code:#x} data {data:#x}"
++        );
++    }
++    let more =
++        fault.addresses.len().saturating_sub(RECORDS) + fault.vendor.len().saturating_sub(RECORDS);
++    if more > 0 {
++        let _ = writeln!(out, "{PREFIX}   ({more} more record(s) not written)");
++    }
++    out
++}
++
++/// The name of an address's kind, as the specification spells it without its prefix.
++fn kind(kind: vk::DeviceFaultAddressTypeEXT) -> String {
++    use vk::DeviceFaultAddressTypeEXT as K;
++    match kind {
++        K::NONE => "NONE".to_owned(),
++        K::READ_INVALID => "READ_INVALID".to_owned(),
++        K::WRITE_INVALID => "WRITE_INVALID".to_owned(),
++        K::EXECUTE_INVALID => "EXECUTE_INVALID".to_owned(),
++        K::INSTRUCTION_POINTER_UNKNOWN => "INSTRUCTION_POINTER_UNKNOWN".to_owned(),
++        K::INSTRUCTION_POINTER_INVALID => "INSTRUCTION_POINTER_INVALID".to_owned(),
++        K::INSTRUCTION_POINTER_FAULT => "INSTRUCTION_POINTER_FAULT".to_owned(),
++        other => format!("kind {}", other.as_raw()),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use vk::DeviceFaultAddressTypeEXT as K;
++
++    #[test]
++    fn a_fault_report_names_each_address_and_vendor_record() {
++        let fault = Fault {
++            description: "page fault".to_owned(),
++            addresses: vec![
++                FaultAddress {
++                    kind: K::READ_INVALID,
++                    address: 0xdef63a3000,
++                    precision: 0x1000,
++                },
++                FaultAddress {
++                    kind: K::INSTRUCTION_POINTER_FAULT,
++                    address: 0xdefdfeb950,
++                    precision: 0x10,
++                },
++            ],
++            vendor: vec![("mmu".to_owned(), 0x13, 0x2a)],
++        };
++        let text = lines("GPU", &fault);
++        assert_eq!(
++            text,
++            "metal2vulkan: device lost: GPU: fault report: page fault; 2 address(es), 1 vendor record(s)\n\
++             metal2vulkan: device lost:   READ_INVALID 0xdef63a3000 precision 0x1000\n\
++             metal2vulkan: device lost:   INSTRUCTION_POINTER_FAULT 0xdefdfeb950 precision 0x10\n\
++             metal2vulkan: device lost:   vendor \"mmu\" code 0x13 data 0x2a\n"
++        );
++        assert!(text.lines().all(|line| line.starts_with(PREFIX)));
++    }
++
++    #[test]
++    fn an_empty_report_says_none_and_a_long_one_is_cut() {
++        let empty = lines("GPU", &Fault::default());
++        assert_eq!(
++            empty,
++            "metal2vulkan: device lost: GPU: fault report: (none); 0 address(es), 0 vendor record(s)\n"
++        );
++        let many = Fault {
++            addresses: vec![
++                FaultAddress {
++                    kind: K::WRITE_INVALID,
++                    address: 0,
++                    precision: 1,
++                };
++                RECORDS + 3
++            ],
++            ..Fault::default()
++        };
++        let text = lines("GPU", &many);
++        assert_eq!(text.lines().count(), 1 + RECORDS + 1);
++        assert!(text.ends_with("(3 more record(s) not written)\n"));
++    }
++}
+diff --git a/crates/metal2vulkan-runtime/src/enables.rs b/crates/metal2vulkan-runtime/src/enables.rs
+index da79bdb..3a45e57 100644
+--- a/crates/metal2vulkan-runtime/src/enables.rs
++++ b/crates/metal2vulkan-runtime/src/enables.rs
+@@ -492,6 +492,9 @@ pub(super) enum Structure {
+     /// `VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT`, outside the vocabulary: linked
+     /// only by [`Enables::enable_pageable_device_local_memory`].
+     PageableDeviceLocalMemory,
++    /// `VkPhysicalDeviceFaultFeaturesEXT`, outside the vocabulary: linked only by
++    /// [`Enables::enable_device_fault`].
++    DeviceFault,
+ }
+ 
+ /// Vulkan 1.4.
+@@ -572,7 +575,8 @@ impl Structure {
+             | Structure::InternalCacheControl
+             | Structure::GraphicsPipelineLibrary
+             | Structure::Ycbcr2Plane444
+-            | Structure::PageableDeviceLocalMemory => None,
++            | Structure::PageableDeviceLocalMemory
++            | Structure::DeviceFault => None,
+         }
+     }
+ 
+@@ -634,7 +638,8 @@ impl Structure {
+             | Structure::InternalCacheControl
+             | Structure::GraphicsPipelineLibrary
+             | Structure::Ycbcr2Plane444
+-            | Structure::PageableDeviceLocalMemory => &[],
++            | Structure::PageableDeviceLocalMemory
++            | Structure::DeviceFault => &[],
+         }
+     }
+ }
+@@ -702,6 +707,7 @@ struct FeatureChain {
+     graphics_pipeline_library: vk::PhysicalDeviceGraphicsPipelineLibraryFeaturesEXT<'static>,
+     ycbcr_2plane_444: vk::PhysicalDeviceYcbcr2Plane444FormatsFeaturesEXT<'static>,
+     pageable_device_local_memory: vk::PhysicalDevicePageableDeviceLocalMemoryFeaturesEXT<'static>,
++    device_fault: vk::PhysicalDeviceFaultFeaturesEXT<'static>,
+ }
+ 
+ /// One `VkBool32` member of a [`FeatureChain`] structure, named by the vocabulary.
+@@ -1272,7 +1278,8 @@ macro_rules! link_extensions {
+             InternalCacheControl => internal_cache_control,
+             GraphicsPipelineLibrary => graphics_pipeline_library,
+             Ycbcr2Plane444 => ycbcr_2plane_444,
+-            PageableDeviceLocalMemory => pageable_device_local_memory
++            PageableDeviceLocalMemory => pageable_device_local_memory,
++            DeviceFault => device_fault
+         )
+     };
+     (@ $info:ident, $chain:ident, $linked:ident; $($variant:ident => $field:ident),*) => {
+@@ -1395,6 +1402,15 @@ impl Enables {
+         }
+     }
+ 
++    /// Enables `VK_EXT_device_fault` and its `deviceFault`, the runtime's own need outside the
++    /// vocabulary: at a device loss, the driver's report of the fault is read once and written
++    /// to stderr (`device_fault.rs`), on a device that lists the extension and has the feature.
++    pub(super) fn enable_device_fault(&mut self) {
++        self.chain.device_fault.device_fault = vk::TRUE;
++        self.linked.insert(Structure::DeviceFault);
++        self.push_name(ash::ext::device_fault::NAME.to_owned());
++    }
++
+     /// Enables the portability subset's `imageViewFormatReinterpretation`, the runtime's own need
+     /// outside the vocabulary (Metal's texture views of another component layout,
+     /// `view_plan.rs`), on a device whose subset has it and whose set enables the subset.
+diff --git a/crates/metal2vulkan-runtime/src/lib.rs b/crates/metal2vulkan-runtime/src/lib.rs
+index 5b123c9..8e08e59 100644
+--- a/crates/metal2vulkan-runtime/src/lib.rs
++++ b/crates/metal2vulkan-runtime/src/lib.rs
+@@ -78,6 +78,7 @@ mod derived;
+ mod descriptor_arena;
+ mod detach;
+ mod device;
++mod device_fault;
+ mod dirty_pages;
+ mod dispatch_execute;
+ mod dma_buf;
